@@ -1,15 +1,13 @@
 import {
   BufferGeometry,
   Float32BufferAttribute,
-  Color,
   Group,
   Mesh,
   MeshPhysicalMaterial,
   type Material,
-  type MeshPhysicalMaterialParameters,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { steelMaps, type WeaponMaps } from './weapon-textures'
+import { steelMaps } from './weapon-textures'
 import { tailorUV, travelerSurface, type TravelerFinish } from './traveler-material'
 
 type Position = [number, number, number]
@@ -20,10 +18,6 @@ const tau = 2 * Math.PI
 const segments = 24
 const seat = 0.129
 const mouth = 0.104
-const chips = [
-  { at: 0.576, before: 0.0064, after: 0.0047, depth: 0.0046 },
-  { at: 0.835, before: 0.0031, after: 0.0052, depth: 0.0026 },
-]
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
 function geometry(points: Point[], indices: number[]) {
@@ -84,20 +78,6 @@ function fitting(sections: Section[]) {
   return mergeGeometries([grid(rows, false, true), cap(rows[0], true), cap(rows.at(-1)!)])
 }
 
-function finish(name: string, maps: WeaponMaps, normal: number, options: MeshPhysicalMaterialParameters = {}) {
-  const material = new MeshPhysicalMaterial({
-    name,
-    map: maps.base,
-    metalness: 1,
-    metalnessMap: maps.orm,
-    roughnessMap: maps.orm,
-    normalMap: maps.normal,
-    ...options,
-  })
-  material.normalScale.setScalar(normal)
-  return material
-}
-
 function addPart(
   root: Group,
   name: string,
@@ -114,120 +94,72 @@ function addPart(
   root.add(part)
 }
 
-function katanaBlade(tip: number) {
-  const contour = [
-    [0, -0.027, 0.026, 0.0076],
-    [0.14, -0.028, 0.028, 0.0075],
-    [0.35, -0.024, 0.031, 0.0068],
-    [0.68, -0.011, 0.040, 0.0060],
-    [0.84, 0.001, 0.049, 0.0052],
-    [0.92, 0.014, 0.059, 0.0045],
-    [0.962, 0.028, 0.064, 0.0032],
-    [0.987, 0.047, 0.0669, 0.00155],
-    [0.998, 0.060, 0.0651, 0.00060],
-    [1, 0.0637, 0.0643, 0.00023],
-  ]
-  const cross = [
-    [0, 0.54], [0.075, 0.88], [0.155, 0.97], [0.315, 1], [0.43, 0.98],
-    [0.545, 0.92], [0.65, 0.81], [0.755, 0.59], [0.864, 0.32], [1, 0.05],
-  ]
-  const profile = [
-    ...cross.map(([u, height]) => [u, -height]),
-    ...[...cross].reverse(),
-  ]
-  const start = 0.153
-  const samples = [...new Set([
-    ...Array.from({ length: 27 }, (_, i) => i / 26),
-    ...contour.map(row => row[0]),
-    ...chips.flatMap(chip => [chip.at - chip.before, chip.at - chip.before * 0.39,
-      chip.at, chip.at + chip.after * 0.29, chip.at + chip.after]),
-  ])].sort((a, b) => a - b)
-  const rows = samples.map(t => {
-    const j = contour.findIndex((row, i) => i > 0 && row[0] >= t)
-    const a = contour[j - 1], b = contour[j]
-    const f = (t - a[0]) / (b[0] - a[0])
-    const left = mix(a[1], b[1], f), right = mix(a[2], b[2], f)
-    const half = mix(a[3], b[3], f)
-    let chipDepth = 0
-    for (const chip of chips) {
-      const d = t - chip.at
-      chipDepth += chip.depth * Math.max(0, 1 - Math.abs(d) / (d < 0 ? chip.before : chip.after))
-    }
-    return profile.map(([u, h]) => {
-      const fracture = Math.max(0, (u - 0.74) / 0.26) ** 1.7 * chipDepth
-      return [mix(left, right, u) - fracture, h * half, mix(start, tip, t), u, t] as Point
-    })
-  })
-  // Preserve the change in angle at the spine and the ridge of the cutting bevel.
-  const face = [[0, 1], [1, 2, 3, 4, 5, 6], [6, 7, 8, 9]]
-  const last = profile.length - 1
-  const bands = [
-    ...face, [cross.length - 1, cross.length],
-    ...[...face].reverse().map(band => [...band].reverse().map(i => last - i)),
-    [last, 0],
-  ]
-  const facets = bands.map(band => grid(rows.map(row => {
-    const points = band.map(i => [...row[i]] as Point)
-    if (points[0][3] === points.at(-1)![3])
-      points.at(-1)![3] += points[0][3] === 0 ? 0.012 : -0.012
-    return points
-  })))
-  const ring = (row: Point[]) => [...row, row[0]]
-  return mergeGeometries([...facets, cap(ring(rows[0]), true), cap(ring(rows.at(-1)!))])
-}
+const bladeHeel = .153
+const yokote = .89
 
-function gripWrap() {
-  const pieces = []
-  for (let i = 0; i < 7; i++) {
-    for (const direction of [-1, 1]) {
-      const rows = [0, 0.5, 1].map(v =>
-        Array.from({ length: segments + 1 }, (_, j) => {
-          const angle = tau * (j % segments) / segments
-          const raised = 0.00105 * (1 + direction * Math.sin(angle) * (-1) ** i)
-          const roll = Math.sin(Math.PI * v) * 0.0006
-          return [
-            (0.0315 + raised + roll) * Math.cos(angle),
-            (0.0200 + raised + roll) * Math.sin(angle),
-            -0.199 + i * 0.0405 + direction * 0.015 * Math.cos(angle) + (v - 0.5) * 0.0162,
-            j / segments, v,
-          ] as Point
-        }),
-      )
-      pieces.push(grid(rows, false, true))
-    }
+// Each longitudinal band owns its normals. The planes meet at a true ridge,
+// while their normals remain continuous along the shallow bend of the back.
+function katanaBlade(tip: number) {
+  // Mune, shinogi-ji, hiraji, ha. Fraction runs from the back to the edge.
+  const face = [[0, 0], [.062, .62], [.30, 1], [.795, .36], [1, .012]]
+  const perimeter = [...face, ...face.slice(1).reverse().map(([u, h]) => [u, -h])]
+  const sections = Array.from({ length: 17 }, (_, i) => i * yokote / 16)
+  const pointSections = [yokote, .923, .95, .975, .989, .997]
+  function station(t: number, [u, h]: number[]): Point {
+    const point = Math.max(0, (t - yokote) / (1 - yokote))
+    const back = mix(.025, .064, t) - .013 * 4 * t * (1 - t)
+    const width = mix(.052, .041, t) * (1 - point ** 1.25)
+    const half = mix(.0074, .0047, t) * (1 - point)
+    // A small oblique yokote separates the long planes from the point polish.
+    const tilt = .009 * (u - .5) * Math.max(0, 1 - Math.abs(t - yokote) / .10)
+    return [back - u * width, h * half, mix(bladeHeel, tip, t + tilt), u, t + tilt]
   }
-  return mergeGeometries(pieces)
+  const facets: BufferGeometry[] = []
+  for (let i = 0; i < perimeter.length; i++) {
+    const a = perimeter[i], b = perimeter[(i + 1) % perimeter.length]
+    const row = (t: number) => {
+      const r = [station(t, a), station(t, b)]
+      // Give the finite thickness of the cutting edge a valid tangent basis.
+      if (a[0] === b[0]) r[1][3] -= .004
+      return r
+    }
+    facets.push(grid(sections.map(row)), grid(pointSections.map(row)))
+    facets.push(geometry([...row(pointSections.at(-1)!), [.064, 0, tip, (a[0] + b[0]) / 2, 1]], [0, 1, 2]))
+  }
+  const heel = perimeter.map(p => station(0, p))
+  facets.push(cap([...heel, heel[0]], true))
+  return mergeGeometries(facets)
 }
 
 export function buildTravelerWeapon(tip: number) {
   const sword = new Group()
   sword.name = 'TravelerKatana'
-  const steelTexture = steelMaps(chips)
-  const steel = finish('Directional steel and temper line', steelTexture, 0.41, {
-    metalness: .88,
-    emissive: new Color(0.010, 0.072, 0.066),
-    emissiveMap: steelTexture.emissive,
-    anisotropy: 0.24,
-    anisotropyRotation: Math.PI / 2,
+  const maps = steelMaps()
+  const steel = new MeshPhysicalMaterial({
+    name: 'Longitudinally polished steel',
+    map: maps.base, normalMap: maps.normal, roughnessMap: maps.orm, metalnessMap: maps.orm,
+    roughness: 1, metalness: 1, anisotropy: .31, anisotropyRotation: Math.PI / 2,
   })
+  steel.normalScale.setScalar(.28)
   const fittings=travelerSurface()
 
   addPart(sword, 'ChippedSteel', katanaBlade(tip), steel)
   addPart(sword, 'Guard', fitting([
-    [0.108, 0.061, 0.035], [0.111, 0.070, 0.041], [0.115, 0.073, 0.042],
-    [0.121, 0.073, 0.042], [0.126, 0.067, 0.039], [seat, 0.058, 0.033],
-  ]), fittings, 'gold')
+    [0.113, 0.065, 0.037], [0.116, 0.073, 0.042],
+    [0.125, 0.073, 0.042], [seat, 0.065, 0.037],
+  ]), fittings, 'iron')
   addPart(sword, 'CollarAndPommel', mergeGeometries([
     fitting([[seat, 0.035, 0.013], [0.134, 0.037, 0.014], [0.173, 0.035, 0.012],
       [0.193, 0.033, 0.010], [0.197, 0.032, 0.009]]),
     fitting([[-0.227, 0.026, 0.016], [-0.223, 0.031, 0.0195],
       [-0.216, 0.0325, 0.020], [-0.210, 0.033, 0.021]]),
-  ]), fittings, 'gold')
+  ]), fittings, 'bronze')
   addPart(sword, 'Grip', fitting([
     [-0.216, 0.029, 0.0185], [-0.204, 0.030, 0.019], [-0.095, 0.029, 0.0185],
     [0.043, 0.030, 0.019], [0.095, 0.032, 0.020], [0.109, 0.029, 0.0185],
-  ]), fittings, 'lining')
-  addPart(sword, 'Braid', gripWrap(), fittings, 'braid')
+  ]), fittings, 'braid')
+  addPart(sword, 'Fuchi', fitting([[.094, .032, .020], [.097, .034, .021],
+    [.111, .034, .021], [.114, .032, .020]]), fittings, 'iron')
   const saya = new Group()
   saya.name = 'TravelerSaya'
   // The bore widens towards the mouth to clear the curve along the entire slide.
@@ -254,6 +186,6 @@ export function buildTravelerWeapon(tip: number) {
     grid([bore[0], ...shell.slice(0, 3)], false, true),
     grid([...shell.slice(-3), heel], false, true),
     cap(heel),
-  ]), fittings, 'gold')
+  ]), fittings, 'bronze')
   return { katana: sword, saya }
 }

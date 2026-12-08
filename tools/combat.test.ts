@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
-import { Sword, swordContact } from '../src/game/combat'
+import { Sword, bladeClashPoint, swordContact } from '../src/game/combat'
 import { CHARGED_STAGE, IAI_STAGE, TUNE } from '../src/core/config'
 import { ContactFeedback, impactProfiles } from '../src/game/impact'
 const tick = (s: Sword, n: number) => {
@@ -17,6 +17,31 @@ test('sweep catches a target between successive blade poses and misses above it'
   f.y = 3
   assert.ok(!swordContact(a, b, c, d, f, 0.3, 1.8))
 })
+test('clash glints resolve the same instant on both moving blades', () => {
+  const blade = (x: number, z: number) => new V(x, 1, z)
+  const defender = { prevBase: blade(-1, 0), prevTip: blade(1, 0), base: blade(-.9, 0), tip: blade(1.1, 0) }
+  const threat = {
+    prevBase: new V(-.2, .5, -.26), prevTip: new V(-.2, 1.5, -.26),
+    base: new V(.8, .5, .74), tip: new V(.8, 1.5, .74),
+  }
+  const hit = new V(0, 0, .5)
+  const at = bladeClashPoint(hit, defender, hit, threat)
+  assert.equal(at, hit)
+  assert.ok(at.distanceTo(blade(.06, 0)) < .006, JSON.stringify(at))
+  assert.deepEqual(threat.base.toArray(), [.8, .5, .74])
+})
+
+test('radial and separated weapon contacts stay on the defending edge, including a collapsed pose', () => {
+  const base = new V(0, 1, 0), tip = new V(0, 1, 2)
+  const defender = { base, tip, prevBase: base, prevTip: tip }
+  const hit = new V(.8, .5, 1.1), expected = new V(0, 1, 1.1)
+  const output = new V()
+  assert.ok(bladeClashPoint(output, defender, hit).equals(expected))
+  const other = { ...defender, base: new V(2, 1, 0), prevBase: new V(2, 1, 0), tip: new V(2, 1, 2), prevTip: new V(2, 1, 2) }
+  assert.ok(bladeClashPoint(output, defender, hit, other).equals(expected))
+  assert.ok(bladeClashPoint(output, { ...defender, tip: base, prevTip: base }, hit).equals(base))
+})
+
 test('a press early in each attack survives until the next combo link', () => {
   const s = new Sword()
   s.tick(TUNE.step, TUNE.step, true, false, { sheathed: true })

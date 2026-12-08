@@ -205,3 +205,31 @@ test('only a covering enemy fades and its original material is restored', () => 
   geometry.dispose()
   original.dispose()
 })
+
+test('blade impulse mirrors across the lens, draws the boom in and releases cleanly', () => {
+  const physics = new Physics()
+  const feet = new Vector3(0, 8, 0)
+  const input = { yaw: 0, pitch: .1, firstPerson: false }
+  const camera = new ChaseCamera()
+  const heading = new Vector3(1, 0, 0)
+  const scene = { drawn: true, target: null, hitShake: 0, hitLens: 0 }
+  const tick = () => camera.update(1 / 120, feet, 0, input, physics, 0, heading, scene)
+  for (let i = 0; i < 200; i++) tick()
+  const baseZ = camera.camera.position.z
+  const baseFov = camera.camera.fov
+  scene.hitShake = .67
+  scene.hitLens = -4.4
+  tick()
+  const roll = camera.camera.rotation.z
+  assert.ok(roll > .005 && roll < .015)
+  assert.ok(camera.camera.position.z < baseZ - .12)
+  assert.ok(camera.camera.fov < baseFov - 4.2)
+  heading.negate()
+  tick()
+  assert.equal(camera.camera.rotation.z, -roll)
+  scene.hitShake = scene.hitLens = 0
+  tick()
+  assert.equal(camera.camera.rotation.z, 0)
+  assert.ok(Math.abs(camera.camera.position.z - baseZ) < .001)
+  physics.world.free()
+})

@@ -64,10 +64,11 @@ export function draperyColors(across: number, down: number, scarf: boolean) {
 
 // The katana still shares one compact atlas across its metal, grip and saya.
 const finishes = {
-  gold: [0xa48a63, .36, .86],
-  lacquer: [0x242328, .33, .12],
+  iron: [0x434449, .43, .88],
+  bronze: [0x827059, .35, .89],
+  lacquer: [0x202527, .28, .06],
   lining: [0x303137, .63, .11],
-  braid: [0x3c3735, .80, .02],
+  braid: [0x333435, .77, .01],
 } as const
 export type TravelerFinish = keyof typeof finishes
 const tile = 128, atlas = tile * Object.keys(finishes).length, pad = 6

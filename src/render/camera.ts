@@ -113,9 +113,10 @@ export class ChaseCamera {
       armPitch = this.pitch + TUNE.camera.framingTilt * chase,
       pitchCos = Math.cos(armPitch),
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
+      lensKick = scene?.hitLens ?? 0,
       shoulder = 1.02 - close * .34 - this.lockBlend * .35 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
       distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema +
-        this.lockBlend * chase * clamp(range * .09, .08, .80)
+        lensKick * .037 + this.lockBlend * chase * clamp(range * .09, .08, .80)
 
     // Move the eye backward a little when a nearby actor fills the lens.
     let retreat = 0
@@ -158,10 +159,12 @@ export class ChaseCamera {
       90,
     )
     this.lensFov = starting ? targetFov : damp(this.lensFov, targetFov, 8, dt)
-    this.camera.fov = clamp(this.lensFov + (scene?.hitLens ?? 0) * (1 - .58 * eye), 61, 100)
+    this.camera.fov = clamp(this.lensFov + lensKick * (1 - .58 * eye), 61, 100)
     this.camera.near = .09 + .07 * eye
     this.camera.updateProjectionMatrix()
-    this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025, this.yaw + this.framing, this.bank, 'YXZ')
+    const edgeAcrossFrame = hitDirection ? hitDirection.x * yawCos - hitDirection.z * yawSin : 0
+    const contactRoll = edgeAcrossFrame * (scene?.hitShake ?? 0) * .016 * chase
+    this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025, this.yaw + this.framing, this.bank + contactRoll, 'YXZ')
 
     // The entire near plane needs clearance, including the corners in wide viewports.
     const halfHeight = Math.tan(this.camera.fov * Math.PI / 360),

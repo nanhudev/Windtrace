@@ -1,8 +1,11 @@
-import { clamp } from '../core/config'
+import { CHARGED_STAGE, IAI_STAGE, clamp } from '../core/config'
 import type { ImpactKind } from './impact'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
 export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'uiVolume'
 type Channel = 'effects' | 'opening' | 'menu' | 'master'
+
+// Modes of the same struck blade; the upper modes lose energy first.
+const steelModes = [886, 1427, 2261, 3529, 5017] as const
 
 export class Sound {
   ctx?: AudioContext
@@ -21,6 +24,9 @@ export class Sound {
   private openingVoices = new Set<AudioScheduledSourceNode>()
   private combatVoices = new Set<AudioScheduledSourceNode>()
   private windStrength = 0.036
+  private lastParry = -Infinity
+  private parryRise = 0
+  private rubbing?: AudioBufferSourceNode
   init() {
     if (!this.ctx) {
       if (typeof AudioContext === 'undefined') return
@@ -177,7 +183,9 @@ export class Sound {
       g.disconnect()
       p.disconnect()
       voices?.delete(n)
+      if (this.rubbing === n) this.rubbing = undefined
     }
+    return n
   }
   beginOpening() {
     if (!this.ctx || !this.bus) return
@@ -210,38 +218,37 @@ export class Sound {
     window.setTimeout(() => mix.disconnect(), 85)
   }
   swing(stage: number) {
-    this.air(
-      650 + Math.random() * 160,
-      stage === 3 ? 7000 : 4400,
-      0.11 + stage * 0.012,
-      0.49,
-      0.83,
-    )
-    this.tone(235 + stage * 21, 58, 0.09, 0.14, 'triangle')
+    const heavy = stage === 2 || stage === CHARGED_STAGE
+    const quick = stage === 3 || stage === IAI_STAGE
+    const side = stage === 1 ? -.15 : .12
+    this.air(heavy ? 880 : 1240, quick ? 6200 : 4080, quick ? .063 : .092, heavy ? .47 : .35, .85, side, 'effects', .014)
+    this.air(heavy ? 580 : 870, 240, heavy ? .12 : .074, heavy ? .24 : .13, .72, -side)
   }
   private executeContact(pan: number) {
-    this.air(3270, 460, .11, .42, 1.16, pan)
-    this.tone(107, 32, .22, .58, 'triangle', 0, pan)
-    this.tone(1470, 1430, 0.26, 0.21, 'sine', 0.015)
-    this.tone(2180, 2090, 0.18, 0.12, 'sine', 0.026)
+    this.air(3820, 710, .056, .42, 1.16, pan)
+    this.tone(116, 39, .15, .56, 'triangle', 0, pan)
+    this.tone(68, 32, .20, .29, 'sine', .008, pan)
+    this.tone(1591, 1553, .17, .13, 'sine', .012, pan)
+    this.tone(2611, 2527, .09, .07, 'sine', .005, pan)
   }
   metal(beat: 'draw' | 'slide' | 'seat' | 'flick') {
+    if (this.rubbing && this.ctx) {
+      this.rubbing.stop(this.ctx.currentTime + .004)
+      this.rubbing = undefined
+    }
     if (beat === 'draw') {
-      this.air(2400, 6700, 0.13, 0.18, 1.8)
-      this.tone(1740, 2380, 0.13, 0.11)
+      this.rubbing = this.air(1430, 4350, .093, .20, 1.55)
+      this.tone(2018, 2093, .065, .077, 'sine')
+    } else if (beat === 'slide') {
+      this.rubbing = this.air(2880, 825, .195, .17, 1.95, 0, 'effects', .011)
+    } else if (beat === 'seat') {
+      // The collar meets the mouth once. Its two resonances share that onset.
+      this.air(4040, 1230, .023, .48, 1.03, 0, 'effects', .002)
+      this.tone(394, 167, .049, .36, 'triangle')
+      this.tone(3297, 3072, .043, .20, 'sine', .002)
+    } else {
+      this.air(2260, 830, .059, .17, 1.03)
     }
-    if (beat === 'slide') this.air(3500, 1070, 0.27, 0.17, 2.4)
-    if (beat === 'seat') {
-      this.air(4650, 1290, 0.029, 0.46, 1.18)
-      this.tone(287, 118, 0.079, 0.31, 'triangle')
-      this.tone(2930, 1390, 0.045, 0.2, 'triangle', 0.018)
-      this.tone(4180, 3270, 0.056, 0.1, 'sine', 0.024)
-    }
-    if (beat === 'flick') this.air(1250, 2900, 0.065, 0.15)
-  }
-  trialMilestone() {
-    for (const [index, pitch] of [988, 1319, 1760].entries())
-      this.tone(pitch, pitch * .998, .19, .065, 'sine', index * .06)
   }
   hit(heavy = false, pan = 0) {
     this.air(heavy ? 2350 : 3650, heavy ? 320 : 720, heavy ? .13 : .071, heavy ? .43 : .32, .96, pan)
@@ -252,11 +259,7 @@ export class Sound {
     if (kind === 'guard') return this.guard(pan)
     if (kind === 'parry') return this.parry(pan)
     if (kind === 'break') return this.postureBreak(pan)
-    if (kind === 'execute') {
-      this.executeContact(pan)
-      this.tone(71, 32, .24, .32, 'sine', .018, pan)
-      return
-    }
+    if (kind === 'execute') return this.executeContact(pan)
     this.hit(kind === 'heavy' || kind === 'iai', pan)
     if (kind === 'iai') this.tone(1874, 1206, .14, .16, 'sine', .008, pan)
     if (kind === 'kill') this.tone(522, 791, .14, .11, 'sine', .037, pan)
@@ -307,26 +310,23 @@ export class Sound {
     this.tone(710, 680, .32, .12, 'triangle', .049, pan)
   }
   parry(pan = 0) {
-    this.air(7900, 2100, .074, .72, .68, pan)
-    this.tone(137, 42, .19, .46, 'triangle', 0, pan)
-    this.tone(3420, 2160, .086, .21, 'triangle', 0, pan)
-    ;[830, 1364, 2153, 3179, 4829].forEach((f, i) =>
-      this.tone(
-        f,
-        f * 0.98,
-        0.52 - i * 0.069,
-        0.32 / (1 + i * 0.59),
-        'sine',
-        i * .002,
-        pan,
-      ),
-    )
-    this.tone(1650, 2420, .23, .12, 'sine', .056, pan)
+    if (!this.ctx) return
+    const now = this.ctx.currentTime
+    this.parryRise = now - this.lastParry < 3.2 ? Math.min(4, this.parryRise + 1) : 0
+    this.lastParry = now
+    const ratio = 2 ** (this.parryRise * 24 / 1200)
+    this.air(7200, 2590, .031, .59, .85, pan, 'effects', .002)
+    this.tone(170, 67, .094, .27, 'triangle', 0, pan)
+    for (let i = 0; i < steelModes.length; i++) {
+      const hz = steelModes[i] * ratio
+      this.tone(hz, hz * .994, .48 - i * .083, .33 / (1 + i * .56), 'sine', i * .0008, pan)
+    }
   }
   guard(pan = 0) {
-    this.air(1500, 460, 0.088, 0.38, 1.15, pan)
-    this.tone(156, 70, 0.12, 0.38, 'triangle', 0, pan)
-    this.tone(690, 530, 0.08, 0.10, 'sine', .013, pan)
+    this.lastParry = -Infinity
+    this.air(1620, 490, .059, .36, 1.05, pan)
+    this.tone(172, 78, .106, .39, 'triangle', 0, pan)
+    this.tone(717, 650, .072, .13, 'sine', .003, pan)
   }
   windStep() {
     this.air(390, 1380, 0.20, 0.27, 0.68)
@@ -350,10 +350,13 @@ export class Sound {
     this.air(1280, 2000, 0.13, 0.085, 1)
   }
   hurt() {
+    this.lastParry = -Infinity
     this.tone(141, 45, 0.25, 0.5, 'triangle')
     this.air(1100, 250, 0.16, 0.33)
   }
   resetCinema() {
+    this.lastParry = -Infinity
+    this.rubbing = undefined
     this.endOpening()
     this.windStrength = 0.036
     if (!this.ctx || !this.bus) return
