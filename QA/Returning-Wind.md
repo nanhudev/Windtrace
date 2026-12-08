@@ -37,9 +37,9 @@
 - 通过普通键鼠事件驱动固定步长模拟，从南端进入六处驻地，耗时 68.23 游戏秒，击败 13/13，完成 10 次精准防反和 13 次反击。守坛战结束位置为 (11.42, −119.77)。结算后步行到 (11.90, −127.55)，看到三地名，北端位置与全清记录均可读回。
 - 另从仅余守坛者的检查点，沿碑文路线实际步行约 365 米。六处旅途铭文在各自地标出现，胜后铭文在全清路线验证。物理路线覆盖双翼、三道拱门、北坡首阶和崖边，全部 13 个原始驻敌坐标可直接生成。
 - 全图以 16 米分块筛选草丛。四种形态共用一批实例，远景衔接同方向的地面风浪。太阳阴影覆盖 106 米宽的玩家周边，以光源坐标对齐阴影纹素，默认阴影图为 2048²。实测太阳目标从出生点随行至北坛。
-- 开发构建中的 480 × 270 Chromium 使用 ANGLE/Vulkan SwiftShader。沿路线 17 个同步回读样本为 16–36 次绘制、135,187–216,472 三角面。首营战斗 26 次绘制，北崖单独取样 14 次绘制、66,837 三角面。800 × 450 的六处固定景别为 20–30 次绘制、约 12.6–23.4 万三角面。以上是实测视角峰值。北坛接敌时另采正常画面循环，无同步像素回读。18 帧、17 个间隔共 8.23 秒，平均 2.07 FPS，中位帧时间 377 毫秒，P95 为 1,169 毫秒；该段为 20–25 次绘制。未测实体显卡。
+- 开发构建中的 480 × 270 Chromium 使用 ANGLE/Vulkan SwiftShader。与同期主干整合后，沿路线实测为 15–35 次绘制、135,803–217,084 三角面。北崖单独取样 13 次绘制、67,453 三角面。800 × 450 的六处固定景别为 20–30 次绘制、约 12.6–23.4 万三角面。以上是实测视角峰值。北坛接敌时另采正常画面循环，无同步像素回读。两次运行均记录 18 帧。地图分支为 2.07 FPS；整合主干后 17 个间隔共 33.41 秒，平均 0.51 FPS，中位帧时间 1,797 毫秒，该段为 19–24 次绘制。未测实体显卡。
 - 修正了实走中发现的两处阻断。北坡第一阶沿地形贴合，角色可连跑上坛。守坛剑士追击时采用当前地图边界，解决了从坛上被拉回旧边界的问题。
-- npm test 全部 70 项通过，npm run build 主包与实验地图均构建成功。单测包含地形、驻点、存档、碑文、镜头、草海与阴影。浏览器战斗机制 38/38、场景系统 21/21。旧测试中的出生距离、碰撞柱、试炼平地和镜头视距随新地图迁移，防反时窗和 4.68 米追击断言保留。
+- 地图分支 npm test 共 70 项，整合最新主干后 78 项全部通过，npm run build 主包与实验地图均构建成功。单测包含地形、驻点、存档、碑文、镜头、草海与阴影。浏览器战斗机制 38/38、场景系统 21/21。旧测试中的出生距离、碰撞柱、试炼平地和镜头视距随新地图迁移，防反时窗和 4.68 米追击断言保留。逆着日光看古道时，刀尖蓄力反光以同一批网格加一条冷色暗边，保证明亮地面上的辨识度。
 
 ## 改动文件
 
@@ -52,7 +52,7 @@
 - `src/flow/`　`persistence.ts`、`session.ts`
 - `src/game/`　`field-fixtures.ts`、`field.ts`、`fixtures.ts`、`inscriptions.ts`、`replay-route.ts`、`replay.ts`、`run.ts`、`traveler-review.ts`
 - `src/`　`main.ts`
-- `src/render/`　`camera.ts`、`daylight.ts`、`effects.ts`、`entry-shot.ts`、`film.ts`、`ground-contacts.ts`
+- `src/render/`　`camera.ts`、`combat-signals.ts`、`daylight.ts`、`effects.ts`、`entry-shot.ts`、`film.ts`、`ground-contacts.ts`
 - `src/ui/`　`hud.ts`、`menu.ts`、`style.css`
 - `src/world/`　`air.ts`、`clouds.ts`、`ground-art.ts`、`materials.ts`、`meadow.ts`、`ridges.ts`、`scenery.ts`、`terrain.ts`、`visibility.ts`、`world.ts`
 - `tools/`　`camera.test.ts`、`duel.browser.mjs`、`enemy.browser.mjs`、`fauna.browser.mjs`、`field.test.ts`、`flow.browser.mjs`、`flow.test.ts`、`inscriptions.test.ts`、`meadow.test.ts`、`terrain.test.ts`、`traveler.browser.mjs`
