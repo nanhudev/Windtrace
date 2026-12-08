@@ -2,6 +2,7 @@ import * as T from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { Carry } from './carry'
 import { Scabbard, sheathPhases } from './scabbard'
+import { loadTravelerWeapon } from './weapon-model'
 import { daylight } from '../render/daylight'
 import { WIND_SLASH_STAGE, clamp, damp, deltaAngle } from '../core/config'
 import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
@@ -24,19 +25,19 @@ const library = new Map<Kind, GLTF>(),
 let katana: T.Object3D, saya: T.Object3D
 export async function loadActors() {
   const assets = import.meta.env.BASE_URL + 'assets/'
-  const kinds: Kind[] = ['traveler', 'roamer', 'beast', 'guardian', 'duelist']
-  const [, blade, sheath] = await Promise.all([
-    Promise.all(
-      kinds.map(async (kind) => {
-        const path = kind === 'traveler' ? 'traveler.glb?weapon=separate' : kind + '.glb'
-        library.set(kind, await loader.loadAsync(assets + path))
-      }),
-    ),
-    loader.loadAsync(assets + 'traveler-katana.glb'),
-    loader.loadAsync(assets + 'traveler-saya.glb'),
+  const kinds: Kind[] = ['roamer', 'beast', 'guardian', 'duelist']
+  const [, weapon] = await Promise.all([
+    Promise.all(kinds.map(async (kind) => {
+      library.set(kind, await loader.loadAsync(assets + kind + '.glb'))
+    })),
+    loader.loadAsync(assets + 'traveler.glb?weapon=separate').then((traveler) => {
+      library.set('traveler', traveler)
+      const tip = traveler.scene.getObjectByName('BladeTip')!.position.z
+      return loadTravelerWeapon(tip)
+    }),
   ])
-  katana = blade.scene
-  saya = sheath.scene
+  katana = weapon.katana
+  saya = weapon.saya
 }
 const down = new T.Vector3(0, -1, 0),
   front = new T.Vector3(0, 0, 1),

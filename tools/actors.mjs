@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
-import { travelerBladeTip, writeTravelerWeaponAssets } from './traveler-weapon.mjs'
 fs.mkdirSync('public/assets', { recursive: true })
 for (const k of texKinds) {
   for (const [label, buf] of Object.entries(maps(k)))
@@ -650,7 +649,7 @@ function humanoid(kind) {
   if (kind === 'traveler') {
     const weapon = m.node('Weapon', pairs.R.hand)
     m.node('BladeBase', weapon, [0, 0, 0.16])
-    m.node('BladeTip', weapon, travelerBladeTip)
+    m.node('BladeTip', weapon, [0.064, 0, 1.7])
   } else {
     katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
   }
@@ -735,7 +734,6 @@ function humanoid(kind) {
   m.save('public/assets/' + kind + '.glb')
 }
 for (const k of Object.keys(palettes)) humanoid(k)
-writeTravelerWeaponAssets()
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),

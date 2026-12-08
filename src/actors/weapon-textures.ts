@@ -1,54 +1,104 @@
-import { png } from './sculpt.mjs'
+import {
+  ClampToEdgeWrapping,
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  NoColorSpace,
+  RGBAFormat,
+  SRGBColorSpace,
+  type Texture,
+} from 'three'
 
-const mix = (a, b, t) => a + (b - a) * t
-const smooth = (a, b, x) => {
+export type WeaponMaps = {
+  base: Texture
+  orm: Texture
+  normal: Texture
+  emissive?: Texture
+}
+
+type Sample = {
+  color: number[]
+  relief: number
+  roughness: number
+  metalness: number
+  glow?: number
+}
+
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
   return t * t * (3 - 2 * t)
 }
-const tint = (base, color, amount) => base.map((value, i) => mix(value, color[i], amount))
+const tint = (base: number[], color: number[], amount: number) => base.map((value, i) => mix(value, color[i], amount))
 
-function hash(x, y) {
+function hash(x: number, y: number) {
   let n = Math.imul(x + 29, 1597334677) ^ Math.imul(y + 13, 3812015801)
   n = Math.imul(n ^ (n >>> 16), 2246822519)
   return ((n ^ (n >>> 13)) >>> 0) / 4294967295
 }
 
-function noise(x, y) {
+function noise(x: number, y: number) {
   const ix = Math.floor(x), iy = Math.floor(y)
   const u = smooth(0, 1, x - ix), v = smooth(0, 1, y - iy)
   return mix(mix(hash(ix, iy), hash(ix + 1, iy), u),
     mix(hash(ix, iy + 1), hash(ix + 1, iy + 1), u), v)
 }
 
-function patch(u, v, x, y, rx, ry) {
+function patch(u: number, v: number, x: number, y: number, rx: number, ry: number) {
   return 1 - smooth(0.1, 1, Math.hypot((u - x) / rx, (v - y) / ry))
 }
 
-// Base and emission are sRGB. The normal and packed roughness/metalness are linear data.
-function bake(width, height, sample, emissive = false) {
-  const pixels = Array.from({ length: width * height }, (_, i) =>
-    sample((i % width) / (width - 1), Math.floor(i / width) / (height - 1)))
-  const at = (x, y) => pixels[y * width + x]
-  const heightAt = (x, y) =>
-    at(Math.min(width - 1, Math.max(0, x)), Math.min(height - 1, Math.max(0, y))).relief
-  const maps = {
-    base: png(width, height, (x, y) => at(x, y).color),
-    orm: png(width, height, (x, y) => {
-      const { roughness, metalness } = at(x, y)
-      return [255, roughness * 255, metalness * 255]
-    }),
-    normal: png(width, height, (x, y) => {
-      const nx = heightAt(x - 1, y) - heightAt(x + 1, y)
-      const ny = heightAt(x, y - 1) - heightAt(x, y + 1)
-      const length = Math.hypot(nx, ny, 1)
-      return [128 + 127 * nx / length, 128 + 127 * ny / length, 128 + 127 / length]
-    }),
-  }
-  if (emissive) maps.emissive = png(width, height, (x, y) => Array(3).fill(at(x, y).glow * 255))
-  return maps
+function texture(data: Uint8Array, width: number, height: number, color: boolean) {
+  const map = new DataTexture(data, width, height, RGBAFormat)
+  map.colorSpace = color ? SRGBColorSpace : NoColorSpace
+  map.wrapS = map.wrapT = ClampToEdgeWrapping
+  map.magFilter = LinearFilter
+  map.minFilter = LinearMipmapLinearFilter
+  map.generateMipmaps = true
+  map.needsUpdate = true
+  return map
 }
 
-export function steelMaps(chips) {
+const byte = (n: number) => Math.round(Math.max(0, Math.min(255, n)))
+
+function bake(width: number, height: number, sample: (u: number, v: number) => Sample, emissive = false): WeaponMaps {
+  const count = width * height
+  const relief = new Float64Array(count)
+  const color = new Uint8Array(count * 4)
+  const packed = new Uint8Array(count * 4)
+  const normals = new Uint8Array(count * 4)
+  const emission = emissive ? new Uint8Array(count * 4) : undefined
+  for (let i = 0; i < count; i++) {
+    const point = sample(i % width / (width - 1), Math.floor(i / width) / (height - 1))
+    relief[i] = point.relief
+    color.set([...point.color.map(byte), 255], i * 4)
+    packed.set([255, byte(point.roughness * 255), byte(point.metalness * 255), 255], i * 4)
+    if (emission) {
+      const glow = byte((point.glow ?? 0) * 255)
+      emission.set([glow, glow, glow, 255], i * 4)
+    }
+  }
+  const at = (x: number, y: number) =>
+    relief[Math.min(height - 1, Math.max(0, y)) * width + Math.min(width - 1, Math.max(0, x))]
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const nx = at(x - 1, y) - at(x + 1, y)
+      const ny = at(x, y - 1) - at(x, y + 1)
+      const length = Math.hypot(nx, ny, 1)
+      normals.set([byte(128 + 127 * nx / length), byte(128 + 127 * ny / length),
+        byte(128 + 127 / length), 255], (y * width + x) * 4)
+    }
+  }
+  return {
+    base: texture(color, width, height, true),
+    orm: texture(packed, width, height, false),
+    normal: texture(normals, width, height, false),
+    emissive: emission ? texture(emission, width, height, true) : undefined,
+  }
+}
+
+export function steelMaps(chips: readonly { at: number }[]) {
   return bake(128, 1024, (u, v) => {
     const brush = noise(u * 164 + 2.2 * v, v * 38)
     const steel = noise(u * 18, v * 61)
