@@ -64,6 +64,7 @@ export class Run {
   stop = 0
   slow = 0
   film = 0
+  hitDirection = new Vector3()
   pulse = 0
   hurt = 0.0
   guardFX = 0
@@ -137,6 +138,7 @@ export class Run {
     this.defeated.clear()
     this.growth.reset()
     this.choices = []
+    this.hitDirection.set(0,0,0)
     this.hero.carry.reset()
     this.hero.resetAction()
     this.uid = 0
@@ -312,6 +314,7 @@ export class Run {
         died,
       )
     else this.effects.burst(mid, died ? 20 : 9, died ? 1.1 : 0.75, false)
+    if(!died)e.rig.flash(true)
     this.hits++
     this.emit('hit', e.id)
     if (died) {
@@ -378,6 +381,7 @@ export class Run {
     const s = this.sword
     this.hero.motion.contact(s.stage)
     impactDir.subVectors(this.hero.tip, this.hero.prevTip).normalize()
+    this.hitDirection.copy(impactDir)
     e.rig.recoil(impactDir, s.stage >= 2 ? 11 : 8)
     this.damage(
       e,
@@ -439,6 +443,7 @@ export class Run {
     if (this.sword.guardLeft > 0) {
       this.sword.parry()
       impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+      this.hitDirection.copy(impactDir)
       this.hero.recoil(impactDir, 5.5)
       this.hero.motion.contact(3)
       e.break()
@@ -635,7 +640,7 @@ export class Run {
     }
     if (
       !frozen &&
-      this.hero.carry.state === 'drawn' &&
+      this.hero.exposed &&
       s.stage >= 0 &&
       s.phase >= s.spec.open &&
       s.phase <= s.spec.close + 0.1
@@ -645,7 +650,7 @@ export class Run {
         this.hero.tip,
         this.hero.prevTip,
         s.seq,
-        s.stage,
+        s.move,
       )
     }
     if (s.active && !frozen && this.hero.exposed) {
@@ -718,6 +723,7 @@ export class Run {
     for (const e of this.enemies) {
       const old = e.state
       e.tick(world, p.pos, this.enemies, occupied < tokens, this.physics)
+      e.rig.flash(e.hitFlash>.052 && e.state!=='dead')
       if (e.severed) continue
       if (old === 'chase' && e.state === 'windup') occupied++
       if (e.flash) {

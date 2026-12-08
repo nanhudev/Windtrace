@@ -3,8 +3,9 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { Carry } from './carry'
 import { Scabbard } from './scabbard'
 import { daylight } from '../render/daylight'
-import { clamp, damp, deltaAngle } from '../core/config'
-import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
+import { clamp, damp } from '../core/config'
+import { Spring, SwordMotion } from './sword-motion'
+import { TravelerPose } from './traveler-pose'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
 export type Pose =
   | 'idle'
@@ -30,6 +31,16 @@ export async function loadActors() {
         ),
     ),
   )
+}
+const flashed=new WeakMap<T.Material,T.Material>()
+const flashMaterial=(original:T.MeshStandardMaterial)=>{
+  let lit=flashed.get(original)
+  if(!lit){
+    const m=original.clone()
+    m.emissive.setRGB(.73,.71,.57)
+    daylight(m,'actor');lit=m;flashed.set(original,m)
+  }
+  return lit
 }
 const down = new T.Vector3(0, -1, 0),
   front = new T.Vector3(0, 0, 1),
@@ -105,7 +116,14 @@ export class Rig {
   private cloak = 0
   private runBlend = 0
   readonly motion = new SwordMotion()
-  private turnPose = 0
+  traveler?: TravelerPose
+  private flashVisible=false
+  private skins:{mesh:T.Mesh;normal:T.Material|T.Material[];bright:T.Material|T.Material[]}[]=[]
+  flash(on:boolean){
+    if(on===this.flashVisible)return
+    this.flashVisible=on
+    for(const s of this.skins)s.mesh.material=on?s.bright:s.normal
+  }
   private impactPitch = new Spring(34, 0.67)
   private impactRoll = new Spring(31, 0.62)
   recoil(direction: T.Vector3, power: number) {
@@ -131,7 +149,8 @@ export class Rig {
     this.motion.reset()
     this.impactPitch.reset()
     this.impactRoll.reset()
-    this.turnPose = this.runBlend = this.cloak = 0
+    this.traveler?.reset()
+    this.runBlend = this.cloak = 0
     this.bladeAngle = -1.43
     this.bladeElevation = -0.4
     this.bladeRoll = -0.16
@@ -151,6 +170,11 @@ export class Rig {
       if (o instanceof T.Mesh) {
         for (const mat of Array.isArray(o.material) ? o.material : [o.material])
           if (mat.isMeshStandardMaterial) daylight(mat, 'actor')
+        if(kind!=='traveler'){
+          const normal=o.material
+          const bright=Array.isArray(normal)?normal.map(flashMaterial):flashMaterial(normal)
+          this.skins.push({mesh:o,normal,bright})
+        }
         o.castShadow = true
         o.receiveShadow = true
       }
@@ -199,6 +223,7 @@ export class Rig {
               ? 1.01
               : 1.04,
     )
+    if(kind==='traveler') this.traveler=new TravelerPose(this.root,this.nodes,this.mixer,this.idle,this.run,f.animations,this.carry,this.scabbard!,this.motion)
   }
   // Two-bone reach. Hand target and blade direction are in the actor's local coordinates.
   private reach(angle: number, elevation: number, reach: number, pose: Pose) {
@@ -214,17 +239,6 @@ export class Rig {
       guard ? 1.19 : idle ? 0.87 : 1.22 + Math.sin(elevation) * 0.34,
       guard ? 0.44 : idle ? 0.13 : Math.cos(angle) * 0.43 + 0.08,
     )
-    if (this.kind === 'traveler' && (idle || pose === 'cut')) {
-      // The hand keeps travelling out of the stroke while the feet can already run.
-      const ext = this.motion.reach,
-        sn = Math.sin(angle),
-        cs = Math.cos(angle)
-      B.set(
-        -0.38 + ext * (0.38 + sn * 0.47),
-        0.87 + ext * (0.32 + Math.sin(elevation) * 0.36),
-        0.13 + ext * (cs * 0.47 - 0.044),
-      )
-    }
     this.root.localToWorld(B)
     D.subVectors(B, A)
     let l = D.length()
@@ -278,6 +292,13 @@ export class Rig {
     this.lastPose = pose
     this.root.position.copy(pos)
     this.root.rotation.set(0, yaw, 0)
+    if(this.traveler){
+      this.carry.advance(dt)
+      this.traveler.update(dt,speed,grounded,vertical,pose,phase,stage,turn,land,
+        this.impactPitch.step(0,dt),this.impactRoll.step(0,dt))
+      this.sampleBlade()
+      return
+    }
     const n = this.nodes,
       beast = this.kind === 'beast'
     this.runBlend = damp(
@@ -335,16 +356,7 @@ export class Rig {
         e = -0.4,
         roll = -0.16
       const fighting = pose === 'cut' || pose === 'swing'
-      const hero = this.kind === 'traveler'
-      if (hero)
-        this.motion.step(fighting ? stage : -1, phase, speed, turn, land, dt)
-      if (fighting && hero) {
-        const u = strikeTravel(stage, phase),
-          p = strikePose(stage, u)
-        a = p.a + this.motion.wrist.value
-        e = p.elevation + this.motion.wrist.value * 0.36
-        roll = p.roll + this.motion.wrist.value * 0.56
-      } else if (fighting) {
+      if (fighting) {
         const p = bladePose(stage, phase)
         a = p.a
         e = p.elevation
@@ -375,7 +387,7 @@ export class Rig {
         n.ArmL.rotation.set(-0.92 + 0.59 * u, 0.1, -0.44)
       }
       if (pose === 'guard') {
-        const deflect = hero ? this.motion.wrist.value : 0
+        const deflect = 0
         a = 0.74 + deflect
         e = 0.91 - 0.58 * deflect
         roll = 0.65 + deflect
@@ -394,29 +406,8 @@ export class Rig {
           n.ForeL.rotation.x = -0.32
         }
       }
-      if (hero) {
-        const m = this.motion
-        n.Pelvis.rotation.y += m.hip.value
-        n.Pelvis.rotation.z += 0.1 * m.shoulder.value
-        n.Pelvis.position.x = 0.063 * m.hip.value
-        n.Chest.rotation.y += m.shoulder.value
-        n.Chest.rotation.x += m.lean.value
-        n.Chest.rotation.z -= 0.15 * m.shoulder.value
-        n.Head.rotation.y -= 0.34 * (m.hip.value + m.shoulder.value)
-        if (pose !== 'guard') {
-          n.ArmL.rotation.x -= m.reach * 0.83
-          n.ArmL.rotation.z += m.reach * (-0.4 - 0.35 * m.shoulder.value)
-          n.ForeL.rotation.x -= m.reach * (0.63 + 0.32 * m.hip.value)
-        }
-      }
-      if (
-        (fighting ||
-          (hero && this.motion.compression.value > 0.09 && w < 0.16)) &&
-        grounded
-      ) {
-        const weight = hero
-            ? this.motion.compression.value
-            : Math.sin(Math.PI * clamp(phase, 0, 1)),
+      if (fighting && grounded) {
+        const weight = Math.sin(Math.PI * clamp(phase,0,1)),
           side = stage === 1 ? -1 : 1
         n.Pelvis.position.y -= weight * (stage === 2 ? 0.115 : 0.08)
         n.ThighR.rotation.set(
@@ -432,24 +423,10 @@ export class Rig {
         n.ShinR.rotation.x = 0.14 + weight * 0.3
         n.ShinL.rotation.x = 0.12 + weight * 0.16
         if (stage === 2 && fighting) {
-          if (!hero) {
-            this.model.rotation.y =
-              Math.PI * 2 * smoother((phase - 0.085) / 0.78)
-            n.Chest.rotation.y = 0.2 * Math.sin(a)
-          }
+          n.Chest.rotation.y = .42 * Math.sin(a)
           n.ThighR.rotation.y -= weight * 0.21
           n.ThighL.rotation.y = weight * 0.23
         }
-      }
-      if (hero) {
-        const spin =
-          fighting && stage === 2
-            ? 2 * Math.PI * smoother((phase - 0.07) / 0.73)
-            : 0
-        this.turnPose +=
-          deltaAngle(this.turnPose, spin) * (1 - Math.exp(-67 * dt))
-        this.turnPose = deltaAngle(0, this.turnPose)
-        this.model.rotation.y = this.turnPose
       }
       if (pose === 'broken' || pose === 'stagger') {
         n.Chest.rotation.x = pose === 'broken' ? 0.34 : -0.26
@@ -479,15 +456,6 @@ export class Rig {
         0.26 * Math.sin(this.clock * 5.5 - 0.8),
         0.08 * breath,
       )
-      if (hero) {
-        const drift = this.motion.cloth.value
-        n.Cape.rotation.y += drift * 0.83
-        n.Cape.rotation.z += drift * 0.22
-        n.Cape.rotation.x += Math.abs(drift) * 0.2
-        n.Scarf.rotation.y += drift * 0.97
-        n.ScarfTip.rotation.y +=
-          drift * 0.62 - this.motion.cloth.velocity * 0.032
-      }
       const rate = fighting
         ? phase < 0.14
           ? 46
@@ -497,10 +465,7 @@ export class Rig {
           : pose === 'windup'
             ? 23
             : 14
-      this.bladeAngle = hero
-        ? this.bladeAngle +
-          deltaAngle(this.bladeAngle, a) * (1 - Math.exp(-rate * dt))
-        : damp(this.bladeAngle, a, rate, dt)
+      this.bladeAngle = damp(this.bladeAngle,a,rate,dt)
       this.bladeElevation = damp(this.bladeElevation, e, rate, dt)
       this.bladeRoll = damp(this.bladeRoll, roll, rate, dt)
       if (
@@ -545,6 +510,10 @@ export class Rig {
       n.Head.rotation.z -= rollKick * 0.3
       if (n.Cape) n.Cape.rotation.z -= rollKick * 0.35
     }
+    this.sampleBlade()
+  }
+  private sampleBlade(){
+    const n=this.nodes
     this.prevBase.copy(this.base)
     this.prevTip.copy(this.tip)
     n.BladeBase.getWorldPosition(this.base)
@@ -556,6 +525,7 @@ export class Rig {
     }
   }
   dispose() {
+    this.traveler?.fabric.dispose()
     this.mixer.stopAllAction()
     this.mixer.uncacheRoot(this.model)
     this.root.removeFromParent()

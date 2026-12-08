@@ -23,6 +23,7 @@ export class ChaseCamera {
     input: Input,
     physics: Physics,
     cinema: number,
+    hitDirection?: Vector3,
   ) {
     this.target.copy(position)
     this.target.y += 1.23
@@ -52,7 +53,8 @@ export class ChaseCamera {
     this.actual = limit < this.actual ? limit : damp(this.actual, limit, 10, dt)
     this.camera.position.copy(this.aim).addScaledVector(this.arm, this.actual)
     this.impact *= Math.exp(-dt * 26)
-    this.camera.position.y += this.impact * 0.069
+    this.camera.position.y += this.impact * 0.044
+    if(hitDirection) this.camera.position.addScaledVector(hitDirection,this.impact*.046)
     this.camera.lookAt(this.aim)
     this.camera.rotateX(0.115)
     const targetFov = clamp(this.fov + speed * 0.47 - cinema * TUNE.combat.cameraFovPulse, 72, 90)

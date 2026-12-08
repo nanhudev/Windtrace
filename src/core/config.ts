@@ -43,8 +43,8 @@ export const TUNE = {
     attacks: [
       {
         duration: 0.34,
-        open: 0.15,
-        close: 0.7,
+        open: 0.17,
+        close: 0.63,
         chain: 0.57,
         guardCancel: 0.71,
         damage: 23,
@@ -53,7 +53,7 @@ export const TUNE = {
       {
         duration: 0.4,
         open: 0.17,
-        close: 0.72,
+        close: 0.63,
         chain: 0.6,
         guardCancel: 0.72,
         damage: 27,
@@ -62,7 +62,7 @@ export const TUNE = {
       {
         duration: 0.54,
         open: 0.17,
-        close: 0.76,
+        close: 0.67,
         chain: 0.69,
         guardCancel: 0.78,
         damage: 38,
@@ -70,7 +70,7 @@ export const TUNE = {
       },
     ],
     iai: {duration:0.36, open:0.20, close:0.68, chain:0.60, guardCancel:0.68, damage:24},
-    counter: { duration: 0.35, open: 0.1, close: 0.76, damage: 62 },
+    counter: { duration: 0.35, open: 0.11, close: 0.64, damage: 62 },
   },
   carry: {
     attackDraw: 0.115,

@@ -1,6 +1,7 @@
 import { Object3D, Quaternion, Vector3 } from 'three'
 import { clamp, deltaAngle } from '../core/config'
 import { Carry } from './carry'
+import { solveLimb } from './limbs'
 
 const v = () => new Vector3(),
   q = () => new Quaternion()
@@ -35,37 +36,9 @@ function reachHand(
   root: Object3D,
 ) {
   if (weight < 0.001) return
-  const upper = nodes['Arm' + side],
-    fore = nodes['Fore' + side],
-    hand = nodes['Hand' + side]
-  upper.getWorldPosition(S)
-  hand.getWorldPosition(T).lerp(target, weight)
-  D.subVectors(T, S)
-  const len = D.length()
-  if (len < 0.001) return
-  D.divideScalar(len)
-  const scale = root.scale.x,
-    a = 0.285 * scale,
-    b = 0.26 * scale,
-    distance = clamp(len, 0.05, (a + b) * 0.999)
-  T.copy(S).addScaledVector(D, distance)
-  P.set(side === 'L' ? 0.8 : -0.8, 1.01, -0.1)
+  P.set(side === 'L' ? .78 : -.78,1.05,-.09)
   root.localToWorld(P)
-  P.sub(S).addScaledVector(D, -P.dot(D)).normalize()
-  const along = (a * a - b * b + distance * distance) / (2 * distance)
-  E.copy(S)
-    .addScaledVector(D, along)
-    .addScaledVector(P, Math.sqrt(Math.max(0, a * a - along * along)))
-  const orient = (joint: Object3D, direction: Vector3) => {
-    joint.parent!.getWorldQuaternion(inverse).invert()
-    joint.quaternion.setFromUnitVectors(
-      down,
-      direction.normalize().applyQuaternion(inverse),
-    )
-    joint.updateWorldMatrix(false, false)
-  }
-  orient(upper, N.subVectors(E, S))
-  orient(fore, N.subVectors(T, E))
+  solveLimb(nodes['Arm'+side],nodes['Fore'+side],nodes['Hand'+side],target,P,weight,root.scale.x)
 }
 export class Scabbard {
   mouth = v()
@@ -91,6 +64,7 @@ export class Scabbard {
     private n: Record<string, Object3D>,
     private length: number,
   ) {}
+  get handAtMouth() { return this.reachWeight }
   private localPose(
     object: Object3D,
     position: Vector3,
@@ -224,7 +198,7 @@ export class Scabbard {
         this.free(this.outPos, this.outRot)
         this.sliding = 1
       }
-      this.reachWeight = Math.sin(Math.PI * phase)
+      this.reachWeight = Math.sin(Math.PI * Math.min(1,phase*1.06))
     } else {
       const seek = carry.flourish ? 0.22 : 0
       if (phase < 0.52) {
@@ -232,8 +206,8 @@ export class Scabbard {
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.alignment()
         this.outPos.lerpVectors(this.fromPos, this.alignedPos, u)
-        this.outPos.x -= 0.18 * Math.sin(Math.PI * u)
-        this.outPos.z += 0.4 * Math.sin(Math.PI * u)
+        this.outPos.x -= 0.34 * Math.sin(Math.PI * u)
+        this.outPos.z += 0.54 * Math.sin(Math.PI * u)
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
         if (phase < seek) {
           const snap = Math.sin(Math.PI * ease(phase / seek))
@@ -251,8 +225,9 @@ export class Scabbard {
         this.onBeat('flick')
       if (this.lastPhase < 0.52 && phase >= 0.52) this.onBeat('slide')
       if (this.lastPhase < 0.86 && phase >= 0.86) this.onBeat('seat')
-      rightWeight = 1 - ease((phase - 0.9) / 0.1)
-      this.reachWeight = ease(phase / 0.26) * (1 - ease((phase - 0.9) / 0.1))
+      const release = .86 + .030 / carry.duration
+      rightWeight = 1 - ease((phase - release) / (1-release))
+      this.reachWeight = ease(phase / 0.26) * rightWeight
     }
     // The weapon has its own parent during the overlay. Both hands follow the currently posed prop.
     w.getWorldPosition(W)

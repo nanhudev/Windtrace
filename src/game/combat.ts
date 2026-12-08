@@ -162,7 +162,7 @@ export class Sword {
       this.buffer > 0 &&
       this.stun === 0 &&
       (this.guardLeft <= 0 || this.counterLeft > 0) &&
-      this.guardCD <= 0.26
+      (sheathed || this.guardCD <= 0.26)
     ) {
       if (this.counterLeft > 0) {
         this.counterLeft = 0

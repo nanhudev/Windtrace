@@ -84,7 +84,7 @@ export async function fieldChecks(g: Run) {
   tap(0)
   tick(1)
   const first = { state: g.hero.carry.state, stage: g.sword.stage }
-  tick(12)
+  tick(Math.ceil(TUNE.carry.attackDraw/TUNE.step))
   expect(
     '归鞘左键同一步启动居合',
     first.state === 'drawing' &&
@@ -133,7 +133,7 @@ export async function fieldChecks(g: Run) {
     g.hero.carry.draw('alert')
     tick(40)
     key('KeyR')
-    tick(1 + Math.floor(phase * 0.64 * 120))
+    tick(1 + Math.floor(phase * TUNE.carry.sheath / TUNE.step))
     const prior = g.hero.carry.state
     if (button === 2) key('KeyQ')
     else tap(0)
@@ -152,7 +152,7 @@ export async function fieldChecks(g: Run) {
     ),
     cancels,
   )
-  tick(570)
+  tick(Math.ceil((TUNE.carry.idle+TUNE.carry.sheath+.2)/TUNE.step))
   expect('闲置自动归鞘', g.hero.carry.state === 'sheathed', {
     state: g.hero.carry.state,
   })

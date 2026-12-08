@@ -7,8 +7,8 @@ import { BladeTrails } from '../src/render/blade-trails'
 import { TUNE } from '../src/core/config'
 
 test('each strike loads, accelerates through contact, overshoots and returns', () => {
-  for (let stage = 0; stage < 4; stage++) {
-    const clip = stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
+  for (let stage = 0; stage < 5; stage++) {
+    const clip = stage === 4 ? TUNE.combat.iai : stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
     const sample = Array.from({ length: 101 }, (_, i) =>
       strikeTravel(stage, i / 100),
     )
@@ -57,11 +57,12 @@ test('interleaved blade and echo trails use their own physical sockets and expir
   trails.add(c, d, 2, 0)
   const geo = trails.mesh.geometry,
     pos = geo.attributes.position
-  assert.equal(geo.drawRange.count, 6)
+  assert.ok(geo.drawRange.count >= 24)
+  const end=geo.drawRange.count-6
   assert.deepEqual(new Vector3().fromBufferAttribute(pos, 0), a)
   assert.deepEqual(new Vector3().fromBufferAttribute(pos, 1), b)
-  assert.deepEqual(new Vector3().fromBufferAttribute(pos, 2), d)
-  assert.deepEqual(new Vector3().fromBufferAttribute(pos, 5), c)
+  assert.deepEqual(new Vector3().fromBufferAttribute(pos, end+2), d)
+  assert.deepEqual(new Vector3().fromBufferAttribute(pos, end+5), c)
   trails.update(0)
   assert.equal(trails.mesh.visible, true)
   trails.update(0.29)

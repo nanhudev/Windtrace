@@ -117,7 +117,6 @@ export class Input {
       document.exitPointerLock()
   }
   clear() {
-    this.dragged=false
     this.keys.clear()
     this.jump = this.strike = this.guard = this.sheath = 0
     this.dragged = false

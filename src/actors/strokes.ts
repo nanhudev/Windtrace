@@ -18,7 +18,7 @@ export const strokes = [
  {yaw:1.51, span:-3.08, pitch:-.56, rise:1.43, bow:-.12, step:.76, hand:.12, roll:.67, line:quick},
  {yaw:-1.99, span:3.92, pitch:.31, rise:-.59, bow:.16, step:1.26, hand:.20, roll:-.64, line:heavy},
  {yaw:-1.17, span:2.66, pitch:-.48, rise:1.02, bow:.1, step:1.29, hand:.15, roll:-.41, line:quick},
- {yaw:-1.66, span:3.38, pitch:.03, rise:.08, bow:.10, step:.79, hand:.08, roll:-.46, line:fast}
+ {yaw:1.62, span:-3.34, pitch:.03, rise:.08, bow:.10, step:.79, hand:.08, roll:-.46, line:fast}
 ] as const
 export const strokeTravel=(s:number,t:number)=>curve(strokes[s].line,t)
 export const rootDistance=(s:number,t:number)=>strokes[s].step*curve(s===2?longStep:steps,t)

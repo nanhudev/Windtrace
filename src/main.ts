@@ -129,7 +129,7 @@ async function boot() {
         visualTime +=
           dt * (game.stop > 0 ? 0 : game.slow > 0 ? TUNE.combat.slow : 1)
       camera.impact = Math.max(camera.impact, game.pulse)
-      camera.update(dt, position, speed, input, physics, game.film)
+      camera.update(dt, position, speed, input, physics, game.film,game.hitDirection)
       active = camera.camera
       if (game.debug) {
         const pts = [
@@ -171,6 +171,7 @@ async function boot() {
       Math.hypot(physics.vel.x, physics.vel.z),
       active,
     )
+    game.hero.traveler?.fabric.present()
     game.sound.cinema(game.mode === 'play' ? game.film : 0)
     ui.update(dt)
     film.render(

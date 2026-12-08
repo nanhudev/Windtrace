@@ -375,6 +375,8 @@ export class Interface {
         g.hero.lastPose +
         '　' +
         g.hero.carry.state +
+        (g.hero.carry.state==='drawn' ? '　脱战 '+g.hero.carry.quiet.toFixed(2)+' / 7.00s' : '') +
+        (s.iai && s.stage>=0?'　居合':'') +
         '　刀段 ' +
         (s.stage + 1) +
         '　有效帧 ' +

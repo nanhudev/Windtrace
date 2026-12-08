@@ -79,7 +79,7 @@ export class World {
     const gen = new T.PMREMGenerator(renderer)
     this.env = gen.fromEquirectangular(t)
     scene.environment = this.env.texture
-    scene.environmentIntensity = 0.34
+    scene.environmentIntensity = 0.32
     t.dispose()
     gen.dispose()
     const sun = this.sun
