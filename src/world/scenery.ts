@@ -3,17 +3,15 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { canopy } from '../render/daylight'
 import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
-import { surface, surfaceMaps } from './materials'
+import { meadowFinish } from './materials'
 import { landscapeShadowLayer } from './visibility'
 import { height, roadCenter, towerSite, track, type GroundContact } from './terrain'
 type P = [number, number, number]
-type UV = [number, number]
 const flagColumns=6, flagRows=19
-type Batch = { p: number[]; uv: number[]; col: number[] }
+type Batch = { p: number[]; col: number[] }
 const A = new T.Vector3(),
   B = new T.Vector3(),
-  C = new T.Vector3(),
-  N = new T.Vector3()
+  C = new T.Vector3()
 // Keep the silhouettes and facet colours, but round the light across adjoining bark,
 // foliage and chipped stone. Sharp masonry edges have distinct smoothing groups.
 function softenSurface(g:T.BufferGeometry,kind:string){
@@ -50,10 +48,7 @@ export class Sculpt {
     public scene: T.Scene,
     public physics: Physics,
   ) {
-    const leaves = surface('canopy', 0.97)
-    leaves.normalScale.set(.38,.38)
-    leaves.side = T.FrontSide
-    leaves.vertexColors = false
+    const leaves = new T.MeshStandardMaterial({ roughness: meadowFinish.canopy })
     leaves.onBeforeCompile = shader => {
       shader.uniforms.canopyTime = this.breeze
       shader.vertexShader = 'uniform float canopyTime;\n' + shader.vertexShader.replace(
@@ -66,43 +61,25 @@ export class Sculpt {
     }
     this.leaves = leaves
   }
-  tri(k: string, a: P, b: P, c: P, hex: string | T.Color, shade = 1, uv?: [UV, UV, UV]) {
+  tri(k: string, a: P, b: P, c: P, hex: string | T.Color, shade = 1) {
     let q = this.b.get(k)
     if (!q) {
-      q = { p: [], uv: [], col: [] }
+      q = { p: [], col: [] }
       this.b.set(k, q)
     }
     const color = typeof hex === 'string' ? new T.Color(hex) : hex
-    if (!uv) {
-      A.fromArray(a)
-      B.fromArray(b)
-      C.fromArray(c)
-      N.subVectors(B, A).cross(C.sub(A)).normalize()
-    }
-    const points = [a, b, c]
-    for (let i = 0; i < points.length; i++) {
-      const v = points[i]
-      q.p.push(...v)
-      q.col.push(color.r * shade, color.g * shade, color.b * shade)
-      if (uv) q.uv.push(...uv[i])
-      else if (Math.abs(N.y) > 0.65) q.uv.push(v[0] * 0.48, v[2] * 0.48)
-      else
-        q.uv.push(
-          (Math.abs(N.x) > Math.abs(N.z) ? v[2] : v[0]) * 0.62,
-          v[1] * 0.62,
-        )
-    }
+    q.p.push(...a, ...b, ...c)
+    for (let i = 0; i < 3; i++) q.col.push(color.r * shade, color.g * shade, color.b * shade)
   }
-  quad(k: string, a: P, b: P, c: P, d: P, col: string | T.Color, v = 1, uv?: [UV, UV, UV, UV]) {
-    this.tri(k, a, b, c, col, v, uv && [uv[0], uv[1], uv[2]])
-    this.tri(k, a, c, d, col, v, uv && [uv[0], uv[2], uv[3]])
+  quad(k: string, a: P, b: P, c: P, d: P, col: string | T.Color, shade = 1) {
+    this.tri(k, a, b, c, col, shade)
+    this.tri(k, a, c, d, col, shade)
   }
   flush() {
     const shadow = new T.MeshBasicMaterial({ side: T.DoubleSide })
     for (const [k, b] of this.b) {
       const g = new T.BufferGeometry()
       g.setAttribute('position', new T.Float32BufferAttribute(b.p, 3))
-      g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
       g.setAttribute('color', new T.Float32BufferAttribute(b.col, 3))
       g.computeVertexNormals()
       softenSurface(g, k)
@@ -128,11 +105,10 @@ export class Sculpt {
     // These samples also keep the existing authored scatter sequence stable.
     for (let j = 0; j < points.length; j++) {
       radiusGrain.push(Array.from({length:n},()=>.91+this.rand()*.18))
-      if(j) tones.push(Array.from({length:n},()=>.85+this.rand()*.17))
+      if(j) tones.push(Array.from({length:n},()=>.97+this.rand()*.05))
     }
     let last: P[] = []
     const center = new T.Vector3()
-    const wraps = Math.max(1, Math.round(radii[0]*3.8))
     for (let j = 0; j <= steps; j++) {
       const t = j/steps, curveIndex = t*(points.length-1)
       const left = Math.min(points.length-2,Math.floor(curveIndex))
@@ -150,13 +126,11 @@ export class Sculpt {
           center.z+radius*(a.z*Math.cos(angle)+b.z*Math.sin(angle))])
       }
       if (j) for (let i=0;i<sides;i++) {
-        const k=(i+1)%sides, u0=i*wraps/sides, u1=(i+1)*wraps/sides
-        const v=(j-1)*length*.49/steps, v1=j*length*.49/steps
+        const k=(i+1)%sides
         const shade=tones[left][Math.floor(i/sides*n)]
         const slope=mat==='bark' && radii[0]>.13
           ? T.MathUtils.smoothstep(center.y-height(center.x,center.z),-.2,1.15) : 1
-        this.quad(mat,last[i],last[k],ring[k],ring[i],col,shade*(.64+.36*slope),
-          mat==='bark' ? [[u0,v],[u1,v],[u1,v1],[u0,v1]] : undefined)
+        this.quad(mat,last[i],last[k],ring[k],ring[i],col,shade*(.74+.26*slope))
       }
       last=ring
     }
@@ -206,7 +180,7 @@ export class Sculpt {
           rings[j + 1][(i + 1) % 8],
           rings[j][(i + 1) % 8],
           col,
-          0.88 + this.rand() * 0.13,
+          0.95 + this.rand() * 0.06,
         )
     for (let i = 1; i < 7; i++)
       this.tri('stone', rings[3][0], rings[3][i + 1], rings[3][i], col)
@@ -239,7 +213,7 @@ export class Sculpt {
     const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + radius
     for (let j = 0; j < layers.length - 1; j++)
       for (let i = 0; i < n; i++) {
-        const shade = [0.76, 0.93, 0.81, 1.01][j] + 0.13 * this.rand()
+        const shade = [0.82, 0.92, 0.89, 0.98][j] + 0.05 * this.rand()
         if (outsideSpawn)
           this.quad('stone', all[j][i], all[j][(i + 1) % n],
             all[j + 1][(i + 1) % n], all[j + 1][i], col, shade)
@@ -269,7 +243,7 @@ export class Sculpt {
     const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + Math.hypot(width, length) * .54
     for (let i = 0; i < sides; i++) {
       const n = (i + 1) % sides
-      const shade = .87 + this.rand() * .16
+      const shade = .96 + this.rand() * .05
       if (!outsideSpawn) continue
       this.tri('stone', surface, side[i], side[n], color, shade)
       this.quad('stone', base[i], base[n], side[n], side[i], color, .72)
@@ -608,24 +582,13 @@ export class Sculpt {
       ctx.lineTo(71, 119)
       ctx.lineTo(58, 148)
       ctx.stroke()
-      for (let j = 0; j < 15; j++) {
-        ctx.fillStyle = 'rgba(96,71,49,.10)'
-        ctx.fillRect(11, 200 + j * 10, 105, 1)
-      }
-      const fray=rng(613)
-      for(let i=0;i<175;i++) {
-        const y=195+fray()*188
-        ctx.fillStyle='rgba(116,81,45,.18)'
-        ctx.fillRect(i%2 ? 2+fray()*8 : 120+fray()*7,y,2+fray()*6,.3+fray()*1.8)
-      }
       const map = new T.CanvasTexture(c)
       map.colorSpace = T.SRGBColorSpace
       this.textile = new T.MeshStandardMaterial({
-        ...surfaceMaps('cloth'), map,
-        normalScale: new T.Vector2(.29,.29),
+        map,
         vertexColors: true,
         side: T.DoubleSide,
-        roughness: 0.91,
+        roughness: meadowFinish.cloth,
       })
     }
     const g = new T.BufferGeometry()

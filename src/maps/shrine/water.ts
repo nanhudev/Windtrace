@@ -4,7 +4,6 @@ import { stream } from './terrain'
 
 export function water(ctx: OutdoorContext, time: { value: number }) {
   const {root,materials,sky}=ctx
-  const detail=materials.surface('ice').normalMap
   const positions: number[] = [], uv: number[] = [], faces: number[] = []
   const count = 89
   for (let i = 0; i < count; i++) {
@@ -25,7 +24,7 @@ export function water(ctx: OutdoorContext, time: { value: number }) {
   let slot = 0
   const material = new T.ShaderMaterial({
     transparent: true, depthWrite: false, side: T.DoubleSide,
-    uniforms: { uTime: time, uRipples: { value: ripples }, uDetail: { value: detail },
+    uniforms: { uTime: time, uRipples: { value: ripples },
       uSun: { value: materials.atmosphere.sun }, uSky: { value: new T.Color(sky.horizon) } },
     vertexShader: `
       varying vec3 world;
@@ -42,24 +41,12 @@ export function water(ctx: OutdoorContext, time: { value: number }) {
       uniform float uTime;
       uniform vec3 uRipples[8];
       uniform vec3 uSun,uSky;
-      uniform sampler2D uDetail;
-      float hash(vec2 p) { return fract(sin(dot(p,vec2(71.1,197.3)))*43388.69); }
-      float bottom(vec2 p) {
-        vec2 cell=floor(p), f=fract(p);
-        float d=1.,c=1.;
-        for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
-          vec2 id=vec2(float(i),float(j)), h=vec2(hash(cell+id),hash(cell+id+23.1));
-          float near=length(id+h*.71+.14-f);
-          if(near<d){d=near;c=h.y;}
-        }
-        return (.43+c*.57)*(1.-smoothstep(.18,.51,d));
-      }
       void main() {
         vec2 at = world.xz;
         vec3 eye = normalize(cameraPosition - world);
-        vec2 n1=texture2D(uDetail,at*.19+vec2(.013,.037)*uTime).rg*2.-1.;
-        vec2 n2=texture2D(uDetail,vec2(-at.y,at.x)*.48+vec2(.077,-.041)*uTime).rg*2.-1.;
-        vec2 flow=n1*.31+n2*.20;
+        float upstream = cos(dot(at,vec2(.78,1.43))-uTime*1.34);
+        float crosswind = cos(dot(at,vec2(-2.42,.61))+uTime*.91);
+        vec2 flow = vec2(.026,.045)*upstream + vec2(-.043,.011)*crosswind;
         float edge=smoothstep(.73,1.,abs(river.x));
         float wake = 0.;
         for (int i = 0; i < 8; i++) {
@@ -71,18 +58,12 @@ export function water(ctx: OutdoorContext, time: { value: number }) {
         vec3 norm=normalize(vec3(flow.x+wake*.13,1.,flow.y-wake*.05));
         vec3 reflection=reflect(-eye,norm);
         float fresnel=pow(1.-max(0.,dot(eye,norm)),4.1);
-        float gleam=pow(max(0.,dot(reflection,uSun)),106.);
-        vec2 bed=at+refract(-eye,norm,.752).xz*.28;
-        float stones=bottom(bed*7.7);
-        float caustic=pow(.5+.5*sin((bed.x+flow.x*.12)*26.+uTime*1.2)*sin((bed.y+flow.y*.17)*22.-uTime*1.9),7.);
-        vec3 refracted=mix(vec3(.018,.055,.048),vec3(.13,.24,.177),stones)*(.48+.52*edge);
-        refracted+=caustic*vec3(.18,.30,.19)*(.28+edge*.61);
-        float foliage=bottom(normalize(reflection+vec3(.011)).xz*14.);
-        vec3 reflected=mix(uSky*.54,vec3(.093,.126,.076),foliage*.77);
-        reflected=mix(reflected,vec3(.41,.115,.045),smoothstep(.60,.80,foliage)*.62);
-        float foam=edge*smoothstep(.25,.72,abs(n1.x-n2.y)*.85)*smoothstep(.62,.96,abs(sin(river.y*118.-uTime*2.44)));
-        vec3 tint=mix(refracted,reflected,.18+fresnel*.72)+vec3(.97,.73,.46)*gleam*.91;
-        tint+=vec3(.36,.53,.46)*(wake*.75+foam*.18);
+        float gleam=pow(max(0.,dot(reflection,uSun)),48.);
+        float shallows=smoothstep(.21,.93,abs(river.x)+flow.x);
+        vec3 refracted=mix(vec3(.033,.091,.085),vec3(.14,.22,.15),shallows);
+        vec3 reflected=mix(vec3(.20,.34,.29),uSky*.72,smoothstep(.06,.72,reflection.y));
+        vec3 tint=mix(refracted,reflected,.18+fresnel*.72)+vec3(.73,.59,.40)*gleam*.60;
+        tint+=vec3(.36,.53,.46)*wake*.58;
         gl_FragColor=vec4(tint,.77+fresnel*.21-edge*.15);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

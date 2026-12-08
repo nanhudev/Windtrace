@@ -2,9 +2,9 @@ import { DataTexture, LinearFilter, RedFormat, RepeatWrapping, Vector2 } from 't
 import { clamp } from '../core/config'
 
 const size = 128
-const span = 144
-const speed = 1.55
-const shadeLoss = .44
+const span = 186
+const speed = 1.24
+const shadeLoss = .32
 export const meadowWind = new Vector2(0.91, 0.42).normalize()
 const data = new Uint8Array(size * size)
 
@@ -27,8 +27,7 @@ for (let y = 0; y < size; y++)
     const u = (x + .5) / size, v = (y + .5) / size
     const a = u + (cloudNoise(u, v, 3, 12) - .5) * .19
     const b = v + (cloudNoise(u, v, 3, 27) - .5) * .16
-    const cover = cloudNoise(a, b, 5, 2) * .64 +
-      cloudNoise(a, b, 10, 17) * .26 + cloudNoise(a, b, 20, 64) * .10
+    const cover = cloudNoise(a, b, 5, 2) * .77 + cloudNoise(a, b, 9, 17) * .23
     data[y * size + x] = Math.round(cover * 255)
   }
 

@@ -15,7 +15,7 @@ export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffd5a0, 4.05)
+  sun = new T.DirectionalLight(0xffe4bd, 3.46)
   private env: T.WebGLRenderTarget
   private readonly visible = new WorldVisibility()
   private shadowQuality = 1
@@ -42,12 +42,13 @@ export class World {
         )
         const y = d.y,
           g = Math.max(0, d.dot(sunDir)),
-          glow = 0.4 * g ** 22 + 4.6 * g ** 164
+          glow = .44 * g ** 24,
+          sky = T.MathUtils.smoothstep(y, -.16, .4)
         data.set(
           [
-            y > 0 ? 0.24 + 0.12 * y + glow : 0.078 + 0.034 * (1 + y),
-            y > 0 ? 0.38 + 0.19 * y + glow * 0.77 : 0.064 + 0.034 * (1 + y),
-            y > 0 ? 0.53 + 0.24 * y + glow * 0.52 : 0.045 + 0.028 * (1 + y),
+            T.MathUtils.lerp(.122, .27, sky) + glow,
+            T.MathUtils.lerp(.107, .43, sky) + glow * .85,
+            T.MathUtils.lerp(.080, .66, sky) + glow * .63,
             1,
           ],
           (j * w + i) * 4,
@@ -59,7 +60,7 @@ export class World {
     const gen = new T.PMREMGenerator(renderer)
     this.env = gen.fromEquirectangular(t)
     scene.environment = this.env.texture
-    scene.environmentIntensity = 0.52
+    scene.environmentIntensity = .60
     t.dispose()
     gen.dispose()
     // Static geometry keeps a real sun shadow for the entire route. Moving
@@ -81,11 +82,11 @@ export class World {
     sun.shadow.camera.far = 218
     sun.shadow.bias = -0.00011
     sun.shadow.normalBias = 0.021
-    sun.shadow.radius = 1.71
+    sun.shadow.radius = 2.2
     sun.shadow.autoUpdate = false
     sun.shadow.needsUpdate = true
     scene.add(sun, sun.target)
-    scene.add(new T.HemisphereLight(0xb8dcff, 0x9b886d, 0.66))
+    scene.add(new T.HemisphereLight(0xb9dbff, 0xa89b7c, .62))
     this.scenery = new Sculpt(scene, physics)
     this.scenery.build()
     scene.add(painterlyGround(this.scenery.contacts, this.scenery.solids))

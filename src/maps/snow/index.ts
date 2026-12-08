@@ -17,7 +17,7 @@ export function createMap() {
   return outdoor({
     id: 'snow', title: '苍雪古脊', subtitle: '冻松坡 · 冰裂峡谷 · 山顶祭坛', size: 320,
     tiles: 8, subdivisions: 24, height, paint, waypoints,
-    ground: { surface: 'snow', tile: 4.3, stone: 'basalt', sparkle: 'snow', tracks },
+    ground: { surface: 'snow', stone: 'basalt', tracks },
     look: {
       sun: [.77,.32,.51], sunlight: '#ffe0af', power: 4.22, shadow: '#99c6ff', bounce: '#5677b3',
       sky: '#506b99', horizon: '#dad0d7', haze: '#92a7ca', density: .00375, exposure: 1.17,

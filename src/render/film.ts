@@ -20,13 +20,26 @@ float depth(vec2 uv) {
   float d = texture2D(depthMap, uv).r;
   return nearZ * farZ / (farZ - d * (farZ - nearZ));
 }
-float hash(vec2 p, float seed) {
-  vec3 q = fract(vec3(p, seed) * vec3(.1031, .11369, .13787));
-  q += dot(q, q.yzx + 19.19);
-  return fract((q.x + q.y) * q.z);
+// Filter high-contrast silhouettes in the grade pass so the HUD stays crisp.
+vec3 smoothEdges(vec2 uv, vec3 center) {
+  vec4 neighbors = sqrt(max(vec4(0.), vec4(
+    luma(texture2D(frame, uv + pixel * vec2(-1., -1.)).rgb),
+    luma(texture2D(frame, uv + pixel * vec2( 1., -1.)).rgb),
+    luma(texture2D(frame, uv + pixel * vec2(-1.,  1.)).rgb),
+    luma(texture2D(frame, uv + pixel * vec2( 1.,  1.)).rgb)
+  )));
+  float middle = sqrt(max(0.,luma(center)));
+  float high = max(middle, max(max(neighbors.x,neighbors.y), max(neighbors.z,neighbors.w)));
+  float low = min(middle, min(min(neighbors.x,neighbors.y), min(neighbors.z,neighbors.w)));
+  if (high - low < max(.06, high * .16)) return center;
+  vec2 axis = vec2(neighbors.z + neighbors.w - neighbors.x - neighbors.y,
+    neighbors.x + neighbors.z - neighbors.y - neighbors.w);
+  float divisor = min(abs(axis.x),abs(axis.y)) + .023 + dot(neighbors,vec4(.02));
+  vec2 offset = clamp(axis / divisor, -2., 2.) * pixel * .28;
+  return mix(center, .5 * (texture2D(frame,uv+offset).rgb + texture2D(frame,uv-offset).rgb), .8);
 }
 float highlightWeight(vec3 color) {
-  return smoothstep(1.15, 2.8, luma(color));
+  return smoothstep(1.9, 3.4, luma(color));
 }
 vec3 highlight(vec2 uv) {
   vec3 color = texture2D(frame, uv).rgb;
@@ -45,21 +58,20 @@ void main() {
     float rim = exp(-distanceToRim * distanceToRim);
     sceneUV += axis * rim * sin(radius * 15. - time * 13.) * windStrength * .25;
   }
-  vec3 color = texture2D(frame, sceneUV).rgb;
+  vec3 color = smoothEdges(sceneUV, texture2D(frame, sceneUV).rgb);
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
     if (z < 30.) {
       float radius = clamp(39. / max(1., z), 2., 10.);
-      float angle = .392699 + mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) * .19635;
       float occlusion = 0.;
       for (int i = 0; i < 8; i++) {
-        float a = float(i) * .785398 + angle;
+        float a = float(i) * .785398 + .392699;
         vec2 offset = vec2(cos(a), sin(a)) * pixel * radius;
         float dz = z - depth(v + offset);
         occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
       }
-      color *= 1. - .16 * occlusion / 8. * (1. - smoothstep(19., 30., z));
+      color *= 1. - .115 * occlusion / 8. * (1. - smoothstep(19., 30., z));
     }
     vec2 spread = pixel * density * 4.;
     vec2 x = vec2(spread.x, 0.);
@@ -69,7 +81,7 @@ void main() {
 
   // Subtract the source itself so halation spreads only onto darker neighbors.
   vec3 spill = max(vec3(0.), halo - color * highlightWeight(color));
-  color += spill * vec3(.060, .046, .032);
+  color += spill * vec3(.037, .032, .026);
   float light = luma(color);
   float hot = smoothstep(1.18, 2.45, color.r) * smoothstep(.43, 1.18, color.r - color.b)
     * smoothstep(.18, .55, color.g / max(.01, color.r));
@@ -77,12 +89,12 @@ void main() {
     (1.-smoothstep(.46,.77,color.g/max(.01,color.r))) * (1.-smoothstep(.7,1.25,color.r));
   float silver = pow(max(light,0.),1.15)*1.28;
   vec3 desaturated = mix(vec3(silver), color, max(hot*.96,cinnabar*.94));
-  vec3 exposed = mix(color * 1.39, desaturated * 1.19, mono);
+  vec3 exposed = mix(color * 1.31, desaturated * 1.19, mono);
   vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);
   float shade = 1. - smoothstep(.09,.48,printLight);
   float gold = smoothstep(.51,.96,printLight);
-  mapped *= 1. + (shade*vec3(-.012,.018,.037)+gold*vec3(.029,.010,-.018))*(1.-mono);
+  mapped *= 1. + (shade*vec3(-.009,.009,.021)+gold*vec3(.014,.006,-.008))*(1.-mono);
   mapped *= mix(vec3(1.), vec3(.80, 1.045, 1.09), cold * .42 * (1.-mono));
   vec3 display = srgb(mapped);
 
@@ -95,8 +107,6 @@ void main() {
     display = display * (1. - strikeEdge * .16) +
       vec3(.15, .077, .028) * strikeEdge * (.44 + .56 * bearing);
   }
-  float frameNumber = mod(floor(time * 24.), 1024.);
-  display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) * .0014;
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
 `
@@ -131,7 +141,7 @@ export class Film {
   private frame = 0
   private lensPoint = new T.Vector3()
   contactAO = true
-  vignette = 0.23
+  vignette = 0.13
   scale = 1
   w = 1
   h = 1
@@ -174,7 +184,7 @@ export class Film {
         density: { value: 1 },
         time: { value: 0 },
         mono: { value: 0 },
-        vignette: { value: 0.23 },
+        vignette: { value: this.vignette },
         impact: { value: 0 },
         cold: { value: 0 },
         windLens: { value: new T.Vector4(.5, .5, .1, 1) },

@@ -15,7 +15,7 @@ export function createMap() {
   return outdoor({
     id: 'desert', title: '圣沙古道', subtitle: '风蚀沙脊 · 引水遗迹 · 裂谷圣山', size: 272,
     tiles: 8, subdivisions: 22, height, paint, waypoints,
-    ground: { surface: 'sand', tile: 4.8, sparkle: 'sand', tracks, vortex },
+    ground: { surface: 'sand', tracks, vortex },
     look: {
       sun: [-.62, .35, -.76], sunlight: '#ffca77', power: 4.54, shadow: '#c5aac7', bounce: '#784969',
       sky: '#536e91', horizon: '#f4af68', haze: '#ca926d', density: .0052, exposure: 1.03,

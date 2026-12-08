@@ -14,7 +14,7 @@ export function createMap() {
   return outdoor({
     id: 'shrine', title: '暮影千鸟居', subtitle: '鸟居参道 · 杉林溪涧 · 山顶拜殿', size: 224,
     tiles: 6, subdivisions: 22, height, paint, waypoints,
-    ground: { surface: 'soil', tile: 3.7, stone: 'granite' },
+    ground: { surface: 'soil', stone: 'granite' },
     look: {
       sun: [-.78, .34, .50], sunlight: '#ffca92', power: 4.56, shadow: '#a4cad2', bounce: '#456257',
       sky: '#516b8a', horizon: '#eda977', haze: '#657b77', density: .0057, exposure: 1.07,

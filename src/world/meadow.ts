@@ -2,11 +2,10 @@ import * as T from 'three'
 import { clamp, rng } from '../core/config'
 import { daylight } from '../render/daylight'
 import { meadowWind } from './clouds'
-import { surface, surfaceMaps } from './materials'
+import { meadowColors, meadowFinish, meadowWarmth } from './materials'
 import { height, track, type GroundContact } from './terrain'
 
 type P = [number, number, number]
-type UV = [number, number]
 export type FloraSource = { position: P; petal: boolean }
 type Instance = { x: number; z: number; size: number; width: number; color: T.Color }
 type Plot = { bounds: T.Box3; start: number; end: number }
@@ -24,13 +23,11 @@ class FoliageGeometry {
   private positions: number[] = []
   private colors: number[] = []
   private bends: number[] = []
-  private uvs: number[] = []
 
-  triangle(positions: [P, P, P], uv: [UV, UV, UV], bend: [number, number, number], color: T.Color) {
+  triangle(positions: [P, P, P], bend: [number, number, number], color: T.Color) {
     for (let i = 0; i < 3; i++) {
-      const rootShade = 0.43 + 0.57 * Math.sqrt(bend[i])
+      const rootShade = 0.62 + 0.38 * Math.sqrt(bend[i])
       this.positions.push(...positions[i])
-      this.uvs.push(...uv[i])
       this.bends.push(bend[i])
       this.colors.push(color.r * rootShade, color.g * rootShade, color.b * rootShade)
     }
@@ -47,8 +44,8 @@ class FoliageGeometry {
       const a = j / segments, b = (j + 1) / segments
       const x = section(a, -1), y = section(a, 1), z = section(b, -1), w = section(b, 1)
       const tipA = Math.min(1, a + base[1]), tipB = Math.min(1, b + base[1])
-      this.triangle([x, y, z], [[0, a], [1, a], [0, b]], [tipA, tipA, tipB], color)
-      if (j < segments - 1) this.triangle([z, y, w], [[0, b], [1, a], [1, b]], [tipB, tipA, tipB], color)
+      this.triangle([x, y, z], [tipA, tipA, tipB], color)
+      if (j < segments - 1) this.triangle([z, y, w], [tipB, tipA, tipB], color)
     }
   }
 
@@ -56,7 +53,6 @@ class FoliageGeometry {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(this.uvs, 2))
     g.setAttribute('bend', new T.Float32BufferAttribute(this.bends, 1))
     g.computeVertexNormals()
     const normals = g.attributes.normal, n = new T.Vector3()
@@ -91,8 +87,8 @@ function tuft(tier: 'near' | 'middle' | 'plume') {
       const y = h * 0.74 + k * 0.055
       const b: P = [x + 0.14 + k * 0.018, y, z]
       const w = 0.12 * (1 - k * 0.14)
-      brush.triangle([b, [b[0] - w * 0.5, y + 0.107, z - w * 0.58], [b[0] + w, y + 0.14, z + w * 0.43]], [[.5,0], [0,.8], [1,1]], [.89,1,1], ivory)
-      brush.triangle([b, [b[0] + w * 0.94, y + 0.13, z - w * 0.43], [b[0] - w * 0.3, y + 0.1, z + w * 0.61]], [[.5,0], [0,.8], [1,1]], [.89,1,1], straw)
+      brush.triangle([b, [b[0] - w * 0.5, y + 0.107, z - w * 0.58], [b[0] + w, y + 0.14, z + w * 0.43]], [.89,1,1], ivory)
+      brush.triangle([b, [b[0] + w * 0.94, y + 0.13, z - w * 0.43], [b[0] - w * 0.3, y + 0.1, z + w * 0.61]], [.89,1,1], straw)
     }
   }
   return brush.finish()
@@ -111,7 +107,7 @@ function blooms() {
     const right: P = [at[0] + dx * .64 + dz * .64, at[1] + .03, at[2] + dz * .64 - dx * .64]
     const top: P = [at[0] + dx, at[1] + .054, at[2] + dz]
     const weight = h * .93
-    brush.triangle([left,top,right], [[.07,.62],[.5,.98],[.93,.62]], [weight,weight,weight], petals)
+    brush.triangle([left,top,right], [weight,weight,weight], petals)
   }
   return brush.finish()
 }
@@ -139,26 +135,24 @@ const shapeSettings = [
 function packShapes() {
   const shapes=shapeSettings.map(kind=>kind.geometry())
   const vertices=Math.max(...shapes.map(shape=>shape.attributes.position.count))
-  const data=new Float32Array(vertices*4*4*shapes.length)
+  const data=new Float32Array(vertices*3*4*shapes.length)
   shapes.forEach((shape,row)=>{
-    const {position,normal,color,uv,bend}=shape.attributes
+    const {position,normal,color,bend}=shape.attributes
     for(let i=0;i<vertices;i++) {
       const n=i<position.count?i:0
-      const offset=(row*vertices+i)*16
+      const offset=(row*vertices+i)*12
       data.set([position.getX(n),position.getY(n),position.getZ(n),bend.getX(n),
         normal.getX(n),normal.getY(n),normal.getZ(n),0,
-        color.getX(n),color.getY(n),color.getZ(n),1,
-        uv.getX(n),uv.getY(n),0,0],offset)
+        color.getX(n),color.getY(n),color.getZ(n),1],offset)
     }
     shape.dispose()
   })
-  const texture=new T.DataTexture(data,vertices*4,shapes.length,T.RGBAFormat,T.FloatType)
+  const texture=new T.DataTexture(data,vertices*3,shapes.length,T.RGBAFormat,T.FloatType)
   texture.needsUpdate=true
   const mesh=new T.BufferGeometry()
   mesh.setAttribute('position',new T.BufferAttribute(new Float32Array(vertices*3),3))
   mesh.setAttribute('normal',new T.BufferAttribute(new Float32Array(vertices*3),3))
   mesh.setAttribute('color',new T.BufferAttribute(new Float32Array(vertices*3).fill(1),3))
-  mesh.setAttribute('uv',new T.BufferAttribute(new Float32Array(vertices*2),2))
   return { geometry:mesh, texture }
 }
 
@@ -181,7 +175,7 @@ export class Meadow {
 
   constructor(scene: T.Scene, contacts: readonly GroundContact[]) {
     const random = rng(61209)
-    const dark = new T.Color('#678256'), gold = new T.Color('#b8a665'), reed = new T.Color('#cdb27a')
+    const dark = new T.Color(meadowColors.grass), gold = new T.Color(meadowColors.dryGrass), reed = new T.Color(meadowColors.reed)
     const flowers=[new T.Color('#ce553e'),new T.Color('#f1dfa0'),new T.Color('#fff5e5')]
     const pose = new T.Object3D()
     let capacity=0
@@ -198,7 +192,7 @@ export class Meadow {
             Math.max(0,.43-Math.abs(band-.53)*1.24)*.44][tier]
           if (random() > threshold * verge) continue
           if (tier > 0 && contacts.some(c => (c.x-x)**2+(c.z-z)**2 < (c.radius*.49)**2)) continue
-          const warmth = clamp((patch-.27)*1.25+Math.max(0,height(x,z)-2)*.047,0,1)
+          const warmth = meadowWarmth(x,height(x,z),z)
           const color = tier === 3 ? flowers[Math.floor(random()*flowers.length)] :
             dark.clone().lerp(tier===2 ? reed : gold,warmth)
           const size = ([.48,.57,1.19,.56][tier]+random()*[.46,.58,.6,.35][tier])*(.46+.54*verge)
@@ -244,9 +238,9 @@ export class Meadow {
   }
 
   private material(shapes:T.DataTexture) {
-    const material=surface('blade',.98)
-    material.normalScale.set(.34,.34)
-    const petal=surfaceMaps('petal')
+    const material = new T.MeshStandardMaterial({
+      side: T.DoubleSide, vertexColors: true, roughness: meadowFinish.grass,
+    })
     material.onBeforeCompile=shader=>{
       shader.uniforms.meadowShapes={value:shapes}
       shader.uniforms.windTime=this.time
@@ -257,7 +251,6 @@ export class Meadow {
       shader.uniforms.stepAxis=this.stepAxis
       shader.uniforms.grassFade={value:shapeSettings.map(style=>style.fade)}
       shader.uniforms.grassFlex={value:shapeSettings.map(style=>style.flex)}
-      shader.uniforms.petalPigment={value:petal.map}
       shader.vertexShader=`
         attribute float meadowKind;
         uniform sampler2D meadowShapes;
@@ -266,25 +259,21 @@ export class Meadow {
         uniform vec2 windAxis,stepAxis;
         uniform vec4 grassFade[4];
         uniform float grassFlex[4];
-        varying float petalLayer;
-        vec4 plantSlot(int offset){return texelFetch(meadowShapes,ivec2(gl_VertexID*4+offset,int(meadowKind)),0);}
+        vec4 plantSlot(int offset){return texelFetch(meadowShapes,ivec2(gl_VertexID*3+offset,int(meadowKind)),0);}
       `+shader.vertexShader
-        .replace('#include <uv_vertex>',`#include <uv_vertex>
-          vec2 plantUv=plantSlot(3).xy;
-          vMapUv=plantUv;
-          vNormalMapUv=plantUv;
-          vRoughnessMapUv=plantUv;
-          vAoMapUv=plantUv;
-          petalLayer=meadowKind;`)
-        .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb*=plantSlot(2).rgb;')
-        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal=plantSlot(1).xyz;')
+        .replace('#include <color_vertex>', `#include <color_vertex>
+          vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
+          float viewRange=distance(cameraPosition,anchor);
+          float leafDetail=1.-smoothstep(18.,46.,viewRange);
+          vColor.rgb*=mix(vec3(.83),plantSlot(2).rgb,leafDetail);`)
+        .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+          objectNormal=normalize(mix(vec3(0.,1.,0.),plantSlot(1).xyz, .35+.65*leafDetail));`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vec4 rest=plantSlot(0);
           transformed=rest.xyz;
           float bend=rest.w;
           int kind=int(meadowKind);
           vec4 fade=grassFade[kind];
-          vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
           vec2 across=vec2(-windAxis.y,windAxis.x);
           float wave=dot(anchor.xz,windAxis)*.168-windTime*1.07;
           float weave=sin(dot(anchor.xz,across)*.094);
@@ -298,16 +287,11 @@ export class Meadow {
             +stepSide*sign(dot(stepAway,stepSide))*stepPush*windStep*.49;
           transformed.xz+=flex*vec2(dot(breeze,normalize(instanceMatrix[0].xz)),dot(breeze,normalize(instanceMatrix[2].xz)));
           transformed.y-=flex*(.24*crest+stepPush*.08);
-          float viewRange=distance(cameraPosition,anchor);
           float scale=1.-smoothstep(fade.x,fade.y,viewRange);
           if(fade.w>0.)scale*=smoothstep(fade.z,fade.w,viewRange);
           scale*=1.-smoothstep(75.,86.,length(anchor.xz));
           transformed.xz*=scale*(.65+.35*scale);
           transformed.y*=scale;`)
-      shader.fragmentShader='uniform sampler2D petalPigment; varying float petalLayer;\n'+
-        shader.fragmentShader.replace('#include <map_fragment>',`
-          diffuseColor.rgb*=petalLayer>2.5 ? texture2D(petalPigment,vMapUv).rgb : texture2D(map,vMapUv).rgb;
-        `)
     }
     daylight(material,'grass')
     return material
