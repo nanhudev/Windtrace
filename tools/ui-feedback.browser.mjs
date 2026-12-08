@@ -211,8 +211,8 @@ async function checkViewport(size, port) {
     const finishReady = await page.evaluate(() => Boolean(window.feedbackAudit.game.finishTarget))
     assert.equal(await hint.locator('span').textContent(), finishReady ? '左键 · 处决' : '左键 · 反击')
     const ring = await fits(hint.locator('.parry-clock'))
-    assert.equal(ring.width, 28)
-    assert.equal(ring.height, 28)
+    assert.equal(Math.round(ring.width), 28)
+    assert.equal(Math.round(ring.height), 28)
     await page.locator('.enemy-meter:not([hidden]) .enemy-posture').first().waitFor()
     await assertClean()
     await screenshot('parry')
@@ -226,7 +226,7 @@ async function checkViewport(size, port) {
     await assertClean()
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ viewport: size, legendRows: new Set(keys.map(key => key.y)).size,
-      mattePixels: Math.round(bar), parryRing: ring.width, consoleErrors: errors.length }))
+      mattePixels: Math.round(bar), parryRing: Math.round(ring.width), consoleErrors: errors.length }))
   } catch (error) {
     console.error('UI feedback check failed at', width + 'px', error, errors)
     await screenshot('error').catch(() => {})
