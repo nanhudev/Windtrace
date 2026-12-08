@@ -261,7 +261,7 @@ export class Model {
     this.tri(n, m, a, c, d, v)
   }
   // Each ring is [height, x radius, z radius, x offset, z offset]. The optional warp sculpts the silhouette.
-  loft(node, mat, rings, sides = 9, warp = null) {
+  loft(node, mat, rings, sides = 9, warp = null, capEnds = true) {
     const all = rings.map(([y, rx, rz, ox = 0, oz = 0], j) =>
       Array.from({ length: sides }, (_, i) => {
         const a = (TAU * i) / sides
@@ -269,9 +269,9 @@ export class Model {
         return warp ? warp(p, i, j, a) : p
       }),
     )
-    this.bridge(node, mat, all)
+    this.bridge(node, mat, all, capEnds)
   }
-  bridge(node, mat, all) {
+  bridge(node, mat, all, capEnds = true) {
     const n = all[0].length
     for (let j = 0; j < all.length - 1; j++)
       for (let i = 0; i < n; i++) {
@@ -286,6 +286,7 @@ export class Model {
           0.91 + 0.09 * (0.5 + 0.5 * Math.sin(i * 14 + j * 3)),
         )
       }
+    if (!capEnds) return
     for (let i = 1; i < n - 1; i++) {
       this.tri(node, mat, all[0][0], all[0][i + 1], all[0][i])
       const last = all.at(-1)

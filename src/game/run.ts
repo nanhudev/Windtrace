@@ -24,7 +24,8 @@ const contact = new Vector3(),
   mid = new Vector3(),
   vec = new Vector3(),
   l = new Vector3(),
-  r = new Vector3()
+  r = new Vector3(),
+  impactDir = new Vector3()
 export class Run {
   mode: Mode = 'title'
   hero = new Rig('traveler')
@@ -129,7 +130,7 @@ export class Run {
     this.enemies = []
     this.arcs = []
     this.effects.particles = []
-    this.effects.trails = []
+    this.effects.trails.clear()
     this.effects.hitboxes([])
     this.fragments.clear()
     this.owned.clear()
@@ -137,6 +138,7 @@ export class Run {
     this.growth.reset()
     this.choices = []
     this.hero.carry.reset()
+    this.hero.resetAction()
     this.uid = 0
     this.ending = this.xpNotice = this.lastXP = 0
     this.lastKill = -99
@@ -257,8 +259,10 @@ export class Run {
     this.enemies.length = 0
     this.fragments.clear()
     this.hero.carry.reset()
+    this.hero.resetAction()
     this.effects.resetField()
-    this.effects.trails.length = this.effects.particles.length = 0
+    this.effects.trails.clear()
+    this.effects.particles.length = 0
     this.effects.update(0)
     this.effects.hitboxes([])
     this.setMode('title')
@@ -289,6 +293,7 @@ export class Run {
     n: number,
     force: number,
     cut: ContactPlane | null = null,
+    strikePoint?: Vector3,
   ) {
     if (e.state === 'dead') return
     vec.subVectors(e.pos, this.physics.pos)
@@ -298,7 +303,15 @@ export class Run {
     const died = e.take(Math.round(n), vec.x, vec.z, force)
     mid.copy(e.pos)
     mid.y += e.spec.h * 0.58
-    this.effects.burst(mid, died ? 20 : 9, died ? 1.1 : 0.75, false)
+    if (strikePoint)
+      this.effects.slashContact(
+        strikePoint,
+        this.hero.prevTip,
+        this.hero.tip,
+        this.sword.stage,
+        died,
+      )
+    else this.effects.burst(mid, died ? 20 : 9, died ? 1.1 : 0.75, false)
     this.hits++
     this.emit('hit', e.id)
     if (died) {
@@ -356,12 +369,15 @@ export class Run {
       b1: center.clone().add(half).add(along),
     }
     const id = 500000 + to.id
-    this.effects.trail(sweep.a0, sweep.b0, id, true)
-    this.effects.trail(sweep.a1, sweep.b1, id, true)
+    this.effects.trails.add(sweep.a0, sweep.b0, id, 3)
+    this.effects.trails.add(sweep.a1, sweep.b1, id, 3)
     return findCut(to.rig.root, sweep, center)
   }
   private bladeHit(e: Enemy, cut: ContactPlane | null) {
     const s = this.sword
+    this.hero.motion.contact(s.stage)
+    impactDir.subVectors(this.hero.tip, this.hero.prevTip).normalize()
+    e.rig.recoil(impactDir, s.stage >= 2 ? 11 : 8)
     this.damage(
       e,
       s.damage *
@@ -369,9 +385,10 @@ export class Run {
         (s.stage === 3 && this.charged ? 2 : 1),
       s.stage >= 2 || this.frozenStride ? 8 : 3,
       cut,
+      cut?.point ?? contact,
     )
     this.sound.hit(s.stage >= 2)
-    this.stop = Math.max(this.stop, TUNE.combat.hitstop)
+    this.stop = Math.max(this.stop, TUNE.combat.hitstop[s.stage])
     this.pulse = Math.max(this.pulse, 0.28)
     if (s.stage !== 3) return
     if (this.owned.has('ring'))
@@ -420,6 +437,9 @@ export class Run {
     const p = this.physics.pos
     if (this.sword.guardLeft > 0) {
       this.sword.parry()
+      impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+      this.hero.recoil(impactDir, 5.5)
+      this.hero.motion.contact(3)
       e.break()
       this.target = e
       this.parries++
@@ -621,8 +641,22 @@ export class Run {
       })
       this.shotSeq = 0
     }
+    if (
+      !frozen &&
+      this.hero.carry.state === 'drawn' &&
+      s.stage >= 0 &&
+      s.phase >= s.spec.open &&
+      s.phase <= s.spec.close + 0.1
+    ) {
+      this.effects.bladeTrace(
+        this.hero.base,
+        this.hero.tip,
+        this.hero.prevTip,
+        s.seq,
+        s.stage,
+      )
+    }
     if (s.active && !frozen && this.hero.exposed) {
-      this.effects.trail(this.hero.base, this.hero.tip, s.seq, s.stage === 3)
       for (const e of this.enemies) {
         if (
           e.state === 'dead' ||
@@ -667,7 +701,7 @@ export class Run {
       a.p.addScaledVector(a.dir, world * 22)
       l.set(-a.dir.z, 0, a.dir.x).multiplyScalar(1.0).add(a.p)
       r.copy(a.p).multiplyScalar(2).sub(l)
-      this.effects.trail(l, r, a.id, true)
+      this.effects.trails.add(l, r, a.id, 3)
       for (const e of this.enemies) {
         if (e.state === 'dead' || a.seen.has(e.id)) continue
         mid.copy(e.pos)

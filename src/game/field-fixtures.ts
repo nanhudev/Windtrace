@@ -241,7 +241,7 @@ export async function fieldChecks(g: Run) {
     foe.face = 0
     foe.hp = 1
     foe.enter('broken', 8)
-    g.target = foe
+    // The posed target is on the actor's forward axis. Exercise the finite blade sweep.
     g.sword.parry()
     tick(4)
     tap(0)

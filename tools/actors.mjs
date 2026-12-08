@@ -101,12 +101,15 @@ function katana(m, hand, mats, kind) {
       [1.6, 0.001, 0.064],
     ]
     for (let j = 0; j < rows.length - 1; j++) {
-      const make = ([z, w, c]) => [
-        [c - w, 0.009, z],
-        [c - w * 0.34, 0.02, z],
+      const make = ([z, halfWidth, c]) => {
+        const w = halfWidth * 0.80, thickness = Math.min(1,halfWidth/.035)
+        return [
+        [c - w, 0.009*thickness, z],
+        [c - w * 0.34, 0.02*thickness, z],
         [c + w, 0.0, z],
-        [c - w * 0.34, -0.017, z],
-      ]
+        [c - w * 0.34, -0.017*thickness, z],
+        ]
+      }
       const a = make(rows[j]),
         b = make(rows[j + 1])
       for (let i = 0; i < 4; i++)
@@ -121,8 +124,8 @@ function katana(m, hand, mats, kind) {
     }
     slices(
       [
-        [0.14, 0.053, 0.016],
-        [0.22, 0.05, 0.019],
+        [0.14, 0.044, 0.016],
+        [0.22, 0.043, 0.019],
       ],
       gold,
     )
@@ -612,16 +615,34 @@ function humanoid(kind) {
     )
   }
   if (kind !== 'guardian') {
-    const sheath = m.node('Sheath', pelvis, [.265,.094,.045])
-    const wide = kind === 'roamer' ? .30 : .095, end = kind === 'roamer' ? -1.32 : -1.41
-    const shift = kind === 'roamer' ? .09 : .023
+    const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
     m.node('Mouth',sheath,[0,.104,0])
-    m.loft(sheath, dark, [
-      [end-.04,wide*.36,.032,shift], [end,wide*.77,.047,shift],
-      [-.83,wide,.052,shift],[-.36,wide,.054,.015],[.093,wide,.056,.014],
-    ], 10)
-    for(const y of [end,-.36,-.30,.055])
-      m.loft(sheath,gold,[[y,wide*1.06,.057,y<-.5?shift:.014],[y+(y>0?.049:.027),wide*1.05,.057,y<-.5?shift:.014]],10)
+    // The steel can slide parallel to the socket through every section of the saya.
+    // The center follows its curve so the last handspan can taper to the point.
+    const roamer = kind === 'roamer'
+    const sections = roamer ? [
+      [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
+      [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
+    ] : [
+      [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
+      [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
+      [-.35,.070,.032,.022], [.095,.074,.033,.018]
+    ]
+    const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
+      y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
+    ])
+    m.loft(sheath,dark,[...sections,...lining],12)
+    const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
+    for (const [y, bandHeight] of bands) {
+      const j = sections.findIndex(r => r[0] >= y)
+      const left = sections[Math.max(0,j-1)], right = sections[j]
+      const f = (y-left[0])/(right[0]-left[0] || 1)
+      const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
+      const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
+      const lip = [y+bandHeight,...band.slice(1)]
+      const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
+      m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
+    }
   }
   katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
   const loop = (v) => [

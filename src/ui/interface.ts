@@ -213,7 +213,7 @@ export class Interface {
         arrow +
         '</button><button class="ghost" data-action="practice">防反试炼 <span>↗</span></button></div></main><footer><div class="keys">' +
         keys +
-        '</div><span class="version">V 0.2.0</span></footer>'
+        '</div><span class="version">V 0.2.1</span></footer>'
       return
     }
     let body = ''

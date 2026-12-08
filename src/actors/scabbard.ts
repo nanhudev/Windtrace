@@ -1,5 +1,5 @@
 import { Object3D, Quaternion, Vector3 } from 'three'
-import { clamp } from '../core/config'
+import { clamp, deltaAngle } from '../core/config'
 import { Carry } from './carry'
 
 const v = () => new Vector3(),
@@ -15,6 +15,7 @@ const R = v(),
   D = v(),
   N = v(),
   S = v()
+const forward = v().set(0, 0, 1)
 const rotation = q(),
   inverse = q()
 const ease = (n: number) => {
@@ -104,14 +105,14 @@ export class Scabbard {
     this.pull = value
     const sheath = this.n.Sheath
     sheath.position.set(
-      0.265 + 0.32 * value,
-      0.094 + 0.16 * value,
-      0.045 - 0.49 * value,
+      0.246 + 0.339 * value,
+      0.082 + 0.172 * value,
+      0.012 - 0.457 * value,
     )
     R.set(
-      -0.49 - 0.285 * value,
-      0.23 - 0.09 * value,
-      0.84 - 0.225 * value,
+      -0.13 - 0.645 * value,
+      0.48 - 0.34 * value,
+      0.87 - 0.255 * value,
     ).normalize()
     sheath.quaternion.setFromUnitVectors(axisY, R)
     sheath.updateWorldMatrix(true, false)
@@ -175,13 +176,14 @@ export class Scabbard {
     this.localPose(hand, this.heldPos, this.heldRot)
     let rightWeight = 1
     if (carry.state === 'drawing') {
-      if (this.axial && phase < 0.54) {
-        const u = ease(phase / 0.54)
+      const clearAt = carry.immediate ? 0.4 : 0.54
+      if (this.axial && phase < clearAt) {
+        const u = ease(phase / clearAt)
         if (this.fromSlide < 0.01) rightWeight = ease(phase / 0.22)
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.dock(this.fromSlide + (1 - this.fromSlide) * u)
       } else {
-        const u = ease(this.axial ? (phase - 0.54) / 0.46 : phase)
+        const u = ease(this.axial ? (phase - clearAt) / (1 - clearAt) : phase)
         this.setPull((this.axial ? 1 : this.fromPull) * (1 - u))
         // The end of the guided slide is a fixed reference in actor space.
         if (this.axial) {
@@ -201,6 +203,24 @@ export class Scabbard {
           this.heldRot,
           u,
         )
+        // Separate blade direction from grip roll. A shortest quaternion between
+        // two rolled wrists can flip the point over the hood during an iai draw.
+        if (this.axial) {
+          D.copy(forward).applyQuaternion(this.alignedRot)
+          N.copy(forward).applyQuaternion(this.heldRot)
+          const start = Math.atan2(D.x, D.z)
+          const yaw = start + deltaAngle(start, Math.atan2(N.x, N.z)) * u
+          const pitch =
+            Math.asin(clamp(D.y, -1, 1)) * (1 - u) +
+            Math.asin(clamp(N.y, -1, 1)) * u
+          P.set(
+            Math.sin(yaw) * Math.cos(pitch),
+            Math.sin(pitch),
+            Math.cos(yaw) * Math.cos(pitch),
+          )
+          D.copy(forward).applyQuaternion(this.outRot)
+          this.outRot.premultiply(rotation.setFromUnitVectors(D, P))
+        }
         this.free(this.outPos, this.outRot)
         this.sliding = 1
       }

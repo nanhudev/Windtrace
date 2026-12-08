@@ -47,14 +47,46 @@ const filmFocus = new Vector3(),
   filmTarget = new Vector3(),
   up = new Vector3(0, 1, 0)
 let filmCamera: PerspectiveCamera | undefined
+let motionFilm: Film | undefined
 const filmSamples: unknown[] = []
 let firstContact = -1
+const motionMark =
+  new URLSearchParams(location.search).get('mark') === 'before'
+    ? 'before'
+    : 'after'
+const motionMovie = new URLSearchParams(location.search).has('movie')
+const attackTimes = [0.93, 1.11, 1.36, 2.95, 3.17, 3.41, 5.55, 5.75, 6.0]
+let motionInput = 0
+const motionFrames: {
+  time: number
+  stage: number
+  phase: number
+  wrist: number[]
+  tip: number[]
+  hip: number
+  cape: number
+}[] = []
 const shots = [
   { name: 'road', at: [1.5, 2.4, 9.8], look: [-1.7, 1.5, -6], t: 3 },
   { name: 'grove', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 3 },
   { name: 'grove-cloud', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 36 },
 ] as const
 export function review(camera: PerspectiveCamera, p: Vector3, t: number) {
+  if (mode === 'motion' && observed?.mode === 'play') {
+    // Fix the capture aspect even when the desktop chat panel is resized.
+    if (motionFilm && (motionFilm.w !== 1280 || motionFilm.h !== 720))
+      motionFilm.resize(1280, 720)
+    camera.aspect = 16 / 9
+    const pos = observed.physics.pos
+    filmFocus.copy(pos).add(filmTarget.set(0, 1.03, -0.14))
+    camera.position.copy(filmFocus).add(filmView.set(2.42, 1.45, 2.86))
+    camera.fov = 52
+    camera.updateProjectionMatrix()
+    camera.lookAt(filmFocus)
+    camera.updateMatrixWorld()
+    p.copy(pos)
+    return t
+  }
   if (mode === 'film' && observed?.mode === 'play') {
     const g = observed,
       player = g.physics.pos
@@ -138,6 +170,10 @@ function release() {
 export function initReplay(g: Run, _ui: Interface, _film: Film) {
   mode = new URLSearchParams(location.search).get('qa') || 'acceptance'
   observed = g
+  if (mode === 'motion') {
+    motionFilm = _film
+    _film.canvas.style.objectFit = 'contain'
+  }
   g.input.grab = () => {}
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
@@ -169,6 +205,16 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   }
 }
 export function beforeTick(g: Run) {
+  if (mode === 'motion' && !done && g.mode === 'play') {
+    if (
+      motionInput < attackTimes.length &&
+      g.elapsed >= attackTimes[motionInput]
+    ) {
+      tap(g, 0)
+      motionInput++
+    }
+    return
+  }
   if (
     done ||
     !['acceptance', 'benchmark', 'film'].includes(mode) ||
@@ -307,6 +353,53 @@ export function afterFrame(
   if (done) return
   clock += Math.max(0, raw)
   frames++
+  if (mode === 'motion') {
+    if (g.mode === 'title' && clock > 0.8 && !motionMovie) g.start(77331)
+    if (g.mode === 'pause' && motionMovie && recorded) {
+      void report('V021-motion-' + motionMark, {
+        frames: motionFrames,
+        inputs: motionInput,
+        captures: [...saved],
+      })
+      done = true
+      return
+    }
+    if (g.mode !== 'play') return
+    if (motionMovie && !recorded) {
+      recorded = true
+      void import('./recording').then((m) =>
+        m.record(g, f, 'V021-motion', 7200),
+      )
+    }
+    const { stage, phase } = g.sword
+    const prefix = 'motion-' + motionMark + '-'
+    if (g.elapsed > 0.28 && g.elapsed < 0.7) capture(f, prefix + 'sheathed')
+    if (stage >= 0 && phase >= 0.46 && phase < 0.74)
+      capture(f, prefix + 'cut' + (stage + 1))
+    if (stage === 2 && phase >= 0.86) capture(f, prefix + 'follow')
+    if (g.elapsed > 0.7 && g.elapsed < 2.55)
+      motionFrames.push({
+        time: g.elapsed,
+        stage,
+        phase,
+        wrist: g.hero.base.toArray(),
+        tip: g.hero.tip.toArray(),
+        hip: g.hero.nodes.Pelvis.rotation.y,
+        cape: g.hero.nodes.Cape.rotation.y,
+      })
+    if (
+      g.elapsed >= 7.06 ||
+      (g.modeBeforePause === 'play' && !motionMovie && g.elapsed >= 6.95)
+    ) {
+      void report('V021-motion-' + motionMark, {
+        frames: motionFrames,
+        inputs: motionInput,
+        captures: [...saved],
+      })
+      done = true
+    }
+    return
+  }
   if (mode === 'light') {
     if (frames % 20 === 0) {
       const prefix =

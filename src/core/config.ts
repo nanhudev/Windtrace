@@ -24,7 +24,7 @@ export const TUNE = {
     inputBuffer: 0.19,
     guardWindow: 0.15,
     guardRecovery: 0.48,
-    hitstop: 0.035,
+    hitstop: [0.03, 0.036, 0.048, 0.054],
     parryStop: 0.075,
     slow: 0.27,
     slowDuration: 0.78,

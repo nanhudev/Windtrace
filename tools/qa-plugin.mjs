@@ -14,7 +14,7 @@ export function qaCapture() {
           req.method !== 'POST' ||
           !(
             /^([a-zA-Z0-9-]{1,42})\.(png|json)$/.test(name) ||
-            /^V02-gameplay\.(mp4|webm)$/.test(name)
+            /^(V02-gameplay|V021-motion)\.(mp4|webm)$/.test(name)
           ) ||
           (req.headers.origin &&
             !/^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(req.headers.origin))
@@ -28,9 +28,7 @@ export function qaCapture() {
           const parts = []
           for await (const buf of req) {
             size += buf.length
-            if (
-              size > (name.startsWith('V02-gameplay.') ? 28_000_000 : 6_000_000)
-            )
+            if (size > (/\.(mp4|webm)$/.test(name) ? 28_000_000 : 6_000_000))
               throw Error('size')
             parts.push(buf)
           }

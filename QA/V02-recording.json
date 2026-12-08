@@ -1,10 +1,10 @@
 {
-  "bytes": 16378646,
-  "wallSeconds": 11.637399999976157,
+  "bytes": 17110217,
+  "wallSeconds": 11.633,
   "type": "video/mp4;codecs=avc1.420028,mp4a.40.2",
   "audioState": "running",
-  "parries": 6,
-  "counters": 5,
-  "kills": 5,
+  "parries": 4,
+  "counters": 4,
+  "kills": 4,
   "source": "live WebGL canvas and game audio bus"
 }

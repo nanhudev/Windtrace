@@ -1,3 +1,4 @@
+import { BladeTrails } from './blade-trails'
 import { groundSun } from './daylight'
 import * as T from 'three'
 import { clamp } from '../core/config'
@@ -5,7 +6,9 @@ const V = () => new T.Vector3(),
   scratch = V(),
   up = new T.Vector3(0, 1, 0),
   tmp = new T.Object3D(),
-  col = new T.Color()
+  tangent = V(),
+  lift = V(),
+  fleck = V()
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
   p: T.Vector3
@@ -14,14 +17,6 @@ type Particle = {
   max: number
   size: number
   color: T.Color
-}
-type Trail = {
-  a: T.Vector3
-  b: T.Vector3
-  t: number
-  max: number
-  seq: number
-  gold: boolean
 }
 export class Effects {
   player = new T.Vector3()
@@ -33,12 +28,8 @@ export class Effects {
   private ring: T.LineLoop
   private ringTime = 0
   particles: Particle[] = []
-  trails: Trail[] = []
+  readonly trails = new BladeTrails()
   sparks: T.InstancedMesh
-  ribbon: T.Mesh
-  private geo = new T.BufferGeometry()
-  private vertices = new Float32Array(6 * 3 * 100)
-  private colors = new Float32Array(6 * 3 * 100)
   private marks = new Map<number, T.Sprite>()
   private shadows = new Map<number, T.Mesh>()
   private shadowMat: T.MeshBasicMaterial
@@ -92,29 +83,7 @@ export class Effects {
     this.sparks.count = 0
     this.sparks.frustumCulled = false
     scene.add(this.sparks)
-    this.geo.setAttribute(
-      'position',
-      new T.BufferAttribute(this.vertices, 3).setUsage(T.DynamicDrawUsage),
-    )
-    this.geo.setAttribute(
-      'color',
-      new T.BufferAttribute(this.colors, 3).setUsage(T.DynamicDrawUsage),
-    )
-    this.geo.setDrawRange(0, 0)
-    this.ribbon = new T.Mesh(
-      this.geo,
-      new T.MeshBasicMaterial({
-        vertexColors: true,
-        side: T.DoubleSide,
-        transparent: true,
-        opacity: 0.69,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-      }),
-    )
-    this.ribbon.frustumCulled = false
-    this.ribbon.renderOrder = 3
-    scene.add(this.ribbon)
+    scene.add(this.trails.mesh)
     const tex = (draw: (c: CanvasRenderingContext2D) => void) => {
       const cv = document.createElement('canvas')
       cv.width = cv.height = 128
@@ -271,16 +240,70 @@ export class Effects {
       })
     }
   }
-  trail(a: T.Vector3, b: T.Vector3, id: number, gold = false) {
-    this.trails.push({
-      a: a.clone(),
-      b: b.clone(),
-      seq: id,
-      t: 0.092,
-      max: 0.092,
-      gold,
-    })
-    if (this.trails.length > 96) this.trails.shift()
+  bladeTrace(
+    root: T.Vector3,
+    tip: T.Vector3,
+    prevTip: T.Vector3,
+    id: number,
+    stage: number,
+  ) {
+    if (!this.trails.add(root, tip, id, stage)) return
+    tangent.subVectors(tip, prevTip)
+    if (tangent.lengthSq() < 0.003) return
+    tangent.normalize()
+    for (let i = 0; i < (stage >= 2 ? 2 : 1); i++) {
+      const life = 0.11 + Math.random() * 0.12
+      this.particles.push({
+        p: fleck.lerpVectors(root, tip, 0.74 + Math.random() * 0.25).clone(),
+        v: tangent
+          .clone()
+          .multiplyScalar(1.7 + Math.random() * 2.0)
+          .addScaledVector(up, 0.4 + Math.random()),
+        t: life,
+        max: life,
+        size: 0.034 + Math.random() * 0.025,
+        color:
+          stage === 3 || (stage === 2 && i === 1)
+            ? new T.Color(3.5, 1.7, 0.45)
+            : new T.Color(0.84, 2.5, 2.65),
+      })
+    }
+  }
+  slashContact(
+    point: T.Vector3,
+    before: T.Vector3,
+    after: T.Vector3,
+    stage: number,
+    lethal: boolean,
+  ) {
+    tangent.subVectors(after, before)
+    if (tangent.lengthSq() < 1e-7) tangent.set(1, 0, 0)
+    tangent.normalize()
+    lift.crossVectors(tangent, up)
+    if (lift.lengthSq() < 0.001) lift.set(1, 0, 0)
+    lift.normalize()
+    const count = lethal || stage >= 2 ? 22 : 13
+    for (let i = 0; i < count; i++) {
+      const life = 0.12 + Math.random() * 0.2,
+        speed = 2.2 + Math.random() * 5.1
+      const velocity = tangent
+        .clone()
+        .multiplyScalar(speed * (i % 5 === 0 ? -0.54 : 1))
+        .addScaledVector(lift, (Math.random() - 0.5) * 3.4)
+        .addScaledVector(up, 0.65 + Math.random() * 3)
+      this.particles.push({
+        p: point.clone(),
+        v: velocity,
+        t: life,
+        max: life,
+        size: 0.043 + Math.random() * 0.069,
+        color:
+          stage === 3 || i % 4 === 0
+            ? new T.Color(3.6, 1.64, 0.38)
+            : new T.Color(1.78, 2.15 + Math.random(), 2.85),
+      })
+    }
+    this.glint(point, stage === 3)
   }
   clash(p: T.Vector3, yaw: number) {
     this.ringTime = 0.3
@@ -384,28 +407,7 @@ export class Effects {
     }
     this.sparks.instanceMatrix.needsUpdate = true
     if (this.sparks.instanceColor) this.sparks.instanceColor.needsUpdate = true
-    for (const x of this.trails) x.t -= dt
-    while (this.trails.length && this.trails[0].t <= 0) this.trails.shift()
-    let j = 0
-    for (let i = 1; i < this.trails.length; i++) {
-      const a = this.trails[i - 1],
-        b = this.trails[i]
-      if (a.seq !== b.seq) continue
-      const k = Math.max(0, a.t / a.max)
-      col.setRGB(
-        (a.gold ? 2.8 : 0.45) * k,
-        (a.gold ? 1.5 : 1.05) * k,
-        (a.gold ? 0.24 : 1.04) * k,
-      )
-      for (const p of [a.a, a.b, b.b, a.a, b.b, b.a]) {
-        p.toArray(this.vertices, j)
-        col.toArray(this.colors, j)
-        j += 3
-      }
-    }
-    this.geo.setDrawRange(0, j / 3)
-    this.geo.attributes.position.needsUpdate = true
-    this.geo.attributes.color.needsUpdate = true
+    this.trails.update(dt)
   }
   hitboxes(points: T.Vector3[]) {
     this.debug.visible = points.length > 0

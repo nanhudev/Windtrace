@@ -1,7 +1,12 @@
 import type { Run } from './run'
 import type { Film } from '../render/film'
 import { report } from '../core/capture'
-export async function record(g: Run, f: Film) {
+export async function record(
+  g: Run,
+  f: Film,
+  name = 'V02-gameplay',
+  duration = 11500,
+) {
   if (!window.MediaRecorder) return
   const type = [
     'video/mp4;codecs=avc1.42001f,mp4a.40.2',
@@ -31,20 +36,23 @@ export async function record(g: Run, f: Film) {
   rec.onstop = async () => {
     const blob = new Blob(chunks, { type: rec.mimeType }),
       extension = type.includes('mp4') ? 'mp4' : 'webm'
-    await fetch('/__windtrace_capture?name=V02-gameplay.' + extension, {
+    await fetch('/__windtrace_capture?name=' + name + '.' + extension, {
       method: 'POST',
       body: blob,
     })
-    await report('V02-recording', {
-      bytes: blob.size,
-      wallSeconds: (performance.now() - start) / 1000,
-      type: rec.mimeType,
-      audioState: ctx?.state,
-      parries: g.parries,
-      counters: g.counters,
-      kills: g.kills,
-      source: 'live WebGL canvas and game audio bus',
-    })
+    await report(
+      name === 'V02-gameplay' ? 'V02-recording' : name + '-recording',
+      {
+        bytes: blob.size,
+        wallSeconds: (performance.now() - start) / 1000,
+        type: rec.mimeType,
+        audioState: ctx?.state,
+        parries: g.parries,
+        counters: g.counters,
+        kills: g.kills,
+        source: 'live WebGL canvas and game audio bus',
+      },
+    )
     if (audio && mix) mix.disconnect(audio)
     for (const t of stream.getTracks()) t.stop()
     g.pause()
@@ -52,5 +60,5 @@ export async function record(g: Run, f: Film) {
   rec.start(500)
   setTimeout(() => {
     if (rec.state === 'recording') rec.stop()
-  }, 11500)
+  }, duration)
 }

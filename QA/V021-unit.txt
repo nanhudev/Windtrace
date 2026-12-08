@@ -1,0 +1,31 @@
+
+> windtrace@0.2.1 test
+> tsx --test tools/*.test.ts
+
+✔ sweep catches a target between successive blade poses and misses above it (2.523166ms)
+✔ guard has a 150 ms window and cannot be refreshed by mashing (0.285334ms)
+✔ counter consumes its opening, even during a frozen actor frame (0.0885ms)
+✔ same attack retains per-target hit history, chaining clears it (0.087292ms)
+✔ each strike loads, accelerates through contact, overshoots and returns (2.072042ms)
+✔ recoil conserves velocity through hitstop and settles consistently across frame rates (1.301542ms)
+✔ interleaved blade and echo trails use their own physical sockets and expire after hitstop (3.171333ms)
+✔ exported traveler blade and collar clear the fitted 12-sided bore along the full axial slide (27.935583ms)
+✔ a buffered press just before landing triggers a fresh jump (175.665ms)
+✔ walking off a platform permits exactly one coyote jump (38.701667ms)
+✔ static cover obstructs the camera and enemy spawn query (29.02825ms)
+✔ Posed mesh intersection uses the finite blade sweep and its actual angle (13.803541ms)
+✔ Cut caps close existing edge rings and preserve separate material islands (4.135542ms)
+✔ A fast kinematic lunge during slow motion cannot launch newly split parts (287.743417ms)
+✔ Two CCD fragments carry momentum, tumble and come to rest on a slope and a raised step (393.741625ms)
+ℹ {"surface":"slope","maxGap":1.7359666630165738,"worstPenetration":0.024346463064053747,"minRestGap":-0.00009824805590508134,"speed":0}
+ℹ {"surface":"step","maxGap":1.6591213057419687,"worstPenetration":0.00741031871527964,"minRestGap":-0.00008131338159711454,"speed":0}
+✔ reward offers are distinct, reproducible and avoid owned upgrades (4.334208ms)
+✔ fixed posts and experience thresholds persist independently of card randomness (3.573125ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3930.3995
