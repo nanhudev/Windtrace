@@ -9,7 +9,7 @@ const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 领悟</span>`
+const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收拔刀</span><span><kbd>E</kbd> 领悟</span>`
 type Settings = {
   sensitivity: number
   distance: number
@@ -213,7 +213,7 @@ export class Interface {
         arrow +
         '</button><button class="ghost" data-action="practice">防反试炼 <span>↗</span></button></div></main><footer><div class="keys">' +
         keys +
-        '</div><span class="version">V 0.2.1</span></footer>'
+        '</div><span class="version">V 0.3.0</span></footer>'
       return
     }
     let body = ''

@@ -1,3 +1,4 @@
+import {rootDistance} from '../actors/strokes'
 import { Triangle, Vector3 } from 'three'
 import { TUNE, clamp } from '../core/config'
 const tri = new Triangle(),
@@ -63,9 +64,14 @@ export class Sword {
   speed = 1
   window: number = TUNE.combat.guardWindow
   started = false
+  iai = false
+  private lastIai=false
+  drive=0
+  get move() { return this.iai ? 4 : this.stage }
   reset() {
     Object.assign(this, {
       stage: -1,
+      iai:false,lastIai:false,drive:0,
       time: 0,
       buffer: 0,
       guardLeft: 0,
@@ -81,6 +87,7 @@ export class Sword {
     this.seen.clear()
   }
   get spec() {
+    if(this.iai && this.stage===0) return TUNE.combat.iai
     return this.stage === 3
       ? TUNE.combat.counter
       : TUNE.combat.attacks[Math.max(0, this.stage) as 0 | 1 | 2]
@@ -98,13 +105,8 @@ export class Sword {
   get damage() {
     return this.spec.damage
   }
-  get drive() {
-    return this.stage < 0
-      ? 0
-      : Math.sin(Math.PI * clamp(this.phase, 0, 1)) *
-          (this.stage === 3 ? 9 : this.stage === 2 ? 3.5 : 3.9)
-  }
-  cut(s: number) {
+  cut(s: number, iai=false) {
+    this.iai=iai
     this.stage = s
     this.time = 0
     this.buffer = 0
@@ -113,8 +115,9 @@ export class Sword {
     this.started = true
     this.guardLeft = 0
   }
-  tick(real: number, actorDt: number, strike: boolean, guard: boolean) {
+  tick(real: number, actorDt: number, strike: boolean, guard: boolean, sheathed=false) {
     this.started = false
+    this.drive=0
     this.buffer = Math.max(0, this.buffer - real)
     this.guardLeft = Math.max(0, this.guardLeft - real)
     this.guardCD = Math.max(0, this.guardCD - real)
@@ -128,7 +131,7 @@ export class Sword {
       this.guardCD <= 0 &&
       (this.stage < 0 ||
         (this.stage < 3 &&
-          this.phase >= TUNE.combat.attacks[this.stage].guardCancel))
+          this.phase >= (this.iai ? TUNE.combat.iai : TUNE.combat.attacks[this.stage]).guardCancel))
     ) {
       this.stage = -1
       this.lastStage = -1
@@ -137,16 +140,19 @@ export class Sword {
       this.buffer = 0
     }
     if (this.stage >= 0) {
+      const from=this.phase
       this.time += actorDt * this.speed
+      if(actorDt>0) this.drive=(rootDistance(this.move,this.phase)-rootDistance(this.move,from))/actorDt
       const p = this.phase
       if (
         this.stage < 2 &&
-        p >= TUNE.combat.attacks[this.stage].chain &&
+        p >= (this.iai ? TUNE.combat.iai:TUNE.combat.attacks[this.stage]).chain &&
         this.buffer > 0
       )
-        this.cut(this.stage + 1)
+        this.cut(this.iai ? 0 : this.stage + 1)
       else if (p >= 1) {
         this.lastStage = this.stage
+        this.lastIai=this.iai
         this.stage = -1
         this.comboGrace = 0.21
       }
@@ -163,9 +169,10 @@ export class Sword {
         this.cut(3)
       } else
         this.cut(
-          this.comboGrace > 0 && this.lastStage >= 0 && this.lastStage < 2
+          !sheathed && !this.lastIai && this.comboGrace > 0 && this.lastStage >= 0 && this.lastStage < 2
             ? this.lastStage + 1
             : 0,
+          sheathed,
         )
     }
   }

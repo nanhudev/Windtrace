@@ -318,6 +318,7 @@ export class Run {
       this.kills++
       this.defeated.add(e.id)
       this.lastKill = this.elapsed
+      this.hero.carry.kill()
       if (cut) {
         const velocity = e.pos
           .clone()
@@ -460,6 +461,7 @@ export class Run {
     this.taken++
     this.streak = 0
     this.sword.hit()
+    this.hero.carry.hurt()
     this.hurt = 0.49
     this.sound.hurt()
     this.pulse = 0.5
@@ -517,26 +519,16 @@ export class Run {
       oldStage = s.stage
     const pressedCut = i.strike > 0,
       pressedGuard = i.guard > 0
-    s.tick(h, actor, pressedCut, pressedGuard)
-    const close = this.enemies.some(
-      (e) =>
-        e.alert && e.pos.distanceToSquared(p.pos) < TUNE.carry.alertRange ** 2,
-    )
-    this.hero.carry.intent(
-      h,
-      this.fighting,
-      close,
-      pressedCut || s.started,
-      pressedGuard,
-      !!i.sheath,
-      s.stage >= 0 || s.guardLeft > 0 || s.stun > 0,
-      this.elapsed - this.lastKill < 2.4,
-    )
+    const carrying = this.hero.carry
+    const sheathed = carrying.state==='sheathed' || carrying.state==='sheathing' || (carrying.state==='drawing' && !carrying.immediate)
+    s.tick(h,actor,pressedCut,pressedGuard,sheathed)
+    carrying.intent(h,this.fighting,pressedCut || s.started,pressedGuard,!!i.sheath,
+      s.stage>=0 || s.guardLeft>0 || s.stun>0)
     i.sheath = 0
     i.strike = i.guard = 0
     if (s.started) {
       this.sound.swing(s.stage)
-      this.emit(s.stage === 3 ? 'counter' : 'swing-' + s.stage)
+      this.emit(s.iai ? 'iai' : s.stage === 3 ? 'counter' : 'swing-' + s.stage)
       this.frozenStride = this.strideReady
       if (this.frozenStride) this.distance = 0
       this.strideReady = false
@@ -608,7 +600,7 @@ export class Run {
                 ? 'walk'
                 : 'idle',
         s.phase,
-        Math.max(0, s.stage),
+        Math.max(0, s.move),
         (deltaAngle(this.lastFace, p.facing) / Math.max(0.002, actor)) * 0.08,
         p.land,
       )

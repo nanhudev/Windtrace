@@ -70,7 +70,7 @@ export class Input {
     document.addEventListener('mousemove', (e) => {
       if (
         this.active &&
-        (this.locked || this.dragged || e.target === this.canvas)
+        (this.locked || this.dragged)
       ) {
         this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
         this.pitch = clamp(
@@ -117,6 +117,7 @@ export class Input {
       document.exitPointerLock()
   }
   clear() {
+    this.dragged=false
     this.keys.clear()
     this.jump = this.strike = this.guard = this.sheath = 0
     this.dragged = false

@@ -311,6 +311,13 @@ export class Model {
     }
     this.doc.animations.push({ name, samplers, channels: out })
   }
+  indexAccessor(indices) {
+    const values=Uint16Array.from(indices)
+    if(indices.some(i=>i>65535)) throw Error('Index exceeds 16-bit mesh')
+    const id=this.doc.accessors.length
+    this.doc.accessors.push({bufferView:this.buffer(Buffer.from(values.buffer)),componentType:5123,count:values.length,type:'SCALAR'})
+    return id
+  }
   save(path) {
     const by = new Map()
     for (const g of this.geo.values()) {
@@ -322,6 +329,7 @@ export class Model {
           COLOR_0: this.acc(g.col, 'VEC3'),
         },
         material: g.mat,
+        ...(g.indices ? {indices:this.indexAccessor(g.indices)} : {}),
       }
       if (!by.has(g.node)) by.set(g.node, [])
       by.get(g.node).push(p)

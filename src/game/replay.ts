@@ -174,7 +174,8 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
     motionFilm = _film
     _film.canvas.style.objectFit = 'contain'
   }
-  g.input.grab = () => {}
+  // The pilot supplies capture-equivalent relative motion without taking the user’s mouse.
+  g.input.grab = () => { g.input.locked=true }
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
     if (name === 'cue') {

@@ -1,3 +1,4 @@
+import { makeTraveler, softenActor } from './traveler.mjs'
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
 fs.mkdirSync('public/assets', { recursive: true })
@@ -130,9 +131,47 @@ function katana(m, hand, mats, kind) {
       gold,
     )
   }
+  if(kind==='traveler') {
+    for (const g of m.geo.values()) if(g.node===n) for(let i=2;i<g.p.length;i+=3)
+      if(g.p[i]>.129) g.p[i]=.129+(g.p[i]-.129)*.79
+    length=.129+(length-.129)*.79
+    m.node('TsukaRear',n,[0,0,-.157])
+  }
   m.node('BladeBase', n, [0, 0, 0.16])
   m.node('BladeTip', n, [kind === 'guardian' ? .09 : kind === 'roamer' ? .22 : .064, 0, kind === 'guardian' ? 1.58 : length])
   return n
+}
+function saya(m,pelvis,dark,gold,kind) {
+    const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
+    m.node('Mouth',sheath,[0,.104,0])
+    // The steel can slide parallel to the socket through every section of the saya.
+    // The center follows its curve so the last handspan can taper to the point.
+    const roamer = kind === 'roamer'
+    const sections = roamer ? [
+      [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
+      [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
+    ] : [
+      [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
+      [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
+      [-.35,.070,.032,.022], [.095,.074,.033,.018]
+    ]
+    if (kind==='traveler') for(const row of sections) row[0]=.104+(row[0]-.104)*.79
+    const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
+      y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
+    ])
+    m.loft(sheath,dark,[...sections,...lining],12)
+    const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
+    for (const [originalY, h] of bands) {
+      const y=kind==='traveler' ? .104+(originalY-.104)*.79 : originalY, bandHeight=kind==='traveler'? h*.79:h
+      const j = sections.findIndex(r => r[0] >= y)
+      const left = sections[Math.max(0,j-1)], right = sections[j]
+      const f = (y-left[0])/(right[0]-left[0] || 1)
+      const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
+      const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
+      const lip = [y+bandHeight,...band.slice(1)]
+      const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
+      m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
+    }
 }
 const palettes = {
   traveler: ['263f43', '17282f', 'd85134', 'b69a58', '6b7e77'],
@@ -615,34 +654,7 @@ function humanoid(kind) {
     )
   }
   if (kind !== 'guardian') {
-    const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
-    m.node('Mouth',sheath,[0,.104,0])
-    // The steel can slide parallel to the socket through every section of the saya.
-    // The center follows its curve so the last handspan can taper to the point.
-    const roamer = kind === 'roamer'
-    const sections = roamer ? [
-      [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
-      [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
-    ] : [
-      [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
-      [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
-      [-.35,.070,.032,.022], [.095,.074,.033,.018]
-    ]
-    const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
-      y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
-    ])
-    m.loft(sheath,dark,[...sections,...lining],12)
-    const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
-    for (const [y, bandHeight] of bands) {
-      const j = sections.findIndex(r => r[0] >= y)
-      const left = sections[Math.max(0,j-1)], right = sections[j]
-      const f = (y-left[0])/(right[0]-left[0] || 1)
-      const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
-      const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
-      const lip = [y+bandHeight,...band.slice(1)]
-      const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
-      m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
-    }
+    saya(m,pelvis,dark,gold,kind)
   }
   katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
   const loop = (v) => [
@@ -723,9 +735,11 @@ function humanoid(kind) {
       ],
     ],
   ])
+  softenActor(m,kind)
   m.save('public/assets/' + kind + '.glb')
 }
-for (const k of Object.keys(palettes)) humanoid(k)
+for (const k of ['roamer','guardian','duelist']) humanoid(k)
+makeTraveler(katana,saya)
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),
@@ -846,6 +860,7 @@ function beast() {
       ],
     ],
   ])
+  softenActor(m,'beast')
   m.save('public/assets/beast.glb')
 }
 beast()
