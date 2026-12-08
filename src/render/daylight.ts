@@ -1,9 +1,9 @@
 import * as T from 'three'
 import { clamp } from '../core/config'
+import { cloudShader, cloudSun, cloudUniforms } from '../world/clouds'
 
 export const sunOffset = new T.Vector3(-36, 15.5, 19)
 export const sunDirection = sunOffset.clone().normalize()
-export const daylightTime = { value: 0 }
 export const foregroundFade = {
   anchor: { value: new T.Vector3() },
   strength: { value: 0 },
@@ -22,14 +22,7 @@ const smooth = (lo: number, hi: number, value: number) => {
   return t * t * (3 - 2 * t)
 }
 export function groundSun(x: number, z: number) {
-  const t = daylightTime.value
-  const u = x * 0.063 - t * 0.072,
-    v = z * 0.083 - t * 0.041
-  const field =
-    Math.sin(u + 0.69 * Math.sin(v * 0.83)) +
-    0.58 * Math.sin(v + 0.7 * u) +
-    0.24 * Math.sin(2.29 * u - 0.73 * v)
-  let sun = 0.47 + 0.53 * smooth(-0.58, 0.63, field)
+  let sun = cloudSun(x, z)
   for (const crown of crowns) {
     const d = ((x - crown.x) / crown.rx) ** 2 + ((z - crown.z) / crown.rz) ** 2
     if (d < 1.4) sun *= 0.34 + 0.66 * smooth(0.45, 1.4, d)
@@ -64,7 +57,7 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
   const previous = mat.onBeforeCompile.bind(mat)
   mat.onBeforeCompile = (s, renderer) => {
     previous(s, renderer)
-    s.uniforms.skyClock = daylightTime
+    Object.assign(s.uniforms, cloudUniforms)
     s.uniforms.sunAxis = { value: sunDirection }
     const takesVeil = style === 'stone' || style === 'scenery'
     if (takesVeil) {
@@ -86,15 +79,7 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
         (style === 'grass' ? 'grassTip=bend;' : ''),
     )
     s.fragmentShader =
-      `varying vec3 fieldPos;
-uniform float skyClock;
-uniform vec3 sunAxis;
-float cloudLight(vec2 p) {
-  vec2 q=p*vec2(.063,.083)-skyClock*vec2(.072,.041);
-  float n=sin(q.x+.69*sin(q.y*.83))+.58*sin(q.y+.7*q.x)+.24*sin(2.29*q.x-.73*q.y);
-  return mix(.47,1.,smoothstep(-.58,.63,n));
-}
-` +
+      'varying vec3 fieldPos; uniform vec3 sunAxis;\n' + cloudShader +
       (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       s.fragmentShader
@@ -107,13 +92,15 @@ float cloudLight(vec2 p) {
     if (style === 'stone') {
       s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      float stain = sin(fieldPos.x*1.05 + sin(fieldPos.z*.77)*2.4)
-        * sin(fieldPos.z*1.31 + cos(fieldPos.y*2.76)) + .25*sin(fieldPos.x*6.2 - fieldPos.z*4.1);
-      float fleck = smoothstep(.16, .76, stain);
-      float up = dot(normalize(vNormal), mat3(viewMatrix)[1]);
-      float moss = fleck * (.16 + .30 * smoothstep(.12, .84, up));
-      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.64,.83,.49), moss);
-      `)
+      vec3 worldNormal = inverseTransformDirection(normalize(vNormal), viewMatrix);
+      float stain = sin(fieldPos.x*1.42 + sin(fieldPos.z*.83)*2.6)
+        * sin(fieldPos.z*1.39 + cos(fieldPos.y*2.51)) + .22*sin(fieldPos.x*6.2 - fieldPos.z*4.1);
+      float moss = smoothstep(.08,.76,stain) * smoothstep(.40,.94,worldNormal.y);
+      float stoneBed = sin(fieldPos.y*17. + fieldPos.x*.62 + fieldPos.z*1.1 + stain*1.6);
+      diffuseColor.rgb *= .94 + .06*stoneBed;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.105,.163,.061) * (1. + stain*.29), moss*.65);
+      `).replace('#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.98,moss*.72);')
     }
     const steelReflection = style === 'steel' ? `
       vec3 steelLuminance = vec3(.2126,.7152,.0722);
@@ -144,9 +131,11 @@ float cloudLight(vec2 p) {
       style === 'grass'
         ? `
       #if NUM_DIR_LIGHTS > 0
-        float leafSun = clamp(directLight.color.r / max(.01, directionalLights[0].color.r), 0., 1.);
-        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 2.0);
-        outgoingLight += diffuseColor.rgb * vec3(1.06,.72,.30) * grassTip * back * leafSun;
+        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 1.65);
+        float leafSun = clamp(directLight.color.r / max(.01,directionalLights[0].color.r),0.,1.);
+        float tip = smoothstep(.30,.95,grassTip);
+        outgoingLight *= mix(.70,1.,smoothstep(0.,.48,grassTip));
+        outgoingLight += diffuseColor.rgb * vec3(1.42,.91,.32) * tip * back * leafSun;
       #endif`
         : style === 'actor'
           ? `
@@ -160,15 +149,16 @@ float cloudLight(vec2 p) {
       accent +
         conceal + `
       float rayLength=max(0.,distance(cameraPosition,fieldPos)-15.);
-      float eyeH=max(0.,cameraPosition.y-1.15);
-      float farH=max(0.,fieldPos.y-1.15);
-      float vertical=(farH-eyeH)*.22;
+      float eyeH=max(0.,cameraPosition.y-1.4);
+      float farH=max(0.,fieldPos.y-1.4);
+      float vertical=(farH-eyeH)*.16;
       float valley=abs(vertical)>.01
-        ? (exp(-eyeH*.22)-exp(-farH*.22))/vertical
-        : exp(-eyeH*.22);
-      float heightMix=clamp(valley,0.,1.);
-      float fogAmount=1.-exp(-rayLength*(.00275+.0094*heightMix));
-      vec3 air=mix(vec3(.168,.287,.368),vec3(.267,.348,.338),heightMix);
+        ? (exp(-eyeH*.16)-exp(-farH*.16))/vertical
+        : exp(-eyeH*.16);
+      float basin=exp(-farH*.105)*smoothstep(23.,112.,rayLength);
+      float heightMix=clamp(valley*.7+basin*.6,0.,1.);
+      float fogAmount=1.-exp(-rayLength*(.00195+.0108*heightMix));
+      vec3 air=mix(vec3(.171,.281,.354),vec3(.365,.432,.404),heightMix);
       outgoingLight=mix(outgoingLight,air,min(.88,fogAmount));
       #include <opaque_fragment>`,
     )

@@ -1,0 +1,68 @@
+import { DataTexture, LinearFilter, RedFormat, RepeatWrapping, Vector2 } from 'three'
+import { clamp } from '../core/config'
+
+const size = 128
+const span = 144
+const speed = 1.55
+export const meadowWind = new Vector2(0.91, 0.42).normalize()
+const data = new Uint8Array(size * size)
+
+const smooth = (u: number) => u * u * (3 - 2 * u)
+const fract = (u: number) => u - Math.floor(u)
+const wrap = (n: number, period: number) => ((n % period) + period) % period
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+function cloudNoise(u: number, v: number, period: number, seed: number) {
+  const x = u * period, y = v * period
+  const i = Math.floor(x), j = Math.floor(y)
+  const hash = (a: number, b: number) =>
+    fract(Math.sin(wrap(a, period) * 147.51 + wrap(b, period) * 63.17 + seed) * 43758.5453)
+  const s = smooth(fract(x)), t = smooth(fract(y))
+  return mix(mix(hash(i, j), hash(i + 1, j), s), mix(hash(i, j + 1), hash(i + 1, j + 1), s), t)
+}
+
+for (let y = 0; y < size; y++)
+  for (let x = 0; x < size; x++) {
+    const u = (x + .5) / size, v = (y + .5) / size
+    const a = u + (cloudNoise(u, v, 3, 12) - .5) * .19
+    const b = v + (cloudNoise(u, v, 3, 27) - .5) * .16
+    const cover = cloudNoise(a, b, 5, 2) * .64 +
+      cloudNoise(a, b, 10, 17) * .26 + cloudNoise(a, b, 20, 64) * .10
+    data[y * size + x] = Math.round(cover * 255)
+  }
+
+const mask = new DataTexture(data, size, size, RedFormat)
+mask.wrapS = mask.wrapT = RepeatWrapping
+mask.minFilter = mask.magFilter = LinearFilter
+mask.needsUpdate = true
+
+export const cloudUniforms = {
+  cloudMask: { value: mask },
+  cloudTravel: { value: new Vector2() },
+}
+export function moveClouds(time: number) {
+  cloudUniforms.cloudTravel.value.copy(meadowWind).multiplyScalar((time * speed) / span)
+}
+
+// CPU particles sample the same light field as the surfaces they pass over.
+export function cloudSun(x: number, z: number) {
+  const travel = cloudUniforms.cloudTravel.value
+  const u = (x / span - travel.x) * size - .5
+  const v = (z / span - travel.y) * size - .5
+  const i = Math.floor(u), j = Math.floor(v)
+  const at = (x: number, y: number) => data[wrap(y, size) * size + wrap(x, size)] / 255
+  const cover = mix(mix(at(i, j), at(i + 1, j), fract(u)),
+    mix(at(i, j + 1), at(i + 1, j + 1), fract(u)), fract(v))
+  return 1 - .62 * smooth(clamp((cover - .39) / .30, 0, 1))
+}
+
+export const cloudShader = `
+uniform sampler2D cloudMask;
+uniform vec2 cloudTravel;
+float cloudCover(vec2 ground) {
+  return texture2D(cloudMask, ground / ${span.toFixed(1)} - cloudTravel).r;
+}
+float cloudLight(vec2 ground) {
+  return 1. - .62 * smoothstep(.39,.69,cloudCover(ground));
+}
+`

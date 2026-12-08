@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { clamp, rng } from '../core/config'
 import { daylight } from '../render/daylight'
+import { meadowWind } from './clouds'
 import { surface } from './scenery'
 import { height, track, type GroundContact } from './terrain'
 
@@ -8,16 +9,15 @@ type P = [number, number, number]
 type UV = [number, number]
 export type FloraSource = { position: P; petal: boolean }
 type Instance = { x: number; z: number; size: number; width: number; color: T.Color }
-type Patch = {
+type Plot = { x: number; z: number; start: number; end: number }
+type FoliageBatch = {
   mesh: T.InstancedMesh
-  x: number
-  z: number
-  reach: number
   limit: number
   matrix: Float32Array
   pigment: Float32Array
+  plots: Plot[]
 }
-const windAxis = new T.Vector2(0.91, 0.42).normalize()
+const plotWidth = 18
 
 class FoliageGeometry {
   private positions: number[] = []
@@ -137,8 +137,8 @@ export class Meadow {
   private readonly player = { value: new T.Vector3() }
   private readonly speed = { value: 0 }
   private readonly windStep = { value: 0 }
-  private readonly patches: Patch[] = []
-  private readonly lastEye = new T.Vector2(Infinity, Infinity)
+  private readonly batches: FoliageBatch[] = []
+  private readonly lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private readonly heading = new T.Vector3()
   private readonly lastHeading = new T.Vector3()
 
@@ -147,14 +147,14 @@ export class Meadow {
     const dark = new T.Color('#678256'), gold = new T.Color('#b8a665')
     const reed = new T.Color('#cdb27a'), bloom = new T.Color('#fff8e7')
     const styles = [
-      { key: 'Short', span: 45, gap: 0.77, limit: 23, geometry: tuft('short'), map: 'meadow-blade', flex: 0.36 },
-      { key: 'Wave', span: 60, gap: 1.05, limit: 61, geometry: tuft('wave'), map: 'meadow-blade', flex: 0.96 },
-      { key: 'Plume', span: 90, gap: 1.88, limit: 56, geometry: tuft('plume'), map: 'meadow-blade', flex: 1.34 },
-      { key: 'Bloom', span: 90, gap: 1.18, limit: 43, geometry: blooms(), map: 'meadow-petal', flex: 0.82 },
+      { key: 'Short', gap: .77, fade: [13, 29], geometry: tuft('short'), map: 'meadow-blade', flex: .37 },
+      { key: 'Wave', gap: 1.05, fade: [34, 62], geometry: tuft('wave'), map: 'meadow-blade', flex: 1 },
+      { key: 'Plume', gap: 1.88, fade: [31, 59], geometry: tuft('plume'), map: 'meadow-blade', flex: 1.42 },
+      { key: 'Bloom', gap: 1.18, fade: [24, 47], geometry: blooms(), map: 'meadow-petal', flex: .82 },
     ]
     for (const [tier, style] of styles.entries()) {
       const tiles = new Map<string, Instance[]>()
-      const material = this.material(style.map, style.limit, style.flex)
+      const material = this.material(style.map, style.fade, style.flex)
       for (let gz = -86; gz < 86; gz += style.gap)
         for (let gx = -86; gx < 86; gx += style.gap) {
           const x = gx + (random() - 0.5) * style.gap, z = gz + (random() - 0.5) * style.gap
@@ -169,67 +169,78 @@ export class Meadow {
           const color = tier === 3 ? bloom : dark.clone().lerp(tier === 2 ? reed : gold, warmth)
           const size = ([.20,.65,1.23,.57][tier] + random() * [.16,.54,.64,.35][tier]) * (0.46 + .54 * verge)
           const width = .64 + random() * .65
-          const i = Math.floor((x+90)/style.span), j = Math.floor((z+90)/style.span)
+          const i = Math.floor((x+90)/plotWidth), j = Math.floor((z+90)/plotWidth)
           const key = i + ',' + j
           if (!tiles.has(key)) tiles.set(key, [])
           tiles.get(key)!.push({ x, z, size, width, color })
           if (tier > 1 && random() < .14)
             this.sources.push({ position: [x, height(x,z) + size*.83,z], petal: tier === 3 })
         }
+      const count = [...tiles.values()].reduce((sum, plants) => sum + plants.length, 0)
+      const mesh = new T.InstancedMesh(style.geometry, material, count)
+      mesh.name = 'Meadow' + style.key
+      mesh.receiveShadow = true
+      mesh.frustumCulled = false
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
       const object = new T.Object3D()
+      const plots: Plot[] = []
+      let end = 0
       for (const [tile, plants] of tiles) {
-        const mesh = new T.InstancedMesh(style.geometry, material, plants.length)
-        mesh.name = 'Meadow' + style.key
-        mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-        plants.forEach(({x,z,size,width,color}, i) => {
+        const start = end
+        for (const {x,z,size,width,color} of plants) {
           object.position.set(x, height(x,z) - .025, z)
           object.rotation.y = (x * 2.399 + z * 1.69) % (Math.PI * 2)
           object.scale.set(width, size, width)
           object.updateMatrix()
-          mesh.setMatrixAt(i, object.matrix)
-          mesh.setColorAt(i, color)
-        })
-        mesh.computeBoundingSphere()
-        mesh.boundingSphere!.radius += 1.4
-        mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
-        const matrix = (mesh.instanceMatrix.array as Float32Array).slice()
-        const pigment = (mesh.instanceColor!.array as Float32Array).slice()
+          mesh.setMatrixAt(end, object.matrix)
+          mesh.setColorAt(end, color)
+          end++
+        }
         const [i, j] = tile.split(',').map(Number)
-        this.patches.push({ mesh, x: (i+.5)*style.span-90, z: (j+.5)*style.span-90,
-          reach: style.limit+style.span*.72, limit: style.limit + 2, matrix, pigment })
-        scene.add(mesh)
+        plots.push({ x: (i+.5)*plotWidth-90, z: (j+.5)*plotWidth-90, start, end })
       }
+      mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
+      this.batches.push({
+        mesh, limit: style.fade[1] + 3, plots,
+        matrix: (mesh.instanceMatrix.array as Float32Array).slice(),
+        pigment: (mesh.instanceColor!.array as Float32Array).slice(),
+      })
+      mesh.count = 0
+      scene.add(mesh)
     }
   }
 
-  private material(kind: string, reach: number, flex: number) {
-    const material = surface(kind, 0.97)
+  private material(kind: string, fade: number[], flex: number) {
+    const material = surface(kind, .97)
     material.normalScale.set(.27,.27)
     material.onBeforeCompile = shader => {
       shader.uniforms.windTime = this.time
-      shader.uniforms.windAxis = { value: windAxis }
+      shader.uniforms.windAxis = { value: meadowWind }
       shader.uniforms.traveler = this.player
       shader.uniforms.runSpeed = this.speed
       shader.uniforms.windStep = this.windStep
-      shader.uniforms.grassRange = { value: reach }
+      shader.uniforms.grassFade = { value: new T.Vector2(fade[0], fade[1]) }
       shader.uniforms.grassFlex = { value: flex }
-      shader.vertexShader = 'attribute float bend; uniform float windTime, runSpeed, grassRange, grassFlex, windStep; uniform vec3 traveler; uniform vec2 windAxis;\n' +
+      shader.vertexShader =
+        'attribute float bend; uniform float windTime, runSpeed, grassFlex, windStep; uniform vec3 traveler; uniform vec2 windAxis, grassFade;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
         vec2 across=vec2(-windAxis.y,windAxis.x);
-        float ripple=dot(anchor.xz,windAxis)*.205-windTime*1.19;
-        float crest=pow(.5+.5*cos(ripple+.62*sin(dot(anchor.xz,across)*.125)),2.2);
-        float secondary=.08*sin(ripple*2.3+anchor.z*.19);
+        float ridge=dot(anchor.xz,windAxis)*.168-windTime*1.07;
+        float weave=sin(dot(anchor.xz,across)*.094);
+        float crest=pow(.5+.5*cos(ridge+.83*weave),2.65);
+        float echo=.13*sin(ridge*2.17+weave*.7);
         float flex=bend*bend*grassFlex;
         vec2 stepAway=anchor.xz-traveler.xz;
         float stepPush=1.-smoothstep(.16,1.22+1.4*windStep,length(stepAway));
-        vec2 windPush=windAxis*(.055+.49*crest+secondary)+normalize(stepAway+vec2(.001))*stepPush*(.12+.017*runSpeed+.29*windStep);
+        vec2 windPush=windAxis*(.075+.70*crest+echo)
+          + normalize(stepAway+vec2(.001))*stepPush*(.12+.017*runSpeed+.29*windStep);
         transformed.xz+=flex*vec2(dot(windPush,normalize(instanceMatrix[0].xz)),dot(windPush,normalize(instanceMatrix[2].xz)));
-        transformed.y-=flex*(.16*crest+stepPush*.08);
-        transformed.y*=1.-smoothstep(grassRange-8.,grassRange,distance(cameraPosition.xz,anchor.xz));`)
-      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
-        T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+        transformed.y-=flex*(.24*crest+stepPush*.08);
+        float scale=1.-smoothstep(grassFade.x,grassFade.y,distance(cameraPosition,anchor));
+        scale*=1.-smoothstep(75.,86.,max(abs(anchor.x),abs(anchor.z)));
+        transformed.xz*=scale*(.65+.35*scale);
+        transformed.y*=scale;`)
     }
     daylight(material, 'grass')
     return material
@@ -241,31 +252,44 @@ export class Meadow {
     this.time.value = time
     this.player.value.copy(player)
     this.speed.value = speed
-    const eyeX = camera.position.x, eyeZ = camera.position.z
+    const eye = camera.position
     camera.getWorldDirection(this.heading)
-    if ((eyeX - this.lastEye.x) ** 2 + (eyeZ - this.lastEye.y) ** 2 < 2.25 &&
+    if (eye.distanceToSquared(this.lastEye) < 2.25 &&
         this.heading.dot(this.lastHeading) > .975) return
-    this.lastEye.set(eyeX, eyeZ)
+    this.lastEye.copy(eye)
     this.lastHeading.copy(this.heading)
-    for (const { mesh, x, z, reach, limit, matrix, pigment } of this.patches) {
-      mesh.visible = (eyeX-x)**2 + (eyeZ-z)**2 < reach*reach
-      if (!mesh.visible) continue
-      let visible = 0
+
+    for (const {mesh, limit, matrix, pigment, plots} of this.batches) {
       const matrices = mesh.instanceMatrix.array as Float32Array
       const colors = mesh.instanceColor!.array as Float32Array
-      for (let i = 0; i < matrix.length; i += 16) {
-        const vx = matrix[i+12] - eyeX, vz = matrix[i+14] - eyeZ, distance = vx*vx + vz*vz
-        if (distance >= limit*limit || (distance > 81 && Math.abs(this.heading.y) < .7 &&
-          vx*this.heading.x + vz*this.heading.z < -.23*Math.sqrt(distance))) continue
-        const m = visible * 16, c = visible * 3, p = (i / 16) * 3
-        for (let k = 0; k < 16; k++) matrices[m+k] = matrix[i+k]
-        for (let k = 0; k < 3; k++) colors[c+k] = pigment[p+k]
-        visible++
+      const reach = limit + plotWidth * .72
+      let count = 0
+      for (const {x,z,start,end} of plots) {
+        if ((eye.x-x)**2 + (eye.z-z)**2 >= reach*reach) continue
+        for (let i = start; i < end; i++) {
+          const src = i * 16
+          const x = matrix[src + 12] - eye.x
+          const y = matrix[src + 13] - eye.y
+          const z = matrix[src + 14] - eye.z
+          const d2 = x*x + y*y + z*z
+          if (d2 >= limit*limit) continue
+          if (d2 > 81 && Math.abs(this.heading.y) < .7 &&
+              x*this.heading.x + z*this.heading.z < -.23*Math.hypot(x,z)) continue
+          const dest = count * 16, pigmentStart = i * 3, target = count * 3
+          for (let k = 0; k < 16; k++) matrices[dest + k] = matrix[src + k]
+          for (let k = 0; k < 3; k++) colors[target + k] = pigment[pigmentStart + k]
+          count++
+        }
       }
-      mesh.count = visible
-      mesh.visible = visible > 0
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.instanceColor!.needsUpdate = true
+      mesh.count = count
+      mesh.visible = count > 0
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        attribute.clearUpdateRanges()
+        if (count > 0) {
+          attribute.addUpdateRange(0, count * attribute.itemSize)
+          attribute.needsUpdate = true
+        }
+      }
     }
   }
 }

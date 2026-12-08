@@ -1,75 +1,83 @@
 import * as T from 'three'
 import { clamp, rng } from '../core/config'
-import { groundSun } from '../render/daylight'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { groundSun, sunDirection } from '../render/daylight'
+import { cloudShader, cloudUniforms } from './clouds'
 import type { FloraSource } from './meadow'
 import { height, towerSite } from './terrain'
 
 const windborneLimit = 64
 
-// Local shafts under the two old trees. Their feathered cross sections fade at either end.
+function sunlitAir() {
+  const orientation = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), sunDirection)
+  const volumes = [
+    { x: -2.0, z: -16.2, y: .15, length: 12.2, width: 1.33, opacity: .069 },
+    { x: 24.9, z: -25.5, y: .20, length: 10.4, width: 1.17, opacity: .060 },
+    { x: towerSite.x + 2.4, z: towerSite.z - 1.35,
+      y: towerSite.crown + .65, length: 15.8, width: 1.95, opacity: .082 },
+  ]
+  const parts = volumes.map(({x,z,y,length,width,opacity}) => {
+    const mesh = new T.CylinderGeometry(width * .64, width, length, 16, 3, true)
+    const alpha = new Float32Array(mesh.getAttribute('position').count).fill(opacity)
+    mesh.setAttribute('shaftOpacity', new T.BufferAttribute(alpha, 1))
+    mesh.translate(0, length * .5, 0)
+    mesh.applyQuaternion(orientation)
+    mesh.translate(x, height(x,z) + y, z)
+    return mesh
+  })
+  const geo = mergeGeometries(parts)
+  for (const part of parts) part.dispose()
+  const material = new T.ShaderMaterial({
+    uniforms: { ...cloudUniforms, sunAxis: { value: sunDirection } },
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+    vertexShader: `
+      attribute float shaftOpacity;
+      varying vec3 airPoint, airNormal;
+      varying vec2 beamUV;
+      varying float opacity;
+      void main() {
+        airPoint=(modelMatrix*vec4(position,1.)).xyz;
+        airNormal=mat3(modelMatrix)*normal;
+        beamUV=uv;
+        opacity=shaftOpacity;
+        gl_Position=projectionMatrix*viewMatrix*vec4(airPoint,1.);
+      }`,
+    fragmentShader: `
+      ${cloudShader}
+      uniform vec3 sunAxis;
+      varying vec3 airPoint, airNormal;
+      varying vec2 beamUV;
+      varying float opacity;
+      void main() {
+        vec3 ray=cameraPosition-airPoint;
+        float depth=length(ray);
+        float facing=max(0., dot(normalize(airNormal), ray/max(.001,depth)));
+        float rim=smoothstep(.09,.96,facing);
+        float shaping=smoothstep(0.,.24,beamUV.y) * (1.-smoothstep(.43,1.,beamUV.y));
+        float range=smoothstep(1.1,6.,depth)*(1.-smoothstep(70.,125.,depth));
+        float sun=cloudLight(airPoint.xz-airPoint.y*sunAxis.xz/sunAxis.y);
+        gl_FragColor=vec4(.93,.77,.48,opacity*rim*rim*shaping*range*sun);
+      }`,
+  })
+  const air = new T.Mesh(geo, material)
+  air.name = 'SunlitAir'
+  air.renderOrder = 1
+  return air
+}
+
 export class Air {
   private pollen: T.Points
   private pollenLight: Float32Array
-  private shafts: T.ShaderMaterial
-  private column: T.ShaderMaterial
   private pos: Float32Array
   private seed: Float32Array
   private drifting: T.InstancedMesh
   private flight: { source: FloraSource; phase: number; period: number; drift: number; color: T.Color }[]
   private particle = new T.Object3D()
   constructor(scene: T.Scene, sources: FloraSource[]) {
-    const random = rng(809),
-      shaftGeo = new T.BufferGeometry(),
-      p: number[] = [],
-      uv: number[] = []
-    for (const [x, z, s] of [
-      [-11, -12, 1.62],
-      [17, -22, 1.3],
-    ]) {
-      const y = height(x, z)
-      for (let k = 0; k < 5; k++) {
-        const ax = x + (random() - 0.5) * 5 * s,
-          az = z + (random() - 0.5) * 3.3 * s,
-          h = (3.8 + random() * 1.4) * s,
-          rad = (0.18 + random() * 0.37) * s
-        for (let i = 0; i < 7; i++) {
-          const a = (6.283 * i) / 7,
-            b = (6.283 * (i + 1)) / 7,
-            point = (ang: number, u: number) => [
-              ax + (1 - u) * h * 2 + Math.cos(ang) * rad * (1.52 - u * 0.8),
-              y + h * u + 0.14,
-              az - (1 - u) * h * 1.055 + Math.sin(ang) * rad * (1.52 - u * 0.8),
-            ]
-          for (const [ang, v, w] of [
-            [a, 0, 0],
-            [b, 0, 1],
-            [b, 1, 1],
-            [a, 0, 0],
-            [b, 1, 1],
-            [a, 1, 0],
-          ]) {
-            p.push(...point(ang, v))
-            uv.push(w, v)
-          }
-        }
-      }
-    }
-    shaftGeo.setAttribute('position', new T.Float32BufferAttribute(p, 3))
-    shaftGeo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    this.shafts = new T.ShaderMaterial({
-      uniforms: { time: { value: 0 } },
-      transparent: true,
-      depthWrite: false,
-      side: T.FrontSide,
-      blending: T.AdditiveBlending,
-      vertexShader:
-        'varying vec2 u;varying vec3 w;void main(){u=uv;w=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:
-        'uniform float time;varying vec2 u;varying vec3 w;void main(){float fade=sin(3.14159*u.y)*(.7+.3*sin(w.x*1.7+time*.41));gl_FragColor=vec4(.98,.77,.39,fade*.027);}',
-    })
-    const shafts = new T.Mesh(shaftGeo, this.shafts)
-    shafts.renderOrder = 1
-    scene.add(shafts)
+    const random = rng(809)
+    scene.add(sunlitAir())
     this.seed = new Float32Array(112 * 3)
     for (let i = 0; i < this.seed.length; i++) this.seed[i] = random()
     this.pos = new Float32Array(this.seed.length)
@@ -119,35 +127,8 @@ export class Air {
       drift: 0.75 + random() * 0.64,
       color: source.petal ? colors[Math.floor(random() * colors.length)] : straw,
     })))
-    const beacon = new T.PlaneGeometry(3.2, 19, 1, 8)
-    beacon.translate(0, 9.5, 0)
-    this.column = new T.ShaderMaterial({
-      uniforms: { time: { value: 0 } },
-      transparent: true,
-      side: T.DoubleSide,
-      forceSinglePass: true,
-      blending: T.AdditiveBlending,
-      depthWrite: false,
-      vertexShader: `uniform float time; varying vec2 filmUV;
-        void main(){filmUV=uv;vec3 p=position;
-          p.x+=uv.y*uv.y*(1.4+.26*sin(uv.y*5.+time*.35));
-          gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
-      fragmentShader: `uniform float time; varying vec2 filmUV;
-        void main(){float y=filmUV.y;
-          float side=(filmUV.x-.5-.034*sin(y*12.-time*.48))*2.;
-          float core=exp(-side*side/(.028+.20*y));
-          float trail=smoothstep(0.,.1,y)*pow(1.-y,2.0)*(.77+.23*sin(y*39.-time*1.7));
-          gl_FragColor=vec4(1.8,1.35,.65,core*trail*.145);}`,
-    })
-    const ascent = new T.Mesh(beacon, this.column)
-    ascent.position.set(towerSite.x, height(towerSite.x, towerSite.z) + towerSite.crown - .3, towerSite.z)
-    ascent.rotation.y = .34
-    ascent.name = 'TowerWind'
-    scene.add(ascent)
   }
   update(t: number, player: T.Vector3) {
-    this.shafts.uniforms.time.value = t
-    this.column.uniforms.time.value = t
     for (let i = 0; i < this.pos.length; i += 3) {
       const x = this.seed[i] * 48 + t * 0.38 - player.x,
         z = this.seed[i + 2] * 48 + t * 0.175 - player.z
