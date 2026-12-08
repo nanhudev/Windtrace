@@ -1,0 +1,48 @@
+{
+  "samples": 7168,
+  "seconds": 60,
+  "meanFPS": 119.46,
+  "p50ms": 8.30000000000291,
+  "p95ms": 9.200000000004366,
+  "p99ms": 9.80000000000291,
+  "above33ms": 1,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "pixelRatio": 2,
+  "viewport": [
+    1280,
+    720
+  ],
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+  "draws": 265,
+  "triangles": 418227,
+  "maxDraws": 340,
+  "maxTriangles": 442010,
+  "runs": [
+    {
+      "seed": 77331,
+      "result": "won",
+      "wave": 4,
+      "parries": 5,
+      "seconds": 20.33333333333282
+    },
+    {
+      "seed": 77672,
+      "result": "won",
+      "wave": 4,
+      "parries": 5,
+      "seconds": 20.833333333332792
+    },
+    {
+      "seed": 78013,
+      "result": "won",
+      "wave": 4,
+      "parries": 5,
+      "seconds": 22.28333333333271
+    }
+  ],
+  "currentWave": 1,
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)"
+}

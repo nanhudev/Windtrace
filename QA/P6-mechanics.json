@@ -1,0 +1,156 @@
+{
+  "passed": 15,
+  "total": 15,
+  "cases": [
+    {
+      "name": "燕返加快实际第一刀",
+      "pass": true,
+      "detail": {
+        "ticks": 36,
+        "baseline": 0.34
+      }
+    },
+    {
+      "name": "听风延长并关闭防反窗口",
+      "pass": true,
+      "detail": {
+        "window": 0.19,
+        "remainingAfter25": 0
+      }
+    },
+    {
+      "name": "断浪命中刀路以外的邻敌",
+      "pass": true,
+      "detail": {
+        "neighborDamage": 38,
+        "offset": 2.98
+      }
+    },
+    {
+      "name": "连星跳向超出近战范围的敌人",
+      "pass": true,
+      "detail": {
+        "neighborDamage": 43,
+        "offset": 4.82
+      }
+    },
+    {
+      "name": "归息在击杀时回血",
+      "pass": true,
+      "detail": {
+        "hp": 60,
+        "kills": 1
+      }
+    },
+    {
+      "name": "飞白第三刀剑气击中远敌",
+      "pass": true,
+      "detail": {
+        "damage": 25,
+        "metersFromStart": 7
+      }
+    },
+    {
+      "name": "鸣鞘消耗两层剑意并加倍反击",
+      "pass": true,
+      "detail": {
+        "damage": 124,
+        "streak": 0
+      }
+    },
+    {
+      "name": "逐风在七米高速移动后强化首刀",
+      "pass": true,
+      "detail": {
+        "charged": true,
+        "damage": 38,
+        "distance": 9.065659046173096
+      }
+    },
+    {
+      "name": "朝向相反的空挥不扣血",
+      "pass": true,
+      "detail": {
+        "hp": 200
+      }
+    },
+    {
+      "name": "过早防反承受伤害",
+      "pass": true,
+      "detail": {
+        "hp": 87,
+        "parries": 0
+      }
+    },
+    {
+      "name": "命中之后按右键不能追溯防反",
+      "pass": true,
+      "detail": {
+        "hp": 87,
+        "pressedLate": true
+      }
+    },
+    {
+      "name": "镜头球体在古树树干前收回",
+      "pass": true,
+      "detail": {
+        "sweptDistance": 3.0031511783599854,
+        "requested": 8
+      }
+    },
+    {
+      "name": "跳跃起落连贯",
+      "pass": true,
+      "detail": {
+        "height": 1.5352083887978494,
+        "landed": true
+      }
+    },
+    {
+      "name": "慢动作期间保留移动和视角输入",
+      "pass": true,
+      "detail": {
+        "parryAt": 0.8916666666666659,
+        "worldToWallRatio": 0.2344736842105268,
+        "moved": 4.011023828177713,
+        "yawDelta": 0.13395
+      }
+    },
+    {
+      "name": "音频渲染、金属余响与方位提示",
+      "pass": true,
+      "detail": {
+        "hit": {
+          "rms": 0.010416782394295917,
+          "peak": 0.2207675576210022,
+          "tail": 0.0000018092694344994657,
+          "panRatio": 1
+        },
+        "parry": {
+          "rms": 0.02443149041669903,
+          "peak": 0.43055349588394165,
+          "tail": 0.0204996988890074,
+          "panRatio": 1
+        },
+        "swing": {
+          "rms": 0.002660722967493833,
+          "peak": 0.08149506896734238,
+          "tail": 4.0351404870019694e-7,
+          "panRatio": 1
+        },
+        "step": {
+          "rms": 0.0027789483627479713,
+          "peak": 0.06871571391820908,
+          "tail": 0,
+          "panRatio": 1
+        },
+        "cue": {
+          "rms": 0.0013319835024702869,
+          "peak": 0.0688924640417099,
+          "tail": 9.23326513018627e-7,
+          "panRatio": 11.180813135821008
+        }
+      }
+    }
+  ]
+}

@@ -3,3 +3,7 @@ dist/
 .DS_Store
 .runtime/
 *.tsbuildinfo
+QA/*.png
+QA/V01-gameplay.mp4
+QA/V01-gameplay.webm
+QA/live-playtest.json

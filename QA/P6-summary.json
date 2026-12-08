@@ -1,32 +1,32 @@
 {
   "scenario": "acceptance",
-  "wall": 37.725299999905,
-  "frames": 3215,
+  "wall": 38.79799999999952,
+  "frames": 2097,
   "paused": true,
   "unpaused": true,
   "parryShot": true,
   "eliteShot": true,
   "spinShot": 1,
   "performance": {
-    "samples": 1749,
-    "seconds": 19.8,
-    "meanFPS": 88.35,
-    "p50ms": 8.700000000000728,
-    "p95ms": 17.5,
-    "p99ms": 25.19999999999709,
-    "above33ms": 9,
+    "samples": 1081,
+    "seconds": 18.62,
+    "meanFPS": 58.05,
+    "p50ms": 17,
+    "p95ms": 20,
+    "p99ms": 29,
+    "above33ms": 7,
     "resolution": [
-      1920,
-      1080
+      1986,
+      1203
     ],
     "pixelRatio": 2,
     "viewport": [
-      1280,
-      720
+      1324,
+      802
     ],
-    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
-    "draws": 301,
-    "triangles": 406330
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15",
+    "draws": 265,
+    "triangles": 418227
   },
   "phases": [
     "title",
@@ -36,5 +36,5 @@
     "lost",
     "retry"
   ],
-  "displayFPS": 85.3363675152894
+  "displayFPS": 59.7609561752988
 }

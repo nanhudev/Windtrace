@@ -1,0 +1,21 @@
+
+> windtrace@0.1.0 test
+> tsx --test tools/*.test.ts
+
+✔ sweep catches a target between successive blade poses and misses above it (1.883584ms)
+✔ guard has a 150 ms window and cannot be refreshed by mashing (0.9685ms)
+✔ counter consumes its opening, even during a frozen actor frame (0.209208ms)
+✔ same attack retains per-target hit history, chaining clears it (0.32225ms)
+✔ a buffered press just before landing triggers a fresh jump (207.807208ms)
+✔ walking off a platform permits exactly one coyote jump (22.139333ms)
+✔ static cover obstructs the camera and enemy spawn query (12.901292ms)
+✔ reward offers are distinct, reproducible and avoid owned upgrades (8.7935ms)
+✔ different seeds vary encounters while preserving the final swordsman (0.4375ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1882.898209
