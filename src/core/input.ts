@@ -1,0 +1,22 @@
+import {clamp,TUNE} from './config'
+export class Input {
+ keys=new Set<string>(); yaw=0; pitch:number=TUNE.camera.pitch; sensitivity=1; active=false; locked=false
+ strike=0; guard=0; jump=0; onPause=()=>{}; onDebug=()=>{}; onZoom=(n:number)=>{}; private dragged=false
+ constructor(public canvas:HTMLCanvasElement){
+  const events=['contextmenu','auxclick'];for(const name of events)canvas.addEventListener(name,e=>e.preventDefault())
+  document.addEventListener('keydown',e=>{if(e.code==='F3'){e.preventDefault();if(!e.repeat)this.onDebug();return}if(!this.active)return
+   if(['KeyW','KeyA','KeyS','KeyD','Space','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault()
+   if(!e.repeat){if(e.code==='Space')this.jump++;if(e.code==='Escape')this.onPause()}this.keys.add(e.code)})
+  document.addEventListener('keyup',e=>this.keys.delete(e.code))
+  canvas.addEventListener('pointerdown',e=>{if(!this.active)return;this.dragged=true;if(e.button===0)this.strike++;if(e.button===2)this.guard++;if(!this.locked)this.grab()})
+  window.addEventListener('pointerup',()=>this.dragged=false)
+  document.addEventListener('mousemove',e=>{if(this.active&&(this.locked||this.dragged||e.target===this.canvas)){this.yaw-=e.movementX*TUNE.camera.sensitivity*this.sensitivity;this.pitch=clamp(this.pitch+e.movementY*TUNE.camera.sensitivity*this.sensitivity,TUNE.camera.minPitch,TUNE.camera.maxPitch)}})
+  canvas.addEventListener('wheel',e=>{if(this.active){e.preventDefault();this.onZoom(Math.sign(e.deltaY)*.3)}},{passive:false})
+  document.addEventListener('pointerlockchange',()=>{const was=this.locked;this.locked=document.pointerLockElement===canvas;if(was&&!this.locked&&this.active)this.onPause()})
+  window.addEventListener('blur',()=>{if(this.active)this.onPause();this.clear()})
+ }
+ grab(){try{const q=this.canvas.requestPointerLock?.();if(q&&'catch' in q)q.catch(()=>{})}catch{}}
+ setActive(on:boolean){this.clear();this.active=on;if(on)this.grab();else if(document.pointerLockElement===this.canvas)document.exitPointerLock()}
+ clear(){this.keys.clear();this.jump=this.strike=this.guard=0;this.dragged=false}
+ direction(){const side=Number(this.keys.has('KeyD'))-Number(this.keys.has('KeyA')),forward=Number(this.keys.has('KeyW'))-Number(this.keys.has('KeyS')),len=Math.max(1,Math.hypot(side,forward));return [(side*Math.cos(this.yaw)-forward*Math.sin(this.yaw))/len,(-side*Math.sin(this.yaw)-forward*Math.cos(this.yaw))/len]}
+}

@@ -1,0 +1,37 @@
+import RAPIER from '@dimforge/rapier3d-compat'
+import {Vector3} from 'three'
+import {groundGrid,height} from '../world/terrain'
+import {TUNE,clamp,approach,deltaAngle} from './config'
+export async function initPhysics(){await RAPIER.init()}
+export class Physics {
+ world=new RAPIER.World({x:0,y:-TUNE.move.gravity,z:0}); character=this.world.createCharacterController(.018)
+ body:RAPIER.RigidBody; collider:RAPIER.Collider; pos=new Vector3();previous=new Vector3();vel=new Vector3();facing=Math.PI;grounded=true;coyote=0; buffered=0; land=0
+ constructor(){const g=groundGrid();this.world.timestep=TUNE.step
+  this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p,g.ix))
+  const fence=(x:number,z:number,hx:number,hz:number)=>this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx,18,hz).setTranslation(x,8,z))
+  fence(90,0,1,91);fence(-90,0,1,91);fence(0,90,91,1);fence(0,-90,91,1)
+  this.body=this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+  this.collider=this.world.createCollider(RAPIER.ColliderDesc.capsule(.53,.33),this.body)
+  this.character.enableAutostep(.32,.23,true);this.character.enableSnapToGround(.33);this.character.setMaxSlopeClimbAngle(.85);this.character.setMinSlopeSlideAngle(.98)
+  this.reset(0,5)}
+ reset(x:number,z:number){this.pos.set(x,height(x,z)+.04,z);this.previous.copy(this.pos);this.vel.set(0,0,0);this.grounded=true;this.coyote=.095;this.buffered=0;this.land=0;this.facing=Math.PI;const t={x,y:this.pos.y+.88,z};this.body.setTranslation(t,true);this.body.setNextKinematicTranslation(t);this.world.step()}
+ rock(x:number,z:number,r:number,h:number,y=height(x,z)){this.world.createCollider(RAPIER.ColliderDesc.cylinder(h/2,r).setTranslation(x,y+h/2,z))}
+ block(x:number,y:number,z:number,hx:number,hy:number,hz:number,yaw=0){this.world.createCollider(RAPIER.ColliderDesc.cuboid(hx,hy,hz).setTranslation(x,y,z).setRotation({x:0,y:Math.sin(yaw/2),z:0,w:Math.cos(yaw/2)}))}
+ tick(dt:number,dx:number,dz:number,jump:boolean,speed:number,drive:number,turn:number){
+  this.previous.copy(this.pos);this.land=Math.max(0,this.land-dt)
+  this.buffered=jump?TUNE.move.buffer:Math.max(0,this.buffered-dt);this.coyote=this.grounded?TUNE.move.coyote:Math.max(0,this.coyote-dt)
+  const hasInput=dx*dx+dz*dz>.015,acc=this.grounded?(hasInput?TUNE.move.groundAccel:TUNE.move.brake):TUNE.move.airAccel
+  const tx=dx*speed,tz=dz*speed, ax=tx-this.vel.x,az=tz-this.vel.z,mag=Math.hypot(ax,az),factor=Math.min(1,acc*dt/(mag||1))
+  this.vel.x+=ax*factor;this.vel.z+=az*factor
+  if(hasInput)this.facing+=clamp(deltaAngle(this.facing,Math.atan2(dx,dz)),-turn*dt,turn*dt)
+  if(this.buffered>0&&this.coyote>0){this.vel.y=TUNE.move.jump;this.buffered=this.coyote=0;this.grounded=false}
+  else this.vel.y=this.grounded?-.9:approach(this.vel.y,-40,TUNE.move.gravity*dt)
+  this.character.computeColliderMovement(this.collider,{x:(this.vel.x+Math.sin(this.facing)*drive)*dt,y:this.vel.y*dt,z:(this.vel.z+Math.cos(this.facing)*drive)*dt},undefined,undefined,c=>c.handle!==this.collider.handle)
+  const d=this.character.computedMovement(),t=this.body.translation();const ng=this.character.computedGrounded()&&this.vel.y<=0
+  if(ng&&!this.grounded)this.land=.16;if(!ng&&this.vel.y>0&&d.y<.0001)this.vel.y=0
+  this.grounded=ng;this.body.setNextKinematicTranslation({x:t.x+d.x,y:t.y+d.y,z:t.z+d.z});this.world.step()
+  const b=this.body.translation();this.pos.set(b.x,b.y-.86,b.z)
+ }
+ cast(from:Vector3,dir:Vector3,length:number){const hit=this.world.castRay(new RAPIER.Ray(from,dir),length,true,undefined,undefined,this.collider,this.body);return hit?hit.timeOfImpact:length}
+ blocked(from:Vector3,dir:Vector3,length:number){return this.cast(from,dir,length)<length-.02}
+}
