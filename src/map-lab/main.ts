@@ -223,9 +223,11 @@ function run() {
         return b
       }))
       for (const b of mapButtons) b.setAttribute('aria-pressed', String(b.dataset.map === id))
-      teleport(spawn.id)
+      const bookmark = !old && query.get('waypoint')
+      if (!bookmark || !teleport(bookmark)) teleport(spawn.id)
       const url = new URL(location.href)
       url.searchParams.delete('map')
+      if (old) url.searchParams.delete('waypoint')
       url.searchParams.set('__map_lab', id)
       history.replaceState(null, '', url)
       notice.hidden = true
@@ -355,7 +357,9 @@ function run() {
     const motion = mode === 'walk' ? player.traversal : ordinaryMotion
     map.update(dt, time, player.position, player.velocity, cam, { grounded: player.grounded, motion, mode, footstep: mode === 'walk' && traveler.footstep })
     for (const sound of map.drainSounds?.() ?? []) audio.sound(sound)
-    audio.update(map.id, motion.wind, motion.sliding || motion.quicksand)
+    audio.update(map.id, motion.wind, motion.sliding || motion.quicksand, map.windHush?.() ?? 0)
+    // Resizing clears the default framebuffer. Resize first so this very frame repaints it.
+    if (time >= nextUI && time > 4 && time % 2 < .24 && fps < 33 && scale > .69 && aspect > 1.15) { scale -= .10; resize() }
     renderer.render(scene, cam)
     if (time < nextUI) return
     nextUI = time + .22
@@ -365,7 +369,6 @@ function run() {
       ' TRI\n' + x.toFixed(1) + ', ' + y.toFixed(1) + ', ' + z.toFixed(1) +
       (mode === 'walk' ? '  ·  ' + Math.hypot(stats.velocity.x, stats.velocity.z).toFixed(1) + ' m/s' : '')
     activity.textContent = stats.activity.name
-    if (time > 4 && time % 2 < .24 && fps < 33 && scale > .69 && aspect > 1.15) { scale -= .10; resize() }
   }
   help.textContent = 'WASD 移动 · Shift 冲刺 · 空格跳跃 · 左键 / F 挥刀 · 右键拖动镜头'
   resize()

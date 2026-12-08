@@ -26,9 +26,11 @@ export function mountMap(factory: MapFactory, renderer: WebGLRenderer, scene = n
       const resolution = [1024, 2048, 3072][quality]
       scene.traverse(object => {
         if (!(object instanceof DirectionalLight) || !object.castShadow) return
+        const size = Math.max(resolution, object.userData.minimumShadowSize ?? 0)
+        if (object.shadow.mapSize.x === size && object.shadow.mapSize.y === size) return
         object.shadow.map?.dispose()
         object.shadow.map = null
-        object.shadow.mapSize.set(resolution, resolution)
+        object.shadow.mapSize.set(size, size)
         object.shadow.needsUpdate = true
       })
     }

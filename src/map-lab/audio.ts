@@ -33,12 +33,14 @@ export class MapAudio {
     this.air = s
     void a.resume().catch(() => {})
   }
-  update(map: MapId, strength: number, moving: boolean) {
+  update(map: MapId, strength: number, moving: boolean, hush: number) {
     const a = this.audio
     if (!a || !this.wind || !this.filter) return
     const now = a.currentTime
-    this.wind.gain.setTargetAtTime((map === 'shrine' ? .013 : .027) + strength * .076 + (moving ? .07 : 0), now, .27)
-    this.filter.frequency.setTargetAtTime((map === 'shrine' ? 690 : 290) + strength * 360 + (moving ? 440 : 0), now, .30)
+    const gain = (map === 'shrine' ? .013 : .027) + strength * .076 + (moving ? .07 : 0)
+    const frequency = (map === 'shrine' ? 690 : 290) + strength * 360 + (moving ? 440 : 0)
+    this.wind.gain.setTargetAtTime(gain * (1 - hush * .86), now, .27)
+    this.filter.frequency.setTargetAtTime(frequency * (1 - hush * .52), now, .30)
   }
   sound(kind: MapSound | 'slash') {
     const a = this.audio

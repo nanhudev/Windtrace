@@ -4,6 +4,7 @@ const loaders = {
   shrine: () => import('./shrine/index'),
   desert: () => import('./desert/index'),
   snow: () => import('./snow/index'),
+  ash: () => import('./ash/index'),
 } satisfies Record<MapId, () => Promise<{ createMap(): WorldMapModule }>>
 
 export function mapId(value: string | null | undefined): MapId | undefined {

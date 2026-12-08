@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import type { Slash } from './shared/interactive'
 import type { Point } from './shared/terrain'
 
-export type MapId = 'shrine' | 'desert' | 'snow'
+export type MapId = 'shrine' | 'desert' | 'snow' | 'ash'
 export type PreviewMode = 'walk' | 'fly'
 export type MapSound = 'fire' | 'water' | 'bell' | 'leaf' | 'snow' | 'sand'
 export interface Waypoint {
@@ -62,6 +62,8 @@ export interface WorldMapModule {
   movement?(input: MotionInput): Readonly<Traversal>
   slash?(slash: Slash): void
   activity?(): Activity
+  /** Attenuation of the ambient wind bed near a still point, from 0 to 1. */
+  windHush?(): number
   drainSounds?(): MapSound[]
   dispose(): void
 }

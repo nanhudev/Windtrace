@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type RAPIER from '@dimforge/rapier3d-compat'
-import type { Activity, MapFrame, MapId, MapSound, MotionInput, Traversal, Waypoint, WorldMapModule } from '../types'
+import type { Activity, MapFrame, MapSound, MotionInput, Traversal, Waypoint, WorldMapModule } from '../types'
+import type { OutdoorId } from './surface-shader'
 import { ordinaryMotion } from '../types'
 import { groundMaterial, type GroundLook } from './ground-look'
 import type { Slash } from './interactive'
@@ -27,7 +28,7 @@ export interface OutdoorDetail {
   dispose?(): void
 }
 interface OutdoorSettings {
-  id: MapId
+  id: OutdoorId
   title: string
   subtitle: string
   size: number

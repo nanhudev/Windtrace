@@ -44,7 +44,7 @@ function mapPreview(): Plugin {
         if (resolve(ctx.filename) !== resolve(config.root, 'index.html')) return
         return [{
           tag: 'script', injectTo: 'head-prepend',
-          children: "(()=>{const p=new URLSearchParams(location.search),m=p.get('__map_lab');if(m==='shrine'||m==='desert'||m==='snow')location.replace((p.get('runtime')==='game'?'./map-game.html':'./map-preview.html')+'?__map_lab='+m)})()",
+          children: "(()=>{const p=new URLSearchParams(location.search),m=p.get('__map_lab');if(/^(shrine|desert|snow|ash)$/.test(m))location.replace((p.get('runtime')==='game'?'./map-game.html':'./map-preview.html')+'?__map_lab='+m)})()",
         }]
       },
     },

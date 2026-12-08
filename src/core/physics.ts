@@ -11,6 +11,9 @@ const solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
   scenery = RAPIER.QueryFilterFlags.ONLY_FIXED
 const actorContacts = 0x00040001
 const enemyGroundOffsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1]]
+// A JS predicate that calls parent().isDynamic() re-enters Rapier while its
+// controller holds the body set. Keep body filtering inside the native query.
+const characterSolids = solid | RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC
 const down = { x: 0, y: -1, z: 0 }
 // Group 1 is the traversable world. Group 8 adds the visible scenery hulls.
 export const corpseContacts = 0x00020009
@@ -230,9 +233,8 @@ export class Physics {
     this.character.computeColliderMovement(
       this.collider,
       { x: mx, y: this.vel.y * dt, z: mz },
-      solid,
+      characterSolids,
       actorContacts,
-      (c) => c.handle !== this.collider.handle && !c.parent()?.isDynamic(),
     )
     const d = this.character.computedMovement(),
       t = this.body.translation()
@@ -255,11 +257,10 @@ export class Physics {
       new RAPIER.Ray(from, dir),
       length,
       true,
-      solid,
+      characterSolids,
       actorContacts,
       this.collider,
       this.body,
-      (c) => !c.parent()?.isDynamic(),
     )
     return hit ? hit.timeOfImpact : length
   }

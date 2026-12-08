@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { fractal, mix, noise, MAP_SHADOW_LAYER } from './terrain'
-import type { MapId } from '../types'
+import type { OutdoorId } from './surface-shader'
 import type { Materials, Surface } from './materials'
 
 export interface Look {
@@ -16,7 +16,7 @@ export interface Look {
   exposure: number
 }
 
-export function lighting(scene: T.Scene, parent: T.Group, renderer: T.WebGLRenderer, look: Look, id: MapId, clock: { value: number }) {
+export function lighting(scene: T.Scene, parent: T.Group, renderer: T.WebGLRenderer, look: Look, id: OutdoorId, clock: { value: number }) {
   const sun = new T.Vector3(...look.sun).normalize()
   scene.fog = new T.FogExp2(look.haze, look.density)
   scene.environmentIntensity = { shrine: .20, desert: .22, snow: .24 }[id]

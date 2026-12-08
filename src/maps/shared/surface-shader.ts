@@ -1,9 +1,11 @@
 import * as T from 'three'
-import type { MapId } from '../types'
 import type { Tracks } from './tracks'
 
+const soil = { shrine: '#697a58', desert: '#c49770', snow: '#d2e1f1' }
+export type OutdoorId = keyof typeof soil
+
 export interface Atmosphere {
-  zone: MapId
+  zone: OutdoorId
   clock: { value: number }
   sun: T.Vector3
   haze: T.Color
@@ -22,7 +24,6 @@ interface SurfaceSettings {
   vortex?: T.Vector3
   stone?: { color: string; roughness: number }
 }
-const soil: Record<MapId, string> = { shrine: '#697a58', desert: '#c49770', snow: '#d2e1f1' }
 
 export function shadeSurface(material: T.MeshStandardMaterial, air: Atmosphere, settings: SurfaceSettings) {
   const { zone } = air
