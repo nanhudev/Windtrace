@@ -179,6 +179,14 @@ export class Run {
   practice = false
   deathTime = 0
   get strideReady() { return this.strideMeters >= techniqueTune.strideDistance }
+
+  private get windStepCooldown() {
+    return TUNE.dodge.cooldown * (this.growth.learned.has('swallow') ? techniqueTune.dodgeCooldown : 1)
+  }
+
+  get windStepCharge() {
+    return clamp(1 - this.dodgeCooldown / this.windStepCooldown, 0, 1)
+  }
   get canChooseTechnique() {
     return this.mode === 'play' && !this.practice && this.growth.pending > 0 &&
       this.deathTime === 0 && this.ending === 0 && !this.canWindSlash &&
@@ -557,7 +565,7 @@ export class Run {
     ).normalize()
     this.dodgeTime = TUNE.dodge.duration
     const learned = this.growth.learned
-    this.dodgeCooldown = TUNE.dodge.cooldown * (learned.has('swallow') ? techniqueTune.dodgeCooldown : 1)
+    this.dodgeCooldown = this.windStepCooldown
     this.dodgeOrigin.copy(p.pos)
     this.dodgeFacing = p.facing
     this.dodgedPrecisely = false
@@ -970,7 +978,6 @@ export class Run {
       this.pulse = 1
       this.guardFX = TUNE.combat.counterGrace
       mid.copy(contact)
-      this.effects.clash(mid, this.input.yaw)
       this.effects.burst(mid, 64, 1.58, true)
       this.sound.parry()
       if (e.kind === 'guardian') this.sound.stoneBreak(this.enemyPan(e))

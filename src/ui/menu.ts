@@ -9,7 +9,10 @@ const gear =
 const techniqueGlyph = '<svg viewBox="0 0 72 72" aria-hidden="true" fill="none"><path d="M10 61C30 59 50 39 60 10c-4 20-12 36-23 45 7-2 18-10 24-17-5 13-17 25-39 26" stroke="currentColor" stroke-width="1.35"/><path d="M28 30v15m-7-7h15M52 19v10m-5-5h10M18 51l4-4" stroke="currentColor" opacity=".63"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
-const keys = '<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span><kbd>Q</kbd> 或 <kbd>右键</kbd> 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收刀拔刀</span>'
+const keys = [
+  ['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'],
+  ['Q / 右键', '防反'], ['E', '武技 / 领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停'],
+].map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join('')
 export const settingsTabs = {
   video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'vignette', 'showFps', 'reducedFlash'] },
   input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'lookMode', 'invertY', 'shake', 'guardBinding'] },
@@ -43,6 +46,21 @@ export function rangeFill(key: RangeSetting, value: number) {
   return ((value - min) / (max - min) * 100).toFixed(1) + '%'
 }
 
+function quickReference(guard: Settings['guardBinding']) {
+  const parry = guard === 'mouse' ? '右键' : guard === 'keyboard' ? 'Q' : 'Q / 右键'
+  const moves = [
+    ['三段斩', '左键 ×3', '收招前接续左键。'],
+    ['空中居合', '空格 ＋ 左键', '归鞘时跳起，再左键拔刀。'],
+    ['防反反击', parry + ' → 左键', '敌刃转白时轻点，精准防反后追击。'],
+    ['弹反大斜斩', 'E', '精准防反后趁褪色出刀。'],
+    ['风步', 'Shift', '配合 WASD 突进，无方向时后撤。'],
+    ['领悟秘技', 'E → 1 / 2 / 3', '有待领悟次数时择一，被动秘技随招式触发。'],
+  ]
+  return `<details class="quick-reference"><summary>招式与键位速查</summary><dl>
+    ${moves.map(([name, key, hint]) => `<div><dt>${name} <kbd>${key}</kbd></dt><dd>${hint}</dd></div>`).join('')}
+  </dl></details>`
+}
+
 function preferences(session: Session, tab: SettingsTab) {
   const o = session.settings
   const hasSave = !!(session.saves.checkpoint ?? session.saves.result)
@@ -65,7 +83,7 @@ function preferences(session: Session, tab: SettingsTab) {
     input: () => slider('sensitivity', '鼠标灵敏度') + slider('distance', '第三人称镜头距离') +
       slider('fov', '视野角度') + choice('lookMode', '鼠标视角', ['指针锁定', '按住拖拽']) +
       toggle('invertY', '反转鼠标 Y 轴') + slider('shake', '镜头震动') +
-      choice('guardBinding', '防反键位', ['右键与 Q', '仅右键', '仅 Q']),
+      choice('guardBinding', '防反键位', ['右键与 Q', '仅右键', '仅 Q']) + quickReference(o.guardBinding),
     audio: () => slider('volume', '总音量') + slider('effectsVolume', '战斗音效') +
       slider('ambienceVolume', '环境风声') + slider('uiVolume', '界面与演出') +
       toggle('muted', '静音') +
@@ -186,6 +204,11 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   const caption = g.practice ? '风息古道仍在前方。' : won ? '残塔的风幡落下，一条旧路重新显现。' : '古道还记得你的脚步。'
   const canStay = won && !g.practice && g.remaining > 0
   const rating = won ? g.practice ? '合格' : canStay ? '通关' : '全清' : '止步'
+  const highlight = g.practice && g.trialBest >= 2 ? `一口气接住 ${g.trialBest} 次亮刃。`
+    : g.counters > 0 ? '接刃之后仍有余势，反击已连上来招。'
+    : g.parries > 0 ? '有一瞬等到了刃光转白。'
+    : g.kills > 0 ? '已经为古道清出一段来路。'
+    : '留意刃光由暖转白的那一瞬，再轻点防反。'
   const stat = (label: string, value: string | number) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
   return box(`
     <div class="result-heading"><h2 id="panel-heading">${heading}</h2><span class="result-seal" aria-label="评级 ${rating}">${rating}</span></div>
@@ -196,6 +219,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
       ${stat('精准防反', g.parries)}
       ${stat('耗时', Math.floor(g.elapsed / 60) + '′ ' + String(Math.floor(g.elapsed % 60)).padStart(2, '0') + '″')}
     </dl>
+    <p class="round-highlight"><span>本局一笔</span>${highlight}</p>
     <div class="menu-actions">
       ${canStay ? action('continue-field', '继续留图清剿') + ghost('retry', '再启新旅') : action('retry', g.practice ? '再练一次' : won ? '再启新旅' : '再走一次')}
       ${ghost('title', '回到标题')}
