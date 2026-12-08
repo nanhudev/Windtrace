@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#151f22" />
+    <link rel="icon" href="data:," />
+    <title>Windtrace · 场景巡检</title>
+  </head>
+  <body>
+    <canvas id="world" tabindex="0" aria-label="三维地图巡检画面"></canvas>
+    <header class="caption">
+      <p>风息之刃 / 场景巡检</p>
+      <h1 id="title">准备地图</h1>
+      <span id="subtitle"></span>
+    </header>
+    <aside id="inspection" aria-label="巡检控制">
+      <nav id="maps" aria-label="地图">
+        <button data-map="shrine">鸟居神社</button>
+        <button data-map="desert">圣沙古道</button>
+        <button data-map="snow">苍雪古脊</button>
+      </nav>
+      <div class="section">
+        <span class="label">巡检方式</span>
+        <div id="modes" role="group" aria-label="巡检方式">
+          <button data-mode="walk" aria-pressed="true">步行体验</button>
+          <button data-mode="fly" aria-pressed="false">自由飞镜</button>
+        </div>
+      </div>
+      <div class="section">
+        <span class="label">路径节点</span>
+        <nav id="waypoints" aria-label="路径节点"></nav>
+      </div>
+      <output id="activity" aria-live="polite"></output>
+    </aside>
+    <p class="controls" id="help"></p>
+    <output class="metrics" id="metrics" aria-label="实时性能及坐标"></output>
+    <div id="notice" role="status">正在准备巡检场景…</div>
+    <noscript>巡检页需要启用 JavaScript。</noscript>
+    <script type="module" src="/src/map-lab/main.ts"></script>
+  </body>
+</html>
+

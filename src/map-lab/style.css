@@ -1,0 +1,100 @@
+:root {
+  color-scheme: dark;
+  font-family: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  font-size: 14px;
+  color: #f1f0e9;
+  background: #152026;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100dvh; overflow: hidden; }
+#world { display: block; width: 100%; height: 100dvh; touch-action: none; outline: 0; }
+.caption, #inspection, .controls, .metrics, #notice { position: fixed; }
+.caption {
+  pointer-events: none;
+  left: clamp(18px, 3.5vw, 55px);
+  top: clamp(23px, 6vh, 63px);
+  max-width: calc(100vw - 294px);
+  text-shadow: 0 2px 18px #101211, 0 2px 5px #171b19;
+}
+.caption p { margin: 0; color: #f0ddba; font: 600 11px/1.2 system-ui; letter-spacing: .20em; }
+h1 {
+  margin: .19em 0 .17em;
+  font: 500 clamp(32px, 4.7vw, 72px)/1.1 "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  letter-spacing: .095em;
+}
+.caption span { font-size: clamp(11px, 1.3vw, 14px); letter-spacing: .115em; }
+#inspection {
+  right: clamp(13px, 2vw, 28px);
+  top: clamp(14px, 2.8vh, 29px);
+  width: 242px;
+  padding: 12px;
+  background: #152121dc;
+  border: 1px solid #d4c6a94a;
+  border-radius: 8px;
+  box-shadow: 0 10px 38px #13201e4d;
+  backdrop-filter: blur(9px);
+  max-height: calc(100dvh - 95px);
+  overflow: auto;
+}
+#maps, #modes { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 3px; }
+#waypoints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+.section { padding-top: 10px; margin-top: 9px; border-top: 1px solid #efe0c028; }
+.label { display: block; font-size: 10px; letter-spacing: .13em; color: #d6c8ad; margin: 0 3px 5px; }
+button {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 6px 5px;
+  color: #e9e4d9;
+  background: #faf4df0d;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: .01em;
+  cursor: pointer;
+}
+button:hover { background: #f3e5b938; }
+button:focus-visible { outline: 2px solid #f7d493; outline-offset: 2px; }
+button[aria-pressed="true"], button[aria-current="true"] { border-color: #e6ce9c6d; color: #fff0c8; background: #bd93563f; }
+button:disabled { opacity: .44; cursor: wait; }
+#activity {
+  display: block;
+  min-height: 18px;
+  margin: 11px 3px 0;
+  font-size: 11px;
+  color: #e8d4ad;
+}
+.metrics, .controls {
+  margin: 0;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  color: #f1e9dd;
+  background: #152020d9;
+  border: 1px solid #d4c6a939;
+  border-radius: 4px;
+  padding: 6px 9px;
+  letter-spacing: .018em;
+  font-size: 11px;
+  pointer-events: none;
+}
+.controls { left: 15px; }
+.metrics { right: 15px; font: 11px/1.4 ui-monospace, "Microsoft YaHei UI", monospace; white-space: pre-wrap; }
+#notice {
+  left: 50%;
+  top: 50%;
+  max-width: min(410px, 90vw);
+  transform: translate(-50%, -50%);
+  color: #f4e4be;
+  background: #152020e8;
+  border: 1px solid #d4c6a984;
+  border-radius: 6px;
+  padding: 12px 18px;
+  pointer-events: none;
+}
+#notice[hidden], #inspection[hidden] { display: none; }
+@media (max-width: 650px) {
+  #inspection { width: 182px; }
+  .caption { max-width: calc(100vw - 220px); }
+  h1 { font-size: 26px; letter-spacing: .03em; }
+  .caption span { line-height: 1.5; }
+  .controls { bottom: 43px; }
+  .metrics { right: auto; left: 15px; }
+}
+
