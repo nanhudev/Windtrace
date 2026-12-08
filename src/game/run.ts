@@ -283,7 +283,9 @@ export class Run {
   }
 
   get windHud() {
-    return this.wind.snapshot(this.growth.level, this.canStartWindArt, this.parryWindowProgress)
+    const finisher = this.finishTarget
+    const window = finisher ? Math.max(.01, 1 - finisher.phase) : 0
+    return this.wind.snapshot(this.growth.level, this.canStartWindArt, Math.max(window, this.parryWindowProgress))
   }
 
   get parryWindowProgress() {
@@ -299,8 +301,8 @@ export class Run {
   private get wardRank() { return this.wind.pips >= 2 ? this.growth.rank('ward') : 0 }
   get attackTokens() { return this.director }
   get finishTarget() {
-    if (this.sword.stage >= 0 || this.sword.stun > 0 || this.dodgeTime > 0 || this.defense.breathing > 0)
-      return null
+    if (!this.sword.canArt || this.cast.id || this.dodgeTime > 0 || this.defense.breathing > 0 ||
+        this.defense.broken > 0 || this.deathTime > 0 || this.ending > 0) return null
     const p = this.physics.pos
     let nearest: Enemy | null = null, best = Infinity
     for (const e of this.enemies) {
@@ -907,8 +909,12 @@ export class Run {
   }
 
   private playContact(kind: ImpactKind, point: Vector3, direction: Vector3, enemy: Enemy) {
+    if (!this.contactFeedback.begin(kind, point, direction)) {
+      if (!(kind === 'break' && this.contactFeedback.kind === 'parry'))
+        this.effects.signals.impact(point, direction, 4)
+      return
+    }
     this.effects.signals.weaponImpact(point, direction, kind)
-    if (!this.contactFeedback.begin(kind, point, direction)) return
     this.stop = Math.max(this.stop, impactProfiles[kind].stop)
     this.sound.contact(kind, this.enemyPan(enemy))
   }
@@ -1966,7 +1972,10 @@ export class Run {
         this.castGuardLeft = 0
         this.emit('wind-cast-cancel')
       }
-    } else this.castGuardLeft = 0
+    } else if (this.castGuardLeft > 0) {
+      i.guard = 1
+      this.castGuardLeft = 0
+    }
     if (this.artBuffer && this.artBufferLeft > 0 && !this.sword.pendingGuard &&
         !i.guard && (!this.dodgeBuffer || this.dodgeCooldown > 0) && (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash)) {
       this.beginWindArt(this.artBuffer, mx, mz)
@@ -2105,7 +2114,7 @@ export class Run {
       if (assist && p.grounded && !s.seen.size && s.phase >= .12 && s.phase < .53 && this.assistLeft > 0 &&
           Math.abs(deltaAngle(p.facing, this.angleTo(assist))) < .42) {
         const distance = Math.hypot(assist.pos.x - p.pos.x, assist.pos.z - p.pos.z)
-        if (distance < TUNE.combat.assistRange) {
+        if (distance < TUNE.combat.assistRange && Math.abs(assist.pos.y - p.pos.y) <= 1) {
           const step = clamp(distance - assist.spec.r - .83 - drive * actor, 0,
             Math.min(this.assistLeft, TUNE.combat.assistSpeed * actor))
           this.assistLeft -= step

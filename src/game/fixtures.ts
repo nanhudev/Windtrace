@@ -316,6 +316,25 @@ export async function mechanics(g: Run) {
     releasedAt > 0 && guardedAt - releasedAt > .10 && guardedAt - releasedAt < .25 && artVictim.hp < 200,
     { releasedAt, guardedAt, hp: artVictim.hp },
   )
+  begin()
+  const executionTarget = place(0, 3.30, 52)
+  executionTarget.enter('stagger', 20)
+  executionTarget.posture = .94
+  g.hp = 64
+  tapPointer(0)
+  let executionPressed = 0
+  tick(170, () => {
+    if (!executionPressed && executionTarget.canFinish) {
+      executionPressed = g.elapsed
+      g.input.windArt = 'slash'
+    }
+  })
+  const sparks = g.events.find(event => event.name === 'execute' && event.id === executionTarget.id)
+  record('轻斩破势后可在同一段收招中接断风绝杀',
+    executionPressed > 0 && !!sparks && sparks.t - executionPressed < .20 &&
+      executionTarget.hp === 0 && g.hp >= 88 && g.defense.wind >= 52,
+    { pressed: executionPressed, execution: sparks?.t, hp: g.hp, wind: g.defense.wind },
+  )
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
     ['roamer', 2.15, 1],

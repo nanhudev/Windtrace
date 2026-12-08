@@ -3,7 +3,7 @@ import { clamp } from '../core/config'
 export const windArts = {
   slash: {
     name: '断风·大斜斩', keyLabel: 'E', iconKey: 'slash', unlockLevel: 1, costPips: 1, cooldownMax: 4,
-    detail: '蓄势 0.22 秒，破势并放出 4.5 米斜刃。精准防反后可零风息瞬发，扩大范围并强化伤害。',
+    detail: '蓄势 0.22 秒后放出 4.5 米斜刃。精准防反或抓住破势空当时，可零风息瞬发强化斜刃。',
   },
   pursuit: {
     name: '追风·疾步居合', keyLabel: 'F / 1', iconKey: 'pursuit', unlockLevel: 1, costPips: 1, cooldownMax: 5.5,
