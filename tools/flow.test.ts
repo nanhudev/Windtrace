@@ -217,11 +217,13 @@ test('retired progression is discarded and the best trial streak survives', () =
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value) },
   }
+  const breath = { charges: 1, kills: 2, parries: 1 }
   const saved = decodeJourney({
     ...checkpoint, level: 3, xp: 0, totalXp: 120,
     techniques: ['stride', 'unknown', 'stride', 'whitewake'],
+    breath: { ...breath, wind: 88 },
   })!
-  assert.deepEqual(saved, checkpoint)
+  assert.deepEqual(saved, { ...checkpoint, breath })
   const store = new JourneyStore(storage)
   assert.ok(store.save(saved))
   store.rememberTrialBest(5)

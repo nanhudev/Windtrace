@@ -1,4 +1,5 @@
 import { TUNE, deltaAngle } from '../core/config'
+import { duelRules, type BreathSave } from '../game/duel'
 import { bossId, camps, closestCamp, fixedPosts, totalFoes } from '../game/field'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
@@ -21,6 +22,7 @@ export type JourneySave = {
   counters: number
   tutorialReleased: boolean
   defeated: number[]
+  breath?: BreathSave
 
   foes: number[]
   completed: boolean
@@ -80,11 +82,16 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
       defeated.length !== savedKills.length || !savedKills.every((id) => defeated.includes(id)) ||
       (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed))) return null
 
+  const savedBreath = record(s.breath)
+  const breath = whole(savedBreath.charges, duelRules.maxBreaths) &&
+    whole(savedBreath.kills, 3) && whole(savedBreath.parries, 2)
+    ? { charges: savedBreath.charges, kills: savedBreath.kills, parries: savedBreath.parries } : undefined
   return {
     seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     parries, counters,
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
+    ...(breath ? { breath } : {}),
   }
 }
 
