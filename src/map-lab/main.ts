@@ -27,6 +27,8 @@ interface LabState {
   readonly triangles: number
   readonly position: Readonly<{ x: number; y: number; z: number }>
   readonly camera: Readonly<{ x: number; y: number; z: number }>
+  readonly cameraClear: boolean
+  readonly cameraArm: number
   readonly velocity: Readonly<{ x: number; y: number; z: number }>
   readonly grounded: boolean
   readonly traversal: Readonly<Traversal>
@@ -75,6 +77,8 @@ function run() {
   const keys = new Set<string>(), audio = new MapAudio()
   const forward = new T.Vector3(), right = new T.Vector3(), wish = new T.Vector3()
   const eye = new T.Vector3(), renderAt = new T.Vector3(), ideal = new T.Vector3(), aim = new T.Vector3()
+  const shoulder = new T.Vector3(), alternative = new T.Vector3(), safe = new T.Vector3()
+  const shoulderAngles = [.31, -.31, .62, -.62, .97, -.97]
   const input = new AbortController(), { signal } = input
   let active: Mount | undefined, serial = 0, running = true, destination: string | null = null
   let mode: PreviewMode = 'walk', yaw = 0, pitch = .18, arm = 6.3, targetArm = arm, cameraDistance = arm
@@ -105,12 +109,34 @@ function run() {
       return
     }
     arm = T.MathUtils.lerp(arm, targetArm, immediate ? 1 : 1 - Math.exp(-9 * dt))
-    ideal.copy(renderAt).add(new T.Vector3(0, 1.40, 0)).addScaledVector(right, .39)
-    eye.lerp(ideal, immediate ? 1 : 1 - Math.exp(-14 * dt))
-    aim.copy(eye).addScaledVector(forward, -Math.cos(pitch) * arm)
-    aim.y += Math.sin(pitch) * arm
-    active.player.obstruct(eye, aim)
-    const distance = eye.distanceTo(aim)
+    const { player } = active
+    ideal.copy(renderAt)
+    ideal.y += 1.38
+    if (!player.viewClear(ideal)) {
+      ideal.copy(player.position)
+      ideal.y += 1.2
+    }
+    shoulder.copy(ideal).addScaledVector(right, .29)
+    if (player.viewClear(shoulder)) ideal.copy(shoulder)
+    eye.lerp(ideal, immediate ? 1 : 1 - Math.exp(-17 * dt))
+    if (!player.viewClear(eye)) eye.copy(ideal)
+    const back = Math.cos(pitch) * arm, raise = Math.sin(pitch) * arm
+    aim.copy(eye).addScaledVector(forward, -back)
+    aim.y += raise
+    let distance = player.obstruct(eye, aim)
+    if (distance < 2.65) {
+      for (const angle of shoulderAngles) {
+        alternative.copy(eye).addScaledVector(forward, -back * Math.cos(angle))
+          .addScaledVector(right, back * Math.sin(angle))
+        alternative.y += raise + .43 + Math.abs(angle) * .39
+        const clear = player.obstruct(eye, alternative)
+        if (clear > distance + .21 && player.viewClear(alternative)) {
+          distance = clear
+          aim.copy(alternative)
+        }
+        if (distance > 4.4) break
+      }
+    }
     cameraDistance = distance < cameraDistance || immediate ? distance :
       T.MathUtils.lerp(cameraDistance, distance, 1 - Math.exp(-12 * dt))
     cam.position.copy(aim).sub(eye).setLength(cameraDistance).add(eye)
@@ -132,7 +158,11 @@ function run() {
     directions()
     active.player.teleport(where.x, where.z, where.y, forward)
     renderAt.copy(active.player.position)
-    if (mode === 'fly') cam.position.copy(renderAt).addScaledVector(forward, -4.9).add(new T.Vector3(0, 6.9, 0))
+    if (mode === 'fly') {
+      safe.copy(renderAt); safe.y += 1.28
+      cam.position.copy(safe).addScaledVector(forward, -4.9); cam.position.y += 5.62
+      active.player.obstruct(safe, cam.position)
+    }
     attack = 1
     swingPending = false
     camera(0, true)
@@ -227,6 +257,7 @@ function run() {
       map: map.id, mode, size: active.size, waypoint: destination, time,
       fps: Math.round(fps), drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles, position: point(player.position), camera: point(cam.position),
+      cameraClear: player.viewClear(cam.position), cameraArm: mode === 'walk' ? cameraDistance : 0,
       velocity: point(player.velocity), grounded: player.grounded, traversal: Object.freeze({ ...player.traversal }),
       activity: map.activity ? Object.freeze(map.activity()) : idleActivity, waypoints: active.waypoints,
     })
@@ -323,14 +354,16 @@ function run() {
     } else {
       budget = 0
       const rate = (sprint ? 37 : 13) * dt
-      cam.position.addScaledVector(wish, rate)
-      cam.position.y = clamp(cam.position.y + (+keys.has('KeyE') - +keys.has('KeyQ')) * rate, -18, 230)
-      cam.position.x = clamp(cam.position.x, -size * .77, size * .77)
-      cam.position.z = clamp(cam.position.z, -size * .77, size * .77)
+      safe.copy(cam.position).addScaledVector(wish, rate)
+      safe.y = clamp(safe.y + (+keys.has('KeyE') - +keys.has('KeyQ')) * rate, -18, 230)
+      safe.x = clamp(safe.x, -size * .77, size * .77)
+      safe.z = clamp(safe.z, -size * .77, size * .77)
+      player.obstruct(cam.position, safe)
+      cam.position.copy(safe)
     }
     camera(dt)
     const motion = mode === 'walk' ? player.traversal : ordinaryMotion
-    map.update(dt, time, player.position, player.velocity, cam, { grounded: player.grounded, motion, mode })
+    map.update(dt, time, player.position, player.velocity, cam, { grounded: player.grounded, motion, mode, footstep: mode === 'walk' && traveler.footstep })
     for (const sound of map.drainSounds?.() ?? []) audio.sound(sound)
     audio.update(map.id, motion.wind, motion.sliding || motion.quicksand)
     renderer.render(scene, cam)

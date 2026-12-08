@@ -11,9 +11,9 @@ export const forest = route([[-19, 8.3, 31], [-1, 8.1, 36], [12, 9.2, 26], [25, 
 export const stream = route([[62, 13.5, 28], [45, 11.6, 22], [34, 10.48, 18], [24, 10.05, 14], [14, 8.6, 9], [8, 7, 4]])
 export const waypoints: readonly Waypoint[] = [
   { id: 'foothill', name: '山门', at: [0, 2.4, 76], look: [-2, 51], camera: { distance: 9.1, pitch: .07 } },
-  { id: 'gates', name: '千鸟居', at: [-16.8, 7.18, 37], look: [-20, 18] },
+  { id: 'gates', name: '千鸟居', at: [-16.8, 7.18, 37], look: [-20, 18], camera: { distance: 5.1, pitch: .01 } },
   { id: 'forest', name: '杉林分岔', at: [-1.5, 8.1, 36], look: [22, 18] },
-  { id: 'brook', name: '石桥溪涧', at: [21, 10.02, 21], look: [26, 9], camera: { distance: 5.2, pitch: .23 } },
+  { id: 'brook', name: '石桥溪涧', at: [21.35, 10.02, 21.46], look: [26.80, 9.88], camera: { distance: 5.2, pitch: .23 } },
   { id: 'summit', name: '主殿露台', at: [1.7, 34.16, -59], look: [-.6, -81], camera: { distance: 8.6, pitch: .025 } },
   { id: 'overlook', name: '杉海回望', at: [12.9, 35.90, -62.9], look: [-20, 43], camera: { distance: 5.5, pitch: .26 } },
 ]

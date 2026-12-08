@@ -1,23 +1,26 @@
 import * as T from 'three'
 import { ordinaryMotion } from '../types'
 import { affects, Fires, Hangings, type Slash } from '../shared/interactive'
-import { skyline } from '../shared/light'
+import { bankClouds, skyline } from '../shared/light'
+import { grove } from '../shared/conifer'
+import { ashlar } from '../shared/sculpt'
 import { outdoor, type OutdoorContext, type OutdoorDetail } from '../shared/outdoor'
 import { quatY } from '../shared/props'
 import { fractal, random, smooth } from '../shared/terrain'
 import { Tracks } from '../shared/tracks'
 import { snowStructures } from './architecture'
 import { climb, height, paint, valley, waypoints } from './terrain'
+import { iceSpire, splitBasalt } from './ice'
 
 export function createMap() {
   const tracks = new Tracks(105)
   return outdoor({
     id: 'snow', title: '苍雪古脊', subtitle: '冻松坡 · 冰裂峡谷 · 山顶祭坛', size: 320,
-    tiles: 8, subdivisions: 27, height, paint, waypoints,
+    tiles: 8, subdivisions: 24, height, paint, waypoints,
     ground: { surface: 'snow', tile: 4.3, stone: 'basalt', sparkle: 'snow', tracks },
     look: {
-      sun: [.77, .32, .51], sunlight: '#ffdfae', power: 3.80, shadow: '#91b0eb', bounce: '#8ba7c8',
-      sky: '#718fb8', horizon: '#dbced0', haze: '#a9bdd6', density: .0044, exposure: 1.07,
+      sun: [.77,.32,.51], sunlight: '#ffe0af', power: 4.22, shadow: '#99c6ff', bounce: '#5677b3',
+      sky: '#506b99', horizon: '#dad0d7', haze: '#92a7ca', density: .00375, exposure: 1.17,
     },
     decorate: (ctx) => decorate(ctx, tracks),
   })
@@ -26,43 +29,37 @@ function decorate(ctx: OutdoorContext, tracks: Tracks): OutdoorDetail {
   const { root, height, materials, props, particles } = ctx
   const rng = random(94104), cloth = new Hangings(root), fires = new Fires(root, particles, 82)
   const scene = snowStructures(ctx, fires, cloth)
-  const bark = materials.surface('bark', { color: '#8b9bad' })
-  const leaves = materials.surface('soil', { color: '#507a77', flatShading: true })
-  const snow = materials.surface('snow', { color: '#e3f1ff', flatShading: true })
-  const blue = materials.surface('ice', { color: '#83abc5', flatShading: true })
-  const stone = materials.surface('basalt', { flatShading: true })
+  const pineModel=grove(ctx,true)
+  const blue=materials.surface('ice',{color:'#83adc8'})
+  const stone=materials.surface('basalt',{color:'#a8b0c0'})
+  const crystal=[iceSpire(3),iceSpire(15),iceSpire(29)]
+  const dressed=ashlar(37)
+  const outcrops=[19,32,54].map(seed=>{
+    const detail=splitBasalt(seed), far=splitBasalt(seed,true)
+    props.detail(detail,far)
+    return detail
+  })
   const axis = new T.Vector2(.96, .29).normalize()
   const shelters: { x: number; y: number; z: number; width: number; h: number }[] = []
   const pines: { p: T.Vector3; h: number; last: number }[] = []
-  skyline(root, materials, 'snow', 162, 1.5, ['#8d9db5', '#a5b0c4', '#b9c1d0'], 79, 13)
+  skyline(root,materials,'snow',162,1.5,['#92a9c9','#a0b5d5','#aebcda'],115,26)
+  bankClouds(root,materials,900,[28,43,59],'#a9c3e3')
 
   function mass(x: number, z: number, size: number, h: number, angle: number, safe = false) {
     const y = height(x, z), q = quatY(angle).multiply(new T.Quaternion().setFromEuler(new T.Euler(.14, 0, -.23)))
-    props.add(props.stone, stone, x, y + h * .27, z, size, h, size * .69, q, 215)
-    props.add(props.stone, snow, x + size * .10, y + h * .59, z + size * .05, size * .83, h * .33, size * .68, q, 215)
-    if (size >= 3 || safe) props.solid(props.stone, x, y + h * .27, z, size, h, size * .69, q)
+    const rock=size>5.75?outcrops[Math.floor(Math.abs(x*16+z*3))%3]:props.stone
+    props.add(rock,stone,x,y+h*.27,z,size,h,size*.69,q,215)
+    if(size>=3 || safe)props.solid(rock,x,y+h*.27,z,size,h,size*.69,q)
     if (safe) shelters.push({ x, y, z, width: size * .40, h })
   }
   function pine(x: number, z: number, h: number, interactive: boolean) {
-    const y = height(x, z), path = rng() * 6.283, r = h * .112, lean = -h * .18
-    const base = new T.Vector3(x, y - .27, z), center = new T.Vector3(x + lean * .51, y + h * .42, z + h * .11)
-    const tip = new T.Vector3(x + lean, y + h * .85, z + h * .16)
-    props.beam(base, center, r, r, bark, 135, props.trunk)
-    props.beam(center, tip, r * .69, r * .76, bark, 136, props.trunk)
-    if (interactive) {
-      props.cylinder(x - .1, y + h * .28, z, r * .53, h * .31)
-      pines.push({ p: new T.Vector3(x, y, z), h, last: -9 })
+    const y=height(x,z), yaw=rng()*6.283
+    pineModel(x,y,z,h,h*.43,yaw,Math.floor(rng()*84))
+    if(interactive){
+      props.cylinder(x-.10,y+h*.28,z,h*.057,h*.31)
+      props.cylinder(x,y+h*.29,z,h*.097,h*.34,true)
+      pines.push({p:new T.Vector3(x,y,z),h,last:-9})
     }
-    for (let b = 0; b < 5; b++) {
-      const a = path + b * 2.44, s = (1 - b * .111) * h * .43
-      const pa = base.clone().lerp(tip, .27 + b * .158)
-      const pb = pa.clone().add(new T.Vector3(Math.cos(a) * s * .83 - .29, s * .20, Math.sin(a) * s))
-      const yaw = Math.atan2(pb.x - pa.x, pb.z - pa.z)
-      props.beam(pa, pb, r * .45, r * .46, bark, 125, props.trunk)
-      props.add(props.stone, leaves, pb.x, pb.y + .20, pb.z, s * 1.01, s * .41, s * 1.87, yaw, 142)
-      props.add(props.stone, snow, pb.x - .11, pb.y + s * .18, pb.z, s * 1.0, s * .30, s * 1.80, yaw, 142)
-    }
-    props.add(props.cone, snow, tip.x, tip.y -.10, tip.z, h * .27, h * .28, h * .22, path, 149)
   }
   pine(12.8, 130, 9.3, true)
   pine(18.3, 119.9, 10.8, true)
@@ -71,7 +68,7 @@ function decorate(ctx: OutdoorContext, tracks: Tracks): OutdoorDetail {
   for (let i = 0; i < 247; i++) {
     const x = (rng() - .5) * 310, z = -43 + rng() * 190
     const d = Math.min(climb.at(x, z, 12).d, valley.at(x, z, 12).d)
-    if (d < 2.7 || (d > 11 && fractal(x * .045, z * .039) < .42)) continue
+    if (d < 2.7 || (z > -75 && z < -35 && Math.abs(x+11)<10.2) || (d > 11 && fractal(x * .045, z * .039) < .42)) continue
     pine(x, z, 3.95 + rng() * 8.0, d < 9)
   }
   for (let i = 0; i < 142; i++) {
@@ -91,16 +88,24 @@ function decorate(ctx: OutdoorContext, tracks: Tracks): OutdoorDetail {
     const t = i / 40, p = valley.curve.getPointAt(t), d = valley.curve.getTangentAt(t)
     const off = (4.6 + rng() * 3.8) * (i % 2 ? -1 : 1), x = p.x + d.z * off, z = p.z - d.x * off
     const y = height(x, z), s = 1.8 + rng() * 3.2
-    props.add(props.stone, blue, x, y + s * .21, z, s * .81, s * 2.4, s * .91, rng() * 4, 134)
+    for(let n=0;n<3;n++){
+      const dx=Math.sin(n*2.4)*s*.28,dz=Math.cos(n*2.4)*s*.29
+      props.add(crystal[(i+n)%3],blue,x+dx,y+s*(.22-n*.06),z+dz,s*.54,s*(1.9-n*.41),s*.47,rng()*5,142)
+    }
   }
   scene.walkways()
   scene.altar()
   for (const [x, z, h] of [[17.9, 129, 3.9], [-15.5, 73, 4.8], [-24, 68, 4.5], [6, 58.5, 4.1], [42.6, 18, 4.0],
-    [19, -33, 3.7], [-13.9, -47, 3.65], [-31, -56, 2.5], [-8.0, -71, 3.7], [-14.9, -85.6, 4.0],
+    [19, -33, 3.7], [-13.9, -47, 3.65], [-31, -56, 2.5], [-8.0, -71, 3.7], [-12.38, -87.71, 4.0],
     [-25.6, -102.6, 3.6], [-3.9, -118, 4.4]]) scene.banner(x, z, h, .34)
   scene.brazier(16.7, 130.6)
   scene.brazier(42.1, 13.4, true)
-  scene.brazier(-14.4, -85.35)
+  scene.brazier(-14.4,-85.35)
+  for(let i=0;i<4;i++){
+    const x=-13.53-i*.48,z=-88.69+i*.53,y=height(x,z)
+    props.add(dressed,stone,x,y+.26,z,.75,.63,.65,.47,80)
+    if(i>0)props.add(dressed,stone,x,y+.73,z,.69,.39,.56,.52,80)
+  }
   scene.brazier(-14.5, -101.1)
   let powderIn = 0, stepIn = 0, time = 0, count = 0, last = -10, name = '', motion = ordinaryMotion
   const tmp = new T.Vector3(), branch = new T.Vector3()
@@ -136,7 +141,7 @@ function decorate(ctx: OutdoorContext, tracks: Tracks): OutdoorDetail {
       time = t
       const fly = frame.mode === 'fly'
       motion = frame.motion
-      fires.update(dt, t, cam.position)
+      fires.update(dt,t,cam.position,fly?cam.position:p)
       cloth.update(dt, t, p, cam.position, .38 + 1.38 * motion.wind)
       if (fly) tracks.time.value = t
       if (!fly) {
@@ -149,7 +154,7 @@ function decorate(ctx: OutdoorContext, tracks: Tracks): OutdoorDetail {
           }
         }
         stepIn -= dt
-        if (stepIn <= 0 && frame.grounded && Math.abs(p.y - ground) < .35 && Math.hypot(v.x, v.z) > 2) {
+        if ((frame.footstep || stepIn <= 0) && frame.grounded && Math.abs(p.y - ground) < .35 && Math.hypot(v.x, v.z) > 2) {
           particles.spray('snow', p, 5, '#d3edff', .31, .52, .74, .18, -.7 * v.x, -.7 * v.z, .35)
           ctx.play('snow')
           stepIn = .4

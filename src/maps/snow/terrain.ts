@@ -16,9 +16,9 @@ export const waypoints: readonly Waypoint[] = [
   { id: 'fork', name: '分岔路标', at: [-17.5, 22.17, 72.5], look: [-35, 49] },
   { id: 'walkway', name: '悬崖栈道', at: [-52.93, 37.42, 24.2], look: [-51, -1] },
   { id: 'valley', name: '冰谷背风道', at: [36, 28.25, 35], look: [44, 8] },
-  { id: 'broken-bridge', name: '残桥冰脊', at: [-11, 59.75, -48.5], look: [-11, -69] },
+  { id: 'broken-bridge', name: '残桥冰脊', at: [-11.14, 59.81, -47.9], look: [-10.9, -61.5], camera: { distance: 7.6, pitch: .23 } },
   { id: 'wind', name: '高脊风口', at: [-11.8, 66.3, -88.5], look: [-22, -104] },
-  { id: 'shelter', name: '避风火盆', at: [-13.65, 65.3, -84.6], look: [-21, -99] },
+  { id: 'shelter', name: '避风火盆', at: [-13.24, 65.14, -83.98], look: [-16.5, -87.8], camera: { distance: 5.9, pitch: .22 } },
   { id: 'summit', name: '雪山祭坛', at: [16.3, 93.11, -131.3], look: [18, -146] },
 ]
 

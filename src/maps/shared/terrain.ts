@@ -1,6 +1,8 @@
 import * as T from 'three'
 import RAPIER from '@dimforge/rapier3d-compat'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
+export const MAP_SHADOW_LAYER = 1
 export type Point = readonly [x: number, y: number, z: number]
 export type Height = (x: number, z: number) => number
 export const clamp = (v: number, low = 0, high = 1) => Math.max(low, Math.min(high, v))
@@ -74,14 +76,15 @@ export function makeGround(parent: T.Group, physics: RAPIER.World, size: number,
       }
     }
   }
-  physics.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices))
+  const body = physics.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+  physics.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices), body)
   for (const side of [-1, 1]) {
-    physics.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 155, half + 1).setTranslation(side * half, 20, 0))
-    physics.createCollider(RAPIER.ColliderDesc.cuboid(half + 1, 155, 0.5).setTranslation(0, 20, side * half))
+    physics.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 155, half + 1).setTranslation(side * half, 20, 0), body)
+    physics.createCollider(RAPIER.ColliderDesc.cuboid(half + 1, 155, 0.5).setTranslation(0, 20, side * half), body)
   }
   const sample = (x: number, z: number) => field[clamp(z, 0, resolution - 1) * resolution + clamp(x, 0, resolution - 1)]
   const color = new T.Color(), normal = new T.Vector3()
-  const chunks: T.Mesh[] = []
+  const sections: T.BufferGeometry[] = []
   for (let tz = 0; tz < tiles; tz++) {
     for (let tx = 0; tx < tiles; tx++) {
       const geometry = new T.PlaneGeometry(size / tiles, size / tiles, subdivisions, subdivisions)
@@ -102,15 +105,35 @@ export function makeGround(parent: T.Group, physics: RAPIER.World, size: number,
         color.toArray(colors, i * 3)
       }
       geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
-      geometry.computeBoundingSphere()
-      const mesh = new T.Mesh(geometry, material)
-      mesh.receiveShadow = mesh.castShadow = true
-      parent.add(mesh)
-      chunks.push(mesh)
+      sections.push(geometry)
     }
   }
+  const ground = new T.Mesh(mergeGeometries(sections), material)
+  for (const section of sections) section.dispose()
+  ground.receiveShadow = true
+  parent.add(ground)
+
+  // Reduce only the geometry submitted to the shadow camera.
+  const cuts = Math.ceil((resolution - 1) / 2) + 1
+  const positions = new Float32Array(cuts * cuts * 3)
+  const faces = new Uint32Array((cuts - 1) ** 2 * 6)
+  for (let z = 0; z < cuts; z++) for (let x = 0; x < cuts; x++) {
+    const i = z * cuts + x
+    const sx = Math.min(x * 2, resolution - 1), sz = Math.min(z * 2, resolution - 1)
+    positions.set([sx * step - half, sample(sx, sz) - .11, sz * step - half], i * 3)
+    if (x < cuts - 1 && z < cuts - 1) faces.set([i, i + cuts, i + 1, i + 1, i + cuts, i + cuts + 1], (z * (cuts - 1) + x) * 6)
+  }
+  const caster = new T.BufferGeometry()
+  caster.setAttribute('position', new T.BufferAttribute(positions, 3))
+  caster.setIndex(new T.BufferAttribute(faces, 1))
+  caster.computeVertexNormals()
+  const hull = new T.Mesh(caster, new T.MeshBasicMaterial())
+  hull.castShadow = true
+  hull.layers.set(MAP_SHADOW_LAYER)
+  parent.add(hull)
+
   return {
-    chunks,
+    dispose() { physics.removeRigidBody(body) },
     height(x: number, z: number) {
       const u = clamp((x + half) / step, 0, resolution - 1.0001)
       const v = clamp((z + half) / step, 0, resolution - 1.0001)

@@ -44,9 +44,9 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
   const { id, title, subtitle, size, look, ground } = settings
   const root = new T.Group()
   root.name = title
-  const materials = makeMaterials()
   const sounds: MapSound[] = []
   const clock = { value: 0 }
+  const materials = makeMaterials({ zone: id, clock, sun: new T.Vector3(...look.sun).normalize(), haze: new T.Color(look.haze) })
   let world: ReturnType<typeof makeGround> | undefined
   let detail: OutdoorDetail | undefined, props: Props | undefined, scene: T.Scene | undefined
   let lamps: ReturnType<typeof lighting> | undefined, particles: Particles | undefined
@@ -57,9 +57,9 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
       if (world) throw Error('Map already mounted')
       scene = s
       scene.add(root)
-      props = new Props(root, physics)
-      lamps = lighting(s, root, renderer, look)
-      const mat = groundMaterial(materials, ground, lamps.sun, clock)
+      props = new Props(root, physics, height, id === 'shrine' ? { visual: 154000, shadows: 39000 } : undefined)
+      lamps = lighting(s, root, renderer, look, id, clock)
+      const mat = groundMaterial(materials, ground)
       world = makeGround(root, physics, size, settings.height, mat, settings.paint, settings.tiles, settings.subdivisions)
       particles = new Particles(root)
       detail = settings.decorate({ root, props, materials, particles, height, sky: look, play: (sound) => sounds.push(sound) })
@@ -70,11 +70,11 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
       const focus = frame.mode === 'fly' ? cam.position : p
       lamps?.update(focus, cam)
       props?.update(cam, focus)
-      for (const g of world?.chunks ?? []) {
-        const sphere = g.geometry.boundingSphere!
-        g.castShadow = sphere.center.distanceToSquared(focus) < (sphere.radius + 70) ** 2
-      }
       detail?.update?.(dt, time, p, v, cam, frame)
+      if (frame.footstep && !frame.motion.sliding && !frame.motion.quicksand) {
+        const color = id === 'snow' ? '#cee4fa' : id === 'desert' ? '#e9ad65' : '#a8976a'
+        particles?.spray('dust', p, 4, color, .23, .36, .49, .17, -v.x*.065, -v.z*.065, .13)
+      }
       particles?.update(dt)
     },
     getSpawn: () => settings.waypoints[0],
@@ -92,7 +92,8 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
       root.traverse((object) => {
         if (object instanceof T.Light && 'shadow' in object) (object.shadow as T.LightShadow).dispose()
         if (!(object instanceof T.Mesh || object instanceof T.Points || object instanceof T.Line)) return
-        if (!(object instanceof T.InstancedMesh) && !released.has(object.geometry)) {
+        if (object instanceof T.InstancedMesh) object.dispose()
+        if (!released.has(object.geometry)) {
           object.geometry.dispose()
           released.add(object.geometry)
         }
@@ -102,11 +103,15 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
         }
       })
       props?.dispose()
+      world?.dispose()
       materials.dispose()
       root.clear()
       scene = undefined
       world = undefined
       detail = undefined
+      props = undefined
+      lamps = undefined
+      particles = undefined
     },
   }
 }

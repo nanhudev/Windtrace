@@ -47,6 +47,7 @@ export interface MapFrame {
   readonly grounded: boolean
   readonly motion: Readonly<Traversal>
   readonly mode: PreviewMode
+  readonly footstep?: boolean
 }
 export interface WorldMapModule {
   readonly id: MapId

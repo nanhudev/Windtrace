@@ -6,6 +6,7 @@ import { ordinaryMotion } from '../maps/types'
 const offset = .84
 const down = { x: 0, y: -1, z: 0 }
 const fixed = RAPIER.QueryFilterFlags.ONLY_FIXED
+const solid = fixed | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
 const cameraProbe = new RAPIER.Ball(.26)
 const upright = { x: 0, y: 0, z: 0, w: 1 }
 
@@ -38,7 +39,7 @@ export class Explorer {
     const ray = new RAPIER.Ray({ x, y: from, z }, down)
     // Refresh fixed-collider query data at the first mount, before testing the spawn footing.
     this.world.step()
-    const hit = this.world.castRay(ray, 3.4, true, fixed)
+    const hit = this.world.castRay(ray, 3.4, true, solid)
     this.position.set(x, hit ? from - hit.timeOfImpact + .043 : from - .59, z)
     this.previous.copy(this.position)
     this.velocity.set(0, 0, 0)
@@ -74,7 +75,7 @@ export class Explorer {
       this.velocity.y = Math.max(-28, this.velocity.y - dt * 21)
     }
     this.motion.copy(this.velocity).multiplyScalar(dt)
-    this.control.computeColliderMovement(this.collider, this.motion, fixed)
+    this.control.computeColliderMovement(this.collider,this.motion,solid)
     const delta = this.control.computedMovement(), onGround = this.control.computedGrounded()
     if (onGround && this.velocity.y <= 0) {
       if (!this.grounded) this.landing = Math.min(1, -this.velocity.y * .13)
@@ -89,16 +90,23 @@ export class Explorer {
     this.body.setNextKinematicTranslation({ x: this.position.x, y: this.position.y + offset, z: this.position.z })
     this.world.timestep = dt
     this.world.step()
-    if (Math.hypot(this.velocity.x, this.velocity.z) > .6) {
+    if ((wish.lengthSq() > .01 || travel.sliding) && Math.hypot(this.velocity.x, this.velocity.z) > .6) {
       this.orientation.lerp(this.motion.set(this.velocity.x, 0, this.velocity.z).normalize(), 1 - Math.exp(-13 * dt)).normalize()
     }
+  }
+  viewClear(p: T.Vector3) {
+    return this.world.intersectionWithShape(p, upright, cameraProbe, fixed) === null
   }
   obstruct(eye: T.Vector3, to: T.Vector3) {
     this.motion.copy(to).sub(eye)
     const distance = this.motion.length()
+    if (distance < .001) return 0
     this.motion.divideScalar(distance)
-    const hit = this.world.castShape(eye, upright, this.motion, cameraProbe, .04, distance, false, fixed)
-    if (hit) to.copy(eye).addScaledVector(this.motion, Math.max(.36, hit.time_of_impact - .12))
+    const hit = this.world.castShape(eye, upright, this.motion, cameraProbe, .026, distance, true, fixed)
+    if (!hit) return distance
+    const clear = Math.max(0, hit.time_of_impact - .087)
+    to.copy(eye).addScaledVector(this.motion, clear)
+    return clear
   }
 }
 

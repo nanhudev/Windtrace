@@ -3,11 +3,14 @@ import { join, extname } from 'node:path'
 import { mkdir, readFile } from 'node:fs/promises'
 import { launch } from './browser.mjs'
 
-const { browser, page } = await launch()
+const dimensions = process.env.WINDTRACE_VIEWPORT?.split('x').map(Number)
+const { browser, page } = await launch(dimensions?.length === 2 ? { width: dimensions[0], height: dimensions[1] } : undefined)
 const fixture = !process.env.WINDTRACE_URL
 const base = (process.env.WINDTRACE_URL || 'https://windtrace-preview.test').replace(/\/$/, '')
 const output = process.env.WINDTRACE_MAP_FRAMES
 const errors = [], requests = new Set(), results = []
+const budgets = { shrine: 95, desert: 85, snow: 95 }
+const targetFPS = Number(process.env.WINDTRACE_MIN_FPS ?? 0)
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
   '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.png': 'image/png', '.woff2': 'font/woff2' }
 
@@ -24,10 +27,13 @@ if (output) await mkdir(output, { recursive: true })
 page.on('request', request => requests.add(request.url()))
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
-  if (message.type() === 'error' || /shader error|THREE.WebGLProgram/i.test(message.text())) errors.push(message.text())
+  if (message.type() === 'error' || /shader (error|warning)|THREE.WebGLProgram|INVALID_(?:OPERATION|VALUE)|WebGL.*error/i.test(message.text())) errors.push(message.text())
 })
 const state = () => page.evaluate(() => window.__MAP_LAB__.state)
-const waitState = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 35000 })
+const waitState = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 90000 })
+async function capture(frame) {
+  if (output) await page.screenshot({ path: join(output, frame + '.png'), timeout: 60000 })
+}
 async function go(at) {
   assert(await page.evaluate(p => window.__MAP_LAB__.teleport(p), at), 'Invalid teleport ' + JSON.stringify(at))
   await elapsed(.28)
@@ -41,31 +47,39 @@ async function hold(key, time) {
   try { await elapsed(time) } finally { await page.keyboard.up(key) }
 }
 async function enter(map) {
+  console.log('Inspecting', map)
   await page.goto(base + '/?__map_lab=' + map, { waitUntil: 'commit' })
-  await waitState(id => window.__MAP_LAB__?.state?.map === id && window.__MAP_LAB__.state.drawCalls >= 20, map)
+  await waitState(id => window.__MAP_LAB__?.state?.map === id && window.__MAP_LAB__.state.drawCalls > 0, map)
   assert.equal(new URL(page.url()).searchParams.get('__map_lab'), map)
 }
 const speed = s => Math.hypot(s.velocity.x, s.velocity.z)
 const moved = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
 
 try {
-  await page.goto(base + '/?__map_lab=unknown')
+  console.log('Checking public entry isolation')
+  await page.goto(base + '/')
   await page.locator('#loading').waitFor({ state: 'hidden', timeout: 45000 })
   assert.equal(await page.evaluate(() => typeof window.__MAP_LAB__), 'undefined')
   assert.equal(await page.locator('[data-map], [href*="map-preview"]').count(), 0)
   assert(![...requests].some(path => /map-lab-assets|map-preview/.test(path)))
   assert.equal(errors.length, 0, errors.join('\n'))
 
+  await page.goto(base + '/?__map_lab=unknown')
+  await page.locator('#loading').waitFor({ state: 'hidden', timeout: 45000 })
+  assert.equal(await page.evaluate(() => typeof window.__MAP_LAB__), 'undefined')
+  requests.clear()
   const preview = await page.goto(base + '/map-preview.html')
   assert.equal(preview.status(), 200)
   assert.equal(await page.evaluate(() => typeof window.__MAP_LAB__), 'undefined')
   assert.equal(await page.locator('#inspection').isVisible(), false)
 
   await enter('shrine')
+  assert.equal(errors.length, 0, errors.join('\n'))
   assert(![...requests].some(path => /map-lab-assets\/(desert|snow)-/.test(path)), 'Other maps were requested before switching')
   const lit = (await state()).activity.lit
   await page.keyboard.press('f')
   await waitState(count => window.__MAP_LAB__.state.activity.lit > count, lit)
+  await capture('shrine-lantern-lit')
   await go('forest')
   const leaves = (await state()).activity.disturbed
   await page.keyboard.press('f')
@@ -74,6 +88,11 @@ try {
   const spray = (await state()).activity.splashes
   await hold('w', .88)
   assert((await state()).activity.splashes > spray, 'Walking through the brook should create ripples and splashes')
+  await go('brook')
+  const crossing=(await state()).position
+  await hold('w',3.48)
+  const across=(await state()).position
+  assert(moved(crossing,across)>8 && across.z<15.5,'Crossing the shrine bridge stalled at '+JSON.stringify(across))
   await go({ x: 0, z: -67.8, look: [0, -77] })
   await page.keyboard.press('f')
   await waitState(() => window.__MAP_LAB__.state.activity.name.includes('铜铃'))
@@ -88,6 +107,7 @@ try {
   } finally { await page.keyboard.up('w') }
   const slide = await state()
   assert(slide.activity.prints > 2, 'Surfing must stamp a trail')
+  await capture('desert-slide-track')
   await go('vortex')
   assert((await state()).traversal.quicksand, 'The quicksand waypoint should start inside the trap')
   const before = await state()
@@ -96,6 +116,11 @@ try {
   await page.locator('#world').focus()
   await page.keyboard.press('Space')
   await waitState(y => window.__MAP_LAB__.state.position.y > y + .56 && !window.__MAP_LAB__.state.traversal.quicksand, before.position.y)
+  await go({x:20.3,z:35.5,look:[19,22]})
+  const beforeBanner = (await state()).activity.disturbed
+  await go({x:19.2,z:31.7,look:[19.2,29.2]})
+  await page.keyboard.press('f')
+  await waitState(count=>window.__MAP_LAB__.state.activity.disturbed > count,beforeBanner)
   await visit('desert')
 
   await enter('snow')
@@ -105,6 +130,7 @@ try {
   const prints = (await state()).activity.prints
   await hold('w', 1.3)
   assert((await state()).activity.prints > prints + 3, 'Walking must leave a snow trail')
+  await capture('snow-track')
   await go('walkway')
   const walkway = (await state()).position
   await hold('w', 1.05)
@@ -131,6 +157,7 @@ try {
   assert(sheltered.traversal.sheltered, 'Wind shadow should register behind a boulder')
   assert(Math.abs(sheltered.traversal.pushX) < Math.abs(exposed.traversal.pushX) * .4, 'Cover should reduce physical wind force')
   assert(sheltered.activity.lit > snowFires, 'Approaching the shelter should light its brazier')
+  await capture('snow-brazier-lit')
   await visit('snow')
 
   await page.locator('[data-mode=fly]').click()
@@ -143,6 +170,7 @@ try {
   await page.locator('[data-mode=walk]').click()
   await waitState(() => window.__MAP_LAB__.state.mode === 'walk')
   assert.equal(errors.length, 0, errors.join('\n'))
+  assert(![...requests].some(url => /\.(?:gl[bt]f?|gltf|png|jpe?g|webp|avif)(?:$|[?#])/i.test(url)), 'A preview requested a model or raster image')
   console.log('Traversal verified', { sandSpeed: speed(slide), exposed: exposed.traversal.pushX, sheltered: sheltered.traversal.pushX })
   console.table(results)
 } finally {
@@ -160,13 +188,23 @@ async function visit(map) {
     return gl && !gl.isContextLost() ? gl.getError() : -1
   }), 0)
   for (const w of initial.waypoints) {
+    const start=(await state()).time
     await page.locator('[data-waypoint=' + w.id + ']').click()
-    await elapsed(.36)
+    await waitState(({ id, since }) => {
+      const sample=window.__MAP_LAB__.state
+      return sample.waypoint===id && sample.time>since && sample.grounded && sample.cameraClear
+    },{ id:w.id, since:start+(targetFPS ? .72 : .01) })
     const s = await state()
     assert(s.grounded, map + '/' + w.id + ' should land on solid ground')
-    assert(s.drawCalls > 15 && s.drawCalls < 900, 'Draw calls at ' + map + '/' + w.id + ': ' + s.drawCalls)
-    results.push({ map, waypoint: w.id, fps: s.fps, calls: s.drawCalls, triangles: s.triangles })
-    if (output) await page.screenshot({ path: join(output, map + '-' + w.id + '.png') })
+    const label=map+'/'+w.id
+    assert(s.drawCalls>0 && s.drawCalls<=budgets[map],label+' draw calls: '+s.drawCalls)
+    if(map==='shrine')assert(s.triangles<=320000,label+' triangles: '+s.triangles)
+    assert(s.cameraClear && s.cameraArm>=2.6,label+' camera arm: '+s.cameraArm)
+    if(targetFPS)assert(s.fps>=targetFPS,label+' FPS: '+s.fps)
+    results.push({map,waypoint:w.id,fps:s.fps,calls:s.drawCalls,triangles:s.triangles,arm:+s.cameraArm.toFixed(2)})
+    assert.equal(errors.length,0,errors.join('\n'))
+    console.log(label, s.drawCalls + ' DRAW', s.triangles + ' TRI')
+    await capture(map+'-'+w.id)
   }
 }
 

@@ -10,9 +10,9 @@ export const ruins = route([[-29, 18, 95], [-5, 16.8, 74], [18, 14, 58], [34, 12
 export const waypoints: readonly Waypoint[] = [
   { id: 'arrival', name: '沙脊入口', at: [-29, 18.1, 94], look: [-12, 43] },
   { id: 'ridge', name: '长坡滑沙', at: [-13.8, 29.1, 44.5], look: [-6, 4] },
-  { id: 'aqueduct', name: '引水拱桥', at: [32.6, 12.92, 43], look: [34, 17] },
+  { id: 'aqueduct', name: '引水拱桥', at: [33.4, 12.93, 40.6], look: [29, 23], camera: { distance: 5.4, pitch: .19 } },
   { id: 'viaduct', name: '遗迹高路', at: [42.83, 21.77, 19.02], look: [27.8, 31.0], camera: { distance: 5.7, pitch: .28 } },
-  { id: 'vortex', name: '流沙谷', at: [17.4, 8.98, 28.55], look: [23.5, 20.0], camera: { distance: 7.6, pitch: .59 } },
+  { id: 'vortex', name: '流沙谷', at: [17.4, 8.98, 28.55], look: [22, 22], camera: { distance: 7.7, pitch: .72 } },
   { id: 'pass', name: '裂谷圣山', at: [2, 35.85, -93], look: [0, -128] },
 ]
 export function height(x: number, z: number) {

@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { grove } from '../shared/conifer'
+import { ashlar, indexed } from '../shared/sculpt'
 import { Fires, Hangings, affects } from '../shared/interactive'
 import { skyline } from '../shared/light'
 import { outdoor, type OutdoorContext, type OutdoorDetail } from '../shared/outdoor'
@@ -11,11 +13,11 @@ import { water } from './water'
 export function createMap() {
   return outdoor({
     id: 'shrine', title: '暮影千鸟居', subtitle: '鸟居参道 · 杉林溪涧 · 山顶拜殿', size: 224,
-    tiles: 7, subdivisions: 24, height, paint, waypoints,
+    tiles: 6, subdivisions: 22, height, paint, waypoints,
     ground: { surface: 'soil', tile: 3.7, stone: 'granite' },
     look: {
-      sun: [-.78, .34, .50], sunlight: '#ffd1a3', power: 3.72, shadow: '#9ac2bc', bounce: '#627c66',
-      sky: '#657d8e', horizon: '#ebbb8c', haze: '#647570', density: .0063, exposure: 1.08,
+      sun: [-.78, .34, .50], sunlight: '#ffca92', power: 4.56, shadow: '#a4cad2', bounce: '#456257',
+      sky: '#516b8a', horizon: '#eda977', haze: '#657b77', density: .0057, exposure: 1.07,
     },
     decorate,
   })
@@ -24,18 +26,13 @@ export function createMap() {
 function decorate(ctx: OutdoorContext): OutdoorDetail {
   const { root, props, materials, particles, height } = ctx
   const rng = random(72201), cloth = new Hangings(root), fires = new Fires(root, particles, 57)
-  const shrine = architecture(ctx, cloth), bark = materials.surface('bark')
-  const needles = [
-    materials.surface('soil', { color: '#435e4c', flatShading: true }),
-    materials.surface('soil', { color: '#627347', flatShading: true }),
-    materials.surface('soil', { color: '#5d7e61', flatShading: true }),
-  ]
-  const vermilion = materials.surface('soil', { color: '#de7845', flatShading: true })
-  const frond = materials.surface('soil', { color: '#6c8652', side: T.DoubleSide, flatShading: true })
-  const pebbles = materials.surface('granite', { color: '#a4b09a' })
-  const moss = materials.surface('granite', { color: '#778c50' })
+  const shrine = architecture(ctx, cloth), cedar = grove(ctx)
+  const frond = materials.surface('needle', { color: '#627e55', side: T.DoubleSide })
+  const pebbles = materials.surface('granite', { color: '#9ea69d' })
+  const steps = [ashlar(7),ashlar(13),ashlar(28)]
+  const curb = materials.surface('granite', { color: '#869783' })
   const woodland: T.Vector3[] = []
-  skyline(root, materials, 'granite', 112, .18, ['#6d8078', '#7e969d', '#b1bcbe'], 29, 0)
+  skyline(root, materials, 'granite', 112, .18, ['#718480', '#8faaa8', '#b3bcb9'], 36, 6)
   function lantern(x: number, z: number, lit = false) {
     const v = shrine.lantern(x, z, height(x, z))
     fires.add(root, v.x, v.y, v.z, lit)
@@ -58,20 +55,23 @@ function decorate(ctx: OutdoorContext): OutdoorDetail {
     const t = (i + .5) / 183, p = main.curve.getPointAt(t), d = main.curve.getTangentAt(t)
     const yaw = Math.atan2(d.x, d.z), y = height(p.x, p.z), width = t < .85 ? 4.24 : 6.5
     if (t > .955) break
-    props.add(props.cube, shrine.stone, p.x, y - .075, p.z, width, .34, .94, yaw, 100)
+    props.add(steps[i%3], shrine.stone, p.x, y - .076, p.z, width, .38, .96, yaw, 104)
     props.box(p.x, y - .09, p.z, width * .499, .156, .46, yaw)
     for (const s of [-1, 1]) {
       const x = p.x + d.z * width * .535 * s, z = p.z - d.x * width * .535 * s
-      if (i % 2 === 0) props.add(props.stone, moss, x, height(x, z) + .055, z, .52, .30, .79, rng() * 6.28, 83)
+      if (i % 2 === 0) props.add(steps[(i+1)%3], curb, x, height(x, z) + .066, z, .52, .36, .79, yaw + rng()*.19, 84)
     }
   }
-  bridge(ctx, new T.Vector3(24.6, 10.67, 14.55), -.44, 9.4, 3.25, materials.surface('wood'), 'wood')
-  for (const [x, z] of [[22.55, 18.45], [26.44, 10.10]]) {
-    const y = height(x, z)
-    props.add(props.stone, shrine.stone, x, y + .23, z, 3.8, .69, 2.1, -.44, 110)
+  const bridgeCenter = new T.Vector3(24.6,10.67,14.55), bridgeYaw = -.44
+  bridge(ctx,bridgeCenter,bridgeYaw,9.4,3.25,materials.surface('wood'),'wood')
+  const bridgeCos = Math.cos(bridgeYaw), bridgeSin = Math.sin(bridgeYaw)
+  function overlapsBridge(x: number,z: number,margin: number) {
+    const dx=x-bridgeCenter.x, dz=z-bridgeCenter.z
+    return Math.abs(dx*bridgeCos-dz*bridgeSin)<1.72+margin &&
+      Math.abs(dx*bridgeSin+dz*bridgeCos)<5.42+margin
   }
-  const leafGeometry = new T.PlaneGeometry(1, 1)
-  leafGeometry.rotateX(-Math.PI / 2)
+  const leafGeometry = indexed([0,.05,-.48,-.34,0,.10,-.05,.11,.45,.37,0,.09,0,.14,.03],
+    [.5,0,0,.56,.5,1,1,.56,.5,.5],[0,1,4,1,2,4,2,3,4,3,0,4])
   const leafGround = materials.surface('cloth', { color: '#b66d46', side: T.DoubleSide, alphaTest: .4 })
   for (let i = 0; i < 170; i++) {
     const p = (i % 3 ? forest : main).curve.getPointAt(rng())
@@ -92,23 +92,12 @@ function decorate(ctx: OutdoorContext): OutdoorDetail {
     const route = main.at(x, z, 11).d, footpath = forest.at(x, z, 9).d
     if (route < 3.7 || footpath < 3.2 || stream.at(x, z, 7).d < 3.0 ||
       (Math.abs(x) < 19 && z < -58 && z > -97)) continue
-    const y = height(x, z), angle = rng() * 6.28, appearance = i % 3
+    const y = height(x, z), angle = rng() * 6.28
     const h = 7.5 + rng() ** .70 * 13.7, width = h * (.195 + rng() * .13), radius = h * (.028 + rng() * .015)
-    const mat = redMaple.has(i) || (i > 485 && i % 19 === 0) ? vermilion : needles[appearance]
-    props.add(props.trunk, bark, x, y + h * .41, z, radius * 2, h * .87, radius * 2, angle, 151)
+    cedar(x,y,z,h,width*.86,angle,i,redMaple.has(i) || (i>485 && i%19===0))
     if (Math.min(route, footpath) < 8 || i > 798) {
       props.cylinder(x, y + h * .36, z, radius * .83, h * .42)
       woodland.push(new T.Vector3(x, y, z))
-    }
-    for (let b = 0; b < 4; b++) {
-      const scale = 1.17 - b * .21, cy = y + h * (.50 + b * .12)
-      props.add(props.cone, mat, x + Math.cos(angle + b) * width * .13, cy, z + Math.sin(angle + b) * width * .13,
-        width * (scale + .15), h * .32, width * (scale + .15), angle + b * 1.1, 150, b > 0)
-      if (b < 2 && (i > 700 || i % 4 === 0)) {
-        const a = angle + b * 2.7, vx = Math.cos(a) * width * .36, vz = Math.sin(a) * width * .36
-        props.beam(new T.Vector3(x, cy - h * .133, z), new T.Vector3(x + vx, cy, z + vz), radius * .45, radius * .39, bark, 95, props.trunk)
-        props.add(props.stone, mat, x + vx, cy, z + vz, width * .71, h * .21, width * .62, a, 114)
-      }
     }
   }
   for (let i = 0; i < 440; i++) {
@@ -118,8 +107,9 @@ function decorate(ctx: OutdoorContext): OutdoorDetail {
     if (Math.hypot(x - 19, z - 26) < 4.6 || d < 2.7 || (Math.abs(x) < 15 && z < -61) || stream.at(x, z, 5).d < 1.75) continue
     const y = height(x, z), s = .44 + rng() ** 2 * 2.8
     if (i % 5 === 0) {
-      props.add(props.stone, pebbles, x, y + s * .21, z, s * 1.58, s, s, rng() * 6.28, 110)
-      props.add(props.stone, moss, x - .08, y + s * .48, z, s * 1.42, s * .39, s, rng(), 110)
+      const yaw=rng()*6.28
+      if (overlapsBridge(x,z,s*.95)) continue
+      props.add(props.stone,pebbles,x,y+s*.21,z,s*1.58,s,s,yaw,110)
       if (s > 1.1) props.cylinder(x, y + s * .28, z, s * .45, s * .26)
     } else {
       props.add(fronds, frond, x, y + .04, z, s * .61, s * .51, s * .71, rng() * 6.28, 67, false)
@@ -129,10 +119,11 @@ function decorate(ctx: OutdoorContext): OutdoorDetail {
     const p = stream.curve.getPointAt(rng()), d = stream.curve.getTangentAt(rng()), sign = i % 2 === 0 ? -1 : 1
     const x = p.x + d.z * sign * (1.24 + rng() * 2), z = p.z - d.x * sign * (1.24 + rng() * 2)
     const y = height(x, z), s = .48 + rng() * 1.28
-    props.add(props.stone, pebbles, x, y + .12, z, s, s * .6, s * 1.24, rng() * 6.28, 92)
+    const yaw=rng()*6.28
+    if (!overlapsBridge(x,z,s*.68))props.add(props.stone,pebbles,x,y+.12,z,s,s*.6,s*1.24,yaw,92)
   }
   shrine.hall()
-  const clock = { value: 0 }, ripple = water(root, clock)
+  const clock = { value: 0 }, ripple = water(ctx, clock)
   shafts(root, new T.Vector3(...ctx.sky.sun).normalize())
   valleyHaze(root, clock)
   let count = 0, splashes = 0, waterIn = 0, leavesIn = 0, contact = false, inWater = false, name = '', last = -10
@@ -141,7 +132,7 @@ function decorate(ctx: OutdoorContext): OutdoorDetail {
   return {
     update(dt, time, p, v, cam, frame) {
       clock.value = time
-      fires.update(dt, time, cam.position)
+      fires.update(dt, time, cam.position, frame.mode === 'fly' ? cam.position : p)
       const touching = cloth.update(dt, time, p, cam.position, .37)
       shrine.ropeStep(dt, p)
       waterIn -= dt
