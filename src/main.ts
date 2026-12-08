@@ -146,13 +146,33 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       gameplay.visible = true
     }
   })
+  function renderFilm(active: T.PerspectiveCamera, time: number) {
+    const feedback = game.contactFeedback
+    const playing = game.mode === 'play'
+    const strongEffects = playing && !session.settings.reducedFlash
+    const executionGrade = playing && feedback.kind === 'execute' ? Math.max(0, 1 - feedback.age / .16) : 0
+    film.render(
+      scene,
+      active,
+      time,
+      game.mode === 'title' || game.mode === 'opening' ? 0 :
+        Math.max(game.film, executionGrade * .67) * (session.settings.reducedFlash ? .55 : 1),
+      strongEffects ? Math.max(game.pulse, feedback.flash) : 0,
+      strongEffects ? Math.max(game.dodgeSlow / 0.4, executionGrade * .65) : 0,
+      feedback.point,
+      strongEffects ? feedback.rim : 0,
+      strongEffects && feedback.kind === 'parry' ? Math.max(0, 1 - feedback.age / .045) : 0,
+      feedback.direction,
+    )
+  }
   let qa: typeof import('./game/replay') | undefined
   const query = new URL(location.href).searchParams
   const inspectTraveler = import.meta.env.DEV && query.get('qa') === 'traveler'
   const fastReplay = import.meta.env.DEV && query.has('fast') && query.get('qa') === 'acceptance'
   if (inspectTraveler && world) {
     const { installTravelerReview } = await import('./game/traveler-review')
-    installTravelerReview(game, world, ui, film, camera)
+    effects.setReduced(session.settings.reducedFlash)
+    installTravelerReview(game, world, ui, film, camera, renderFilm)
   } else if (import.meta.env.DEV && world && query.has('qa')) {
     qa = await import('./game/replay')
     qa.initReplay(game, ui, film)
@@ -286,7 +306,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
         speed,
         input,
         physics,
-        Math.max(game.film, game.sheathCinema * 0.7, game.finisherFocus * 1.34),
+        Math.max(game.film * motionStrength, game.sheathCinema * 0.7, game.finisherFocus * 1.34 * motionStrength),
         cameraOptions.hitShake > camera.impact ? game.contactFeedback.direction : game.hitDirection,
         cameraOptions,
       )
@@ -352,7 +372,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       game.hero.batch?.sync()
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
-    effects.signals.setReduced(session.settings.reducedFlash)
+    effects.setReduced(session.settings.reducedFlash)
     if (game.mode !== 'play') effects.signals.hideTactical()
     film.cpuSimulation = performance.now() - started
     const backdrop = game.flow.state
@@ -361,17 +381,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       if (game.mode !== 'title' && game.mode !== 'opening')
         enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
       if (gameplay.visible) horizon.apply(game.enemies.map(enemy => enemy.rig.root))
-      film.render(
-        scene,
-        active,
-        frameTime || nowT,
-        game.mode === 'title' || game.mode === 'opening' ? 0 :
-          game.film * (session.settings.reducedFlash ? .55 : 1),
-        game.mode === 'play' && !session.settings.reducedFlash ? Math.max(game.pulse, game.contactFeedback.flash) : 0,
-        game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
-        game.contactFeedback.point,
-        game.mode === 'play' && !session.settings.reducedFlash ? game.contactFeedback.rim : 0,
-      )
+      renderFilm(active, frameTime || nowT)
     } finally {
       horizon.restore()
       enemyVisibility.restore()

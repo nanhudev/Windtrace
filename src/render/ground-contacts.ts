@@ -2,16 +2,19 @@ import * as T from 'three'
 import { clamp } from '../core/config'
 import { groundSun } from './daylight'
 
-type GroundContact = { center: T.Vector3; size: number; opacity: number }
+type GroundContact = { id: number; center: T.Vector3; size: number; opacity: number }
 
 // The staged opening and playable field each keep their own visible cast.
 export class GroundContacts {
-  private readonly shadows = new Map<number, GroundContact>()
+  private readonly shadows: GroundContact[]
   private readonly mesh: T.InstancedMesh
   private readonly opacity: T.InstancedBufferAttribute
   private readonly pose = new T.Object3D()
 
-  constructor(scene: T.Object3D, private capacity: number) {
+  constructor(scene: T.Object3D, capacity: number) {
+    this.shadows = Array.from({ length: capacity }, () => ({
+      id: -1, center: new T.Vector3(), size: 0, opacity: 0,
+    }))
     this.opacity = new T.InstancedBufferAttribute(new Float32Array(capacity), 1)
     const shadowMat = new T.ShaderMaterial({
       uniforms: { ink: { value: new T.Color('#26291f') } },
@@ -51,36 +54,40 @@ export class GroundContacts {
     this.mesh.renderOrder = 1
     scene.add(this.mesh)
   }
+  private slot(id: number) {
+    for (let i = 0; i < this.shadows.length; i++) {
+      if (this.shadows[i].id === id) return this.shadows[i]
+    }
+  }
   set(id: number, p: T.Vector3, ground: number, size: number) {
     if (p.y - ground >= 2.4) {
       this.hide(id)
       return
     }
-    let spot = this.shadows.get(id)
-    if (!spot) {
-      spot = { center: new T.Vector3(), size: 0, opacity: 0 }
-      this.shadows.set(id, spot)
-    }
+    const spot = this.slot(id) ?? this.slot(-1)
+    if (!spot) return
+    spot.id = id
     spot.center.set(p.x, ground + 0.047, p.z)
     const air = clamp(p.y - ground, 0, 2)
     spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
     spot.size = size * (1 + 0.18 * air)
   }
   hide(id: number) {
-    const spot = this.shadows.get(id)
-    if (spot) spot.opacity = 0
+    const spot = this.slot(id)
+    if (spot) { spot.id = -1; spot.opacity = 0 }
   }
   remove(id: number) {
-    this.shadows.delete(id)
+    this.hide(id)
   }
   clear() {
-    this.shadows.clear()
+    for (const spot of this.shadows) { spot.id = -1; spot.opacity = 0 }
   }
   update() {
     let contacts = 0
     this.pose.quaternion.identity()
-    for (const spot of this.shadows.values()) {
-      if (spot.opacity <= 0 || contacts === this.capacity) continue
+    for (let i = 0; i < this.shadows.length; i++) {
+      const spot = this.shadows[i]
+      if (spot.opacity <= 0) continue
       this.pose.position.copy(spot.center)
       this.pose.scale.set(spot.size, 1, spot.size * 0.82)
       this.pose.updateMatrix()

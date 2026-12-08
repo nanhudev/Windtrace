@@ -8,6 +8,24 @@ export async function verifyDuel(page, url) {
   await page.waitForFunction(() => !!window.travelerReview)
   await page.getByRole('button', { name: /防反试炼/ }).click()
 
+  await page.evaluate(() => {
+    const g = window.travelerReview.g
+    const edge = g.hero.tip.clone(), offset = edge.clone()
+    const gap = (p, rig) => {
+      edge.subVectors(rig.tip, rig.base)
+      const t = Math.max(0, Math.min(1, offset.subVectors(p, rig.base).dot(edge) / (edge.lengthSq() || 1)))
+      return offset.copy(rig.base).addScaledVector(edge, t).distanceTo(p)
+    }
+    const samples = window.duelSteelSamples = []
+    const contact = g.playContact.bind(g)
+    g.playContact = (kind, point, direction, foe) => {
+      if (kind === 'parry' && !foe.rangedBeat && !foe.radial && foe.kind !== 'beast') {
+        samples.push({ foe: foe.kind, move: foe.beat.style, defender: gap(point, g.hero), attacker: gap(point, foe.rig) })
+      }
+      return contact(kind, point, direction, foe)
+    }
+  })
+
   const start = await page.evaluate(() => {
     const { g, step, render } = window.travelerReview
     const foe = g.trialEnemy
@@ -22,11 +40,12 @@ export async function verifyDuel(page, url) {
     const stats = document.querySelector('.locale [data-count]')
     const progress = document.createRange()
     progress.selectNodeContents(stats)
-    return { ...init, attacked, elapsed: g.elapsed, progress: stats.textContent, lines: progress.getClientRects().length }
+    return { ...init, attacked, elapsed: g.elapsed, title: document.querySelector('.locale strong').textContent, progress: stats.textContent, lines: progress.getClientRects().length }
   })
   assert.equal(start.distance, 7.5)
   assert.equal(start.carry, 'drawn')
   assert.equal(start.attacked, false)
+  assert.ok(start.title.includes('听风'))
   assert.equal(start.progress, '0 / 3')
   assert.equal(start.lines, 1)
   console.log('Trial entry', JSON.stringify(start))
@@ -188,6 +207,17 @@ export async function verifyDuel(page, url) {
     key('KeyQ', 'keyup')
 
     start()
+    let guardianParries = 0
+    for (const attack of attacks.guardian.slice(0, 2)) {
+      const steelGuardian = ahead('guardian', 1.64)
+      steelGuardian.face = 0
+      steelGuardian.wind(attack)
+      until(() => steelGuardian.flash)
+      press('KeyQ')
+      until(() => g.parries > 0)
+      guardianParries += g.parries
+      start()
+    }
     const guardian = ahead('guardian', 1.64)
     guardian.face = 0
     guardian.wind(attacks.guardian[2])
@@ -251,8 +281,17 @@ export async function verifyDuel(page, url) {
     outsider.wind()
     step(2)
     const altar = { isolated: g.duelArena, boss: boss.alert, outsider: outsider.state, attack: outsider.attackLive }
-    return { guard, danger, dangerFrame, dash, jump, opening, finisher, altar, arrow }
+    return { guard, danger, dangerFrame, dash, jump, opening, finisher, altar, arrow, guardianParries }
   })
+  const samples = await page.evaluate(() => window.duelSteelSamples)
+  for (const kind of ['roamer', 'duelist', 'guardian']) {
+    const contacts = samples.filter(s => s.foe === kind)
+    assert.ok(contacts.length > 0, 'No confirmed bind against ' + kind)
+    const worst = Math.max(...contacts.map(s => Math.max(s.defender, s.attacker)))
+    console.log('Bound steel', kind, JSON.stringify({ samples: contacts.length, maxFlashGap: worst }))
+    assert.ok(worst < .025, 'Clash left the displayed steel: ' + JSON.stringify(contacts))
+  }
+  assert.equal(check.guardianParries, 2)
   const { dangerFrame, ...results } = check
   console.log('World combat checks', JSON.stringify(results))
   assert.equal(check.guard.hp, 100)
@@ -276,14 +315,16 @@ export async function verifyDuel(page, url) {
 
 export async function sampleCombatPerformance(page) {
   await page.setViewportSize({ width: 768, height: 432 })
+  // Measure the normal clock and renderer; the deterministic review intentionally has no animation loop.
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  const practice = page.locator('[data-action="practice"]')
+  await practice.waitFor({ state: 'visible', timeout: 90_000 })
+  // Start the telemetry sample through the menu handler without waiting on extra
+  // compositor frames between scroll, pointer move and click on software GPUs.
+  await practice.dispatchEvent('click')
+  await page.keyboard.press('F3')
+  await page.waitForFunction(() => document.querySelector('#debug')?.textContent.includes('FPS'), null, { timeout: 90_000 })
   const result = await page.evaluate(() => new Promise(resolve => {
-    const check = window.warningCheck
-    check.next = 'done'
-    check.hold = ''
-    check.benchmark = true
-    for (const type of ['keydown', 'keyup']) {
-      document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
-    }
     const canvas = document.querySelector('#game')
     const gl = canvas.getContext('webgl2')
     const info = gl?.getExtension('WEBGL_debug_renderer_info')
@@ -294,7 +335,6 @@ export async function sampleCombatPerformance(page) {
       if (last !== undefined) intervals.push(time - last)
       last = time
       if (time - first < 3500 || (intervals.length < 8 && time - first < 12_000)) return requestAnimationFrame(sample)
-      check.benchmark = false
       const sorted = intervals.sort((a, b) => a - b)
       resolve({
         frames: intervals.length, fps: intervals.length * 1000 / (time - first),
@@ -312,7 +352,7 @@ export async function sampleCombatPerformance(page) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { browser, page } = await launch()
+  const { browser, page } = await launch({ width: 960, height: 540 })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {

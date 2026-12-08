@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Carry } from '../src/actors/carry'
+import { sheathExtension, sheathPhases } from '../src/actors/scabbard'
 import { Sword } from '../src/game/combat'
 import { rootDistance } from '../src/actors/strokes'
 import { IAI_STAGE, TUNE } from '../src/core/config'
@@ -58,4 +59,34 @@ test('sword drive integrates to each authored step across fixed step rates',()=>
     }
     assert.ok(Math.abs(meters-rootDistance(stage,1))<1e-6)
   }
+})
+
+
+test('movement aborts every sheath tick and never unsheathes an exploring traveler', () => {
+  const c = new Carry()
+  for (let tick = 0; tick < Math.ceil(TUNE.carry.sheath / TUNE.step); tick++) {
+    c.reset()
+    c.intent(TUNE.step, false, false, false, false, false, true)
+    assert.equal(c.state, 'sheathed')
+    c.draw('manual')
+    c.advance(1)
+    c.sheath(true)
+    c.advance(tick * TUNE.step)
+    c.intent(TUNE.step, false, false, false, false, false, true)
+    assert.equal(c.state, 'drawing')
+    assert.equal(c.age, 0)
+  }
+})
+
+test('the aligned blade slows, holds outside the mouth and seats on the latch beat', () => {
+  const { align, slide, slow, pause, latch, seat } = sheathPhases
+  assert.equal(sheathExtension(align), 1)
+  assert.equal(sheathExtension(slide), 1)
+  assert.ok(sheathExtension(slow) < .35)
+  assert.ok(Math.abs(sheathExtension(pause) - .012) < 1e-8)
+  assert.equal(sheathExtension(pause), sheathExtension(latch))
+  assert.ok(sheathExtension((latch + seat) / 2) > 0)
+  assert.equal(sheathExtension(seat), 0)
+  for (let i = 1; i <= 120; i++)
+    assert.ok(sheathExtension(i / 120) <= sheathExtension((i - 1) / 120) + 1e-8)
 })

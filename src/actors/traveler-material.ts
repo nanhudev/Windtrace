@@ -92,10 +92,11 @@ travelerCape.onBeforeCompile = shader => {
 // The sword, grip and lacquered sheath have their own modeled profiles. Each
 // finish only needs one albedo and one roughness/metalness swatch in the batch.
 const finishes = {
-  gold:   [0xaa9978, .39, .84],
-  lacquer: [0x202a2d, .30, .05],
-  lining: [0x313735, .65, .04],
-  braid:  [0x3f413e, .78, .00],
+  iron: [0x434449, .43, .88],
+  bronze: [0x827059, .35, .89],
+  lacquer: [0x202527, .28, .06],
+  lining: [0x303137, .63, .04],
+  braid: [0x333435, .77, .01],
 } as const
 export type TravelerFinish = keyof typeof finishes
 const names = Object.keys(finishes) as TravelerFinish[]

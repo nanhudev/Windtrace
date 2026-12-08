@@ -1,5 +1,5 @@
 import { rootDistance } from '../actors/strokes'
-import { Triangle, Vector3 } from 'three'
+import { Line3, Triangle, Vector3 } from 'three'
 import { AIR_IAI_STAGE, IAI_STAGE, TUNE, CHARGED_STAGE, clamp } from '../core/config'
 
 const tri = new Triangle(),
@@ -23,8 +23,9 @@ export function swordContact(
   const lo = Math.min(r, h * 0.42),
     hi = Math.max(lo, h - lo),
     rr = (r + padding) ** 2
-  const inside = (a: Vector3, b: Vector3, c: Vector3) => {
-    tri.set(a, b, c)
+  for (let face = 0; face < 2; face++) {
+    if (face === 0) tri.set(a0, b0, b1)
+    else tri.set(a0, b1, a1)
     for (let j = 0; j <= 5; j++) {
       probe.set(foot.x, foot.y + lo + ((hi - lo) * j) / 5, foot.z)
       tri.closestPointToPoint(probe, nearest)
@@ -33,9 +34,7 @@ export function swordContact(
         return true
       }
     }
-    return false
   }
-  if (inside(a0, b0, b1) || inside(a0, b1, a1)) return true
   // At rest a collapsed triangle needs an explicit segment comparison.
   s0.subVectors(b1, a1)
   const len = s0.lengthSq() || 1
@@ -50,6 +49,48 @@ export function swordContact(
   }
   return false
 }
+type BladeSockets = { base: Vector3; tip: Vector3; prevBase: Vector3; prevTip: Vector3 }
+const defenderEdge = new Line3(), incomingEdge = new Line3()
+const onDefender = new Vector3(), onIncoming = new Vector3()
+
+function edgeGap(defender: BladeSockets, incoming: BladeSockets, t: number) {
+  defenderEdge.start.lerpVectors(defender.prevBase, defender.base, t)
+  defenderEdge.end.lerpVectors(defender.prevTip, defender.tip, t)
+  incomingEdge.start.lerpVectors(incoming.prevBase, incoming.base, t)
+  incomingEdge.end.lerpVectors(incoming.prevTip, incoming.tip, t)
+  return defenderEdge.distanceSqToLine3(incomingEdge, onDefender, onIncoming)
+}
+
+// Called only after a block/deflect is confirmed. The visual origin must follow
+// both blades at the same instant, even when they crossed between physics poses.
+export function bladeClashPoint(out: Vector3, defender: BladeSockets, impactPoint: Vector3, incoming?: BladeSockets) {
+  defenderEdge.set(defender.base, defender.tip).closestPointToPoint(impactPoint, true, out)
+  if (!incoming) return out
+  let time = 1, bestGap = edgeGap(defender, incoming, time)
+  // A posed bind wins over an earlier mathematical crossing: the impact frame
+  // holds the current blade surfaces still while the sparks leave them.
+  if (bestGap <= .018 ** 2) return out.lerpVectors(onDefender, onIncoming, .5)
+  for (let t = .75; t >= 0 && bestGap > 1e-8; t -= .25) {
+    const gap = edgeGap(defender, incoming, t)
+    if (gap < bestGap) { bestGap = gap; time = t }
+  }
+  for (let step = .125; step >= 1 / 128 && bestGap > 1e-8; step *= .5) {
+    const center = time
+    for (let sign = -1; sign <= 1; sign += 2) {
+      const t = center + sign * step
+      if (t < 0 || t > 1) continue
+      const gap = edgeGap(defender, incoming, t)
+      if (gap < bestGap) { bestGap = gap; time = t }
+    }
+  }
+  // Wider misses from the gameplay capsule stay pinned to the defending steel.
+  if (bestGap <= .06 ** 2) {
+    edgeGap(defender, incoming, time)
+    out.lerpVectors(onDefender, onIncoming, .5)
+  }
+  return out
+}
+
 type SwordIntent = {
   sheathed?: boolean
   holdGuard?: boolean

@@ -8,7 +8,9 @@ uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
 uniform float density, mono, vignette, contactAO, nearZ, farZ, impact, cold, meadowSkylight;
 uniform vec2 strikeDirection;
-uniform float strikeRim;
+uniform float strikeRim, airPressure;
+uniform vec2 steelTangent, steelPoint;
+uniform float steelSpan;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -49,7 +51,17 @@ vec3 srgb(vec3 x) {
 }
 
 void main() {
-  vec3 color = smoothEdges(v, texture2D(frame, v).rgb);
+  vec2 source = v;
+  if (airPressure > 0.) {
+    // A thin strip of displaced scene color runs across the meeting blade edges.
+    vec2 delta = (v-steelPoint)/pixel;
+    vec2 normal = vec2(-steelTangent.y, steelTangent.x);
+    float along = dot(delta,steelTangent)/steelSpan;
+    float across = dot(delta,normal)/max(2.,steelSpan*.17);
+    float shear = max(0.,1.-along*along) * max(0.,1.-across*across);
+    source += normal * pixel * (across * shear * airPressure * 2.25);
+  }
+  vec3 color = smoothEdges(source, texture2D(frame, source).rgb);
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
@@ -133,6 +145,7 @@ export class Film {
   cpuSimulation = 0
   private frame = 0
   private lensPoint = new T.Vector3()
+  private lensEnd = new T.Vector3()
   contactAO = true
   vignette = 0.13
   scale = 1
@@ -181,6 +194,10 @@ export class Film {
         cold: { value: 0 },
         strikeDirection: { value: new T.Vector2(.5, .5) },
         strikeRim: { value: 0 },
+        airPressure: { value: 0 },
+        steelTangent: { value: new T.Vector2(1,0) },
+        steelPoint: { value: new T.Vector2() },
+        steelSpan: { value: 1 },
         contactAO: { value: 1 },
         meadowSkylight: { value: 0 },
         nearZ: { value: 0.13 },
@@ -239,6 +256,8 @@ export class Film {
     cold = 0,
     hitCenter?: T.Vector3,
     hitRim = 0,
+    parryRefraction = 0,
+    hitDirection?: T.Vector3,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
@@ -251,12 +270,27 @@ export class Film {
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     u.strikeRim.value = hitRim
-    if (hitCenter && hitRim > 0) {
+    u.airPressure.value = 0
+    if (hitCenter && (hitRim > 0 || parryRefraction > 0)) {
       const point = this.lensPoint.copy(hitCenter).project(cam)
       const visible = point.z > -1 && point.z < 1
       const x = visible ? clamp(point.x * .5 + .5, .08, .92) : .5
       const y = visible ? clamp(point.y * .5 + .5, .08, .92) : .5
       u.strikeDirection.value.set(x, y)
+      if (visible && parryRefraction > 0 && !this.blur) {
+        u.steelPoint.value.set(point.x*.5+.5, point.y*.5+.5)
+        const dx = this.target.width * .5, dy = this.target.height * .5
+        const tangent: T.Vector2 = u.steelTangent.value
+        if (hitDirection) {
+          const end = this.lensEnd.copy(hitCenter).addScaledVector(hitDirection,.38).project(cam)
+          tangent.set((end.x-point.x)*dx, (end.y-point.y)*dy)
+        } else tangent.set(0,0)
+        const span = tangent.length()
+        if (span < .01) tangent.set(1,0)
+        else tangent.multiplyScalar(1/span)
+        u.steelSpan.value = clamp(span, 6, 42)
+        u.airPressure.value = clamp(parryRefraction, 0, 1)
+      }
     }
     r.info.reset()
     const measure = this.profile && ++this.frame % 8 === 0

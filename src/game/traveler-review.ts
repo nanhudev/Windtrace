@@ -6,8 +6,9 @@ import type { Interface } from '../ui/interface'
 import type { ChaseCamera } from '../render/camera'
 import { TUNE } from '../core/config'
 
-// Explicit development URL only. The same Run.tick, Rapier world, GLBs and film pass power all shots.
-export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,chase:ChaseCamera){
+// Explicit development URL only. The same fixed-step simulation, procedural rigs and film pass power all shots.
+export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,chase:ChaseCamera,
+  renderFilm: (camera: PerspectiveCamera, time: number) => void){
   const camera=new PerspectiveCamera(44,innerWidth/innerHeight,.10,TUNE.camera.far),target=new Vector3()
   const step=(n:number)=>{for(let i=0;i<n;i++)g.tick(TUNE.step)}
   const render=(view: string | PerspectiveCamera='play')=>{
@@ -23,7 +24,7 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     world.update(g.worldTime,p,g.physics.vel.length(),active)
     g.hero.batch?.sync()
     for(const enemy of g.enemies)enemy.rig.batch?.sync()
-    ui.update(1/60,active);film.render(world.scene,active,g.elapsed,g.film,g.pulse,g.dodgeSlow / .4)
+    ui.update(1/60,active);renderFilm(active,g.elapsed)
 
   }
   Object.assign(window,{travelerReview:{g,step,render,film}})
