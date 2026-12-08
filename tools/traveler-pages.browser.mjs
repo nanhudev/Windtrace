@@ -19,7 +19,7 @@ while (true) {
   await delay(1500)
 }
 
-const { browser, page } = await launch({ width, height })
+const { browser, page } = await launch({ width: 800, height: 500 })
 const errors = [], failed = [], assets = new Set()
 page.on('pageerror', error => errors.push(error.message))
 page.on('console', message => {
@@ -31,11 +31,14 @@ page.on('response', response => {
   if (response.status() >= 400) failed.push([response.status(), resource.pathname])
   if (resource.pathname.endsWith('.glb')) assets.add(resource.pathname)
 })
-const debug = page.locator('#debug')
 const state = async pattern => {
-  await page.waitForFunction(source => new RegExp(source).test(document.querySelector('#debug').innerText),
-    pattern.source, { polling: 'raf', timeout: 105_000 })
-  return debug.innerText()
+  const found = await page.waitForFunction(source => {
+    const text = document.querySelector('#debug').innerText
+    return new RegExp(source).test(text) && text
+  }, pattern.source, { polling: 'raf', timeout: 105_000 })
+  const snapshot = await found.jsonValue()
+  await found.dispose()
+  return snapshot
 }
 
 try {
@@ -47,13 +50,16 @@ try {
   await state(/\bsheathed\b/)
   await page.keyboard.down('s')
   await delay(1500)
-  await page.mouse.click(Math.round(width / 2), Math.round(height / 2))
+  await page.locator('#game').click()
   const drawn = await state(/\b(drawing|drawn)\b/)
   const returnDuringRun = await state(/\bsheathed\b/)
   await page.keyboard.up('s')
   await page.keyboard.press('q')
   const guard = await state(/防反 [1-9]\d* \/ 210 ms/)
   await page.keyboard.press('F3')
+
+  await page.setViewportSize({ width, height })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 
   // Observe the real render cadence while normal mouse and keyboard input remains active.
   const sample = page.evaluate(() => new Promise(resolve => {
