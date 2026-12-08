@@ -2,8 +2,10 @@ import * as T from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { Carry } from './carry'
 import { Scabbard } from './scabbard'
-import { loadTravelerWeapon } from './weapon-model'
+import { buildTravelerWeapon } from './weapon-model'
 import { ActorBatch } from '../render/actor-batch'
+import { TravelerBatch } from './traveler-batch'
+import { buildTraveler, travelerBladeTip } from './traveler-procedural' 
 import { daylight } from '../render/daylight'
 import { clamp } from '../core/config'
 import { Spring, SwordMotion } from './sword-motion'
@@ -31,17 +33,12 @@ export async function loadActors() {
   const directory = import.meta.env.BASE_URL + 'assets/'
   const stamp = '?v=' + import.meta.env.VITE_ACTOR_STAMP
   const kinds: Kind[] = ['roamer', 'beast', 'guardian', 'duelist']
-  const [, weapon] = await Promise.all([
-    Promise.all(kinds.map(async kind => {
-      library.set(kind, await loader.loadAsync(directory + kind + '.glb' + stamp))
-    })),
-    loader.loadAsync(directory + 'traveler.glb' + stamp).then(traveler => {
-      library.set('traveler', traveler)
-      return loadTravelerWeapon(traveler.scene.getObjectByName('BladeTip')!.position.z)
-    }),
-  ])
-  katana = weapon.katana
-  saya = weapon.saya
+  const weapon=buildTravelerWeapon(travelerBladeTip[2])
+  katana=weapon.katana
+  saya=weapon.saya
+  await Promise.all(kinds.map(async kind=>{
+    library.set(kind,await loader.loadAsync(directory+kind+'.glb'+stamp))
+  }))
 }
 const V = () => new T.Vector3()
 const still = V()
@@ -106,7 +103,8 @@ export class Rig {
   readonly motion = new SwordMotion()
   traveler?: TravelerPose
   readonly poseHistory: PoseHistory
-  readonly batch: ActorBatch
+  readonly batch: ActorBatch | TravelerBatch
+  private travelerLook?: Pick<ReturnType<typeof buildTraveler>, 'eyes' | 'eyeGlow'>
   private enemyMotion?: EnemyMotion
   private enemyHit = { value: 0 }
   private runeLights: { material: T.MeshStandardMaterial; base: number }[] = []
@@ -143,9 +141,11 @@ export class Rig {
   private initialized = false
   lastPose: Pose = 'idle'
   constructor(public kind: Kind) {
-    const f = library.get(kind)!
+    const avatar=kind==='traveler'?buildTraveler():undefined
+    const f=avatar??library.get(kind)!
     const materials = new Map<T.Material, T.Material>()
-    this.model = f.scene.clone(true)
+    this.model=avatar?avatar.scene:f.scene.clone(true)
+    this.travelerLook=avatar
     this.root.add(this.model)
     if (kind === 'traveler') {
       this.model.getObjectByName('Weapon')!.add(katana.clone(true))
@@ -156,8 +156,7 @@ export class Rig {
       if (o instanceof T.Mesh) {
         if (o.name.startsWith('BandageTail') && o.morphTargetInfluences)
           this.bandages.push(o.morphTargetInfluences)
-        const prop = o.parent?.name === 'TravelerKatana' || o.parent?.name === 'TravelerSaya'
-        const light = o.name === 'ChippedSteel' ? 'steel' : prop ? 'surface' : 'actor'
+        const light = o.name === 'ChippedSteel' ? 'steel' : 'surface'
         const finish = (original: T.Material) => {
           if (!(original instanceof T.MeshStandardMaterial)) return original
           if (kind === 'traveler') {
@@ -248,7 +247,7 @@ export class Rig {
       this.model.traverse((node) => { if (node.name) joints.push(node) })
       this.poseHistory = new PoseHistory(joints)
     }
-    this.batch = new ActorBatch(this.root, this.model)
+    this.batch = avatar ? new TravelerBatch(this.root,this.model) : new ActorBatch(this.root, this.model)
   }
   update(
     dt: number,
@@ -282,6 +281,11 @@ export class Rig {
       this.impactPitch.step(0, dt), this.impactRoll.step(0, dt),
     )
     this.clothTies(speed)
+    const view=this.travelerLook!
+    const blink=(this.clock+.22*Math.sin(this.clock*.72))%4.3
+    view.eyes.scale.y=1-.95*Math.max(0,1-Math.abs(blink-.17)/.075)
+    view.eyeGlow.value=pose==='guard'?.93+Math.abs(this.motion.wrist.value)*.34:
+      pose==='cut'?.76+.30*Math.sin(Math.PI*phase):.68
     this.sampleBlade()
   }
   private clothTies(speed: number) {

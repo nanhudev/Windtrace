@@ -5,6 +5,9 @@ import { launch,url } from './browser.mjs'
 const dir=process.env.WINDTRACE_TRAVELER_QA_DIR || 'QA/traveler'
 await mkdir(dir,{recursive:true})
 const {browser,page}=await launch({width:1068,height:650})
+const inProcess=process.env.WINDTRACE_QA_MIDDLEWARE==='1'
+const vite=inProcess?await import('./traveler-qa-vite.mjs').then(({mountReview})=>mountReview(page,url)):undefined
+await page.addInitScript(()=>localStorage.setItem('windtrace.opening.seen.v1','1'))
 const errors=[],cases=[]
 page.on('pageerror',e=>errors.push(e.message))
 page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
@@ -30,9 +33,12 @@ try{
   check('Independent katana and fitted saya meshes attach to the live rig',mounts.blade&&mounts.saya,mounts)
   await frame('back','01-exploration')
   await page.keyboard.down('w')
-  const approach=await evaluate(()=>{
+  const approach=await evaluate(async()=>{
     const {g,step}=travelerReview
     const arm=g.hero.nodes.ArmR.quaternion.clone(),hem=g.hero.nodes.CapeOuter.geometry.attributes.position
+    const {travelerPanels}=await import('/src/actors/traveler-procedural.ts')
+    const [columns,rows]=travelerPanels.cape
+    const width=columns+1
     const rest=Array.from(hem.array)
     let armSwing=0,flight=0,diff=0,pin=0,plantedTicks=0
     const toes=['FootR','FootL'].map(name=>g.hero.nodes[name])
@@ -41,7 +47,7 @@ try{
     for(let i=0;i<139;i++){
       step(1);armSwing=Math.max(armSwing,arm.angleTo(g.hero.nodes.ArmR.quaternion))
       if(i%6===0){g.hero.traveler.fabric.present()
-        for(let k=0;k<hem.count;k++){const o=k*3,d=Math.hypot(hem.getX(k)-rest[o],hem.getY(k)-rest[o+1],hem.getZ(k)-rest[o+2]);if(k<65)pin=Math.max(pin,d);else if(k>26*65)diff=Math.max(diff,d)}}
+        for(let k=0;k<hem.count;k++){const o=k*3,d=Math.hypot(hem.getX(k)-rest[o],hem.getY(k)-rest[o+1],hem.getZ(k)-rest[o+2]);if(k<width)pin=Math.max(pin,d);else if(k>(rows-2)*width)diff=Math.max(diff,d)}}
       if(g.hero.carry.state!=='sheathed')flight++
       let planted=false
       for(let bit=0;bit<toes.length;bit++){
@@ -106,13 +112,15 @@ try{
     return {minBody,worst,axisError,dockLength,clearance,handError,freeHand,samples,events:g.events.slice(-5),seated:g.hero.carry.state}
   },{frames:Math.ceil(config.sheath/config.step)+2})
   check('Body clearance, single-axis insertion and seated guard',log.sheath.minBody>.99&&log.sheath.axisError<.0001&&log.sheath.dockLength>=28&&log.sheath.clearance>=0&&log.sheath.handError<.055&&log.sheath.freeHand<.13&&log.sheath.seated==='sheathed',log.sheath)
-  const cuts=await evaluate(()=>{
+  const cuts=await evaluate(async()=>{
     const {g,step}=travelerReview
     g.start(817);step(2)
     const n=g.hero.nodes
     const marker=n.CapeOuter.geometry.attributes.position
     const at=(array,index)=>[array[3*index],array[3*index+1],array[3*index+2]]
-    const hem=27*65+32
+    const {travelerPanels}=await import('/src/actors/traveler-procedural.ts')
+    const [columns,rows]=travelerPanels.cape
+    const hem=(rows-1)*(columns+1)+Math.floor(columns/2)
     const take=()=>{g.hero.traveler.fabric.present();return at(marker.array,hem)}
     const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]))
     let peak=0,maxRotationStep=0
@@ -164,4 +172,4 @@ try{
   await writeFile(dir+'/checks.json',JSON.stringify(result,null,2))
   for(const c of cases)console.log(c.pass?'PASS':'FAIL',c.name,JSON.stringify(c.detail))
   assert.equal(result.passed,result.total)
-} finally {await browser.close()}
+} finally {await browser.close();await vite?.close()}

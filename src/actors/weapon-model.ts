@@ -2,21 +2,15 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
   Color,
-  DoubleSide,
   Group,
-  LinearFilter,
-  LinearMipmapLinearFilter,
   Mesh,
   MeshPhysicalMaterial,
-  MeshStandardMaterial,
-  RepeatWrapping,
-  SRGBColorSpace,
-  TextureLoader,
   type Material,
   type MeshPhysicalMaterialParameters,
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { lacquerMaps, steelMaps, wrapMaps, type WeaponMaps } from './weapon-textures'
+import { steelMaps, type WeaponMaps } from './weapon-textures'
+import { tailorUV, travelerSurface, type TravelerFinish } from './traveler-material'
 
 type Position = [number, number, number]
 type Point = [number, number, number, number, number]
@@ -104,23 +98,18 @@ function finish(name: string, maps: WeaponMaps, normal: number, options: MeshPhy
   return material
 }
 
-function fittingMaterial(name: string, color: string, maps: WeaponMaps, roughness: number, metalness: number, relief: number) {
-  const material = new MeshStandardMaterial({
-    name, color, map: maps.base, roughness, metalness, roughnessMap: maps.orm,
-    metalnessMap: maps.orm, normalMap: maps.normal, aoMap: maps.orm, aoMapIntensity: 0.65,
-    side: DoubleSide,
-  })
-  material.normalScale.setScalar(relief)
-  return material
-}
-
 function addPart(
   root: Group,
   name: string,
   geometry: BufferGeometry,
   material: Material,
   shapes: { name: string; mesh: BufferGeometry }[] = [],
+  finish?: TravelerFinish,
 ) {
+  if (finish) {
+    const uv=geometry.attributes.uv
+    for(let i=0;i<uv.count;i++) uv.setXY(i,...tailorUV(finish,uv.getX(i),uv.getY(i)))
+  }
   if (shapes.length) {
     geometry.morphAttributes.position = shapes.map(({ name, mesh }) => {
       mesh.attributes.position.name = name
@@ -156,7 +145,7 @@ function katanaBlade(tip: number) {
   ]
   const start = 0.153
   const samples = [...new Set([
-    ...Array.from({ length: 57 }, (_, i) => i / 56),
+    ...Array.from({ length: 27 }, (_, i) => i / 26),
     ...contour.map(row => row[0]),
     ...chips.flatMap(chip => [chip.at - chip.before, chip.at - chip.before * 0.39,
       chip.at, chip.at + chip.after * 0.29, chip.at + chip.after]),
@@ -199,7 +188,7 @@ function gripWrap() {
   const pieces = []
   for (let i = 0; i < 7; i++) {
     for (const direction of [-1, 1]) {
-      const rows = [0, 0.22, 0.5, 0.78, 1].map(v =>
+      const rows = [0, 0.5, 1].map(v =>
         Array.from({ length: segments + 1 }, (_, j) => {
           const angle = tau * (j % segments) / segments
           const raised = 0.00105 * (1 + direction * Math.sin(angle) * (-1) ** i)
@@ -238,60 +227,49 @@ function ribbon(short: boolean, lift: number, curl: number) {
   }))
 }
 
-export function buildTravelerWeapon(tip: number, ironMaps: WeaponMaps, leather: WeaponMaps) {
+export function buildTravelerWeapon(tip: number) {
   const sword = new Group()
   sword.name = 'TravelerKatana'
   const steelTexture = steelMaps(chips)
   const steel = finish('Directional steel and temper line', steelTexture, 0.41, {
+    metalness: .88,
     emissive: new Color(0.010, 0.072, 0.066),
     emissiveMap: steelTexture.emissive,
     anisotropy: 0.24,
     anisotropyRotation: Math.PI / 2,
   })
-  const iron = fittingMaterial('Blackened guard iron', '#727171', ironMaps, 0.46, 1, 0.26)
-  const fittings = fittingMaterial('Oxidized dark bronze', '#8c8070', ironMaps, 0.37, 1, 0.26)
-  const grip = fittingMaterial('Grip backing', '#252728', leather, 0.86, 0, 0.62)
-  const textile = wrapMaps()
-  const braid = finish('Soot-dark grip wrap', textile, 0.65)
-  braid.color.setRGB(0.17, 0.19, 0.20)
-  const bandage = finish('Worn bandage linen', textile, 0.78, { side: DoubleSide })
+  const fittings=travelerSurface()
 
   addPart(sword, 'ChippedSteel', katanaBlade(tip), steel)
   addPart(sword, 'Guard', fitting([
     [0.108, 0.061, 0.035], [0.111, 0.070, 0.041], [0.115, 0.073, 0.042],
     [0.121, 0.073, 0.042], [0.126, 0.067, 0.039], [seat, 0.058, 0.033],
-  ]), iron)
+  ]), fittings, [], 'gold')
   addPart(sword, 'CollarAndPommel', mergeGeometries([
     fitting([[seat, 0.035, 0.013], [0.134, 0.037, 0.014], [0.173, 0.035, 0.012],
       [0.193, 0.033, 0.010], [0.197, 0.032, 0.009]]),
     fitting([[-0.227, 0.026, 0.016], [-0.223, 0.031, 0.0195],
       [-0.216, 0.0325, 0.020], [-0.210, 0.033, 0.021]]),
-  ]), fittings)
+  ]), fittings, [], 'gold')
   addPart(sword, 'Grip', fitting([
     [-0.216, 0.029, 0.0185], [-0.204, 0.030, 0.019], [-0.095, 0.029, 0.0185],
     [0.043, 0.030, 0.019], [0.095, 0.032, 0.020], [0.109, 0.029, 0.0185],
-  ]), grip)
-  addPart(sword, 'Braid', gripWrap(), braid)
+  ]), fittings, [], 'lining')
+  addPart(sword, 'Braid', gripWrap(), fittings, [], 'braid')
   const knotSections: Section[] = [
     [0.052, 0.030, 0.019], [0.055, 0.034, 0.022], [0.064, 0.038, 0.025, 0.002],
     [0.075, 0.036, 0.024, 0.003], [0.084, 0.031, 0.020],
   ]
   const knotRows = knotSections.map((row, i) => roundRow(row, i / 4))
-  addPart(sword, 'BandageKnot', grid(knotRows, false, true), bandage)
+  addPart(sword, 'BandageKnot', grid(knotRows, false, true), fittings, [], 'linen')
   for (const short of [false, true]) {
-    addPart(sword, short ? 'BandageTailShort' : 'BandageTailLong', ribbon(short, 0, 0), bandage, [
+    addPart(sword, short ? 'BandageTailShort' : 'BandageTailLong', ribbon(short, 0, 0), fittings, [
       { name: 'Lift', mesh: ribbon(short, 1, 0) },
       { name: 'Curl', mesh: ribbon(short, 0, 1) },
-    ])
+    ], 'linen')
   }
   const saya = new Group()
   saya.name = 'TravelerSaya'
-  const lacquer = finish('Weathered charcoal lacquer', lacquerMaps(), 0.43, {
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.31,
-  })
-  const rim = fittingMaterial('Patinated iron binding', '#777372', ironMaps, 0.41, 1, 0.26)
-  const lining = fittingMaterial('Wooden bore', '#272522', leather, 0.89, 0, 0.62)
   // The bore widens towards the mouth to clear the curve along the entire slide.
   const stations: Section[] = [
     [0, 0.056, 0.0187, 0.019], [0.006, 0.0555, 0.0186, 0.019],
@@ -301,7 +279,7 @@ export function buildTravelerWeapon(tip: number, ironMaps: WeaponMaps, leather: 
     [1.429, 0.027, 0.0122, 0.049], [1.467, 0.021, 0.0112, 0.054],
     [1.483, 0.017, 0.0095, 0.056], [1.511, 0.0085, 0.0067, 0.064],
   ]
-  const depthScale = (tip - seat + 0.049) / 1.52
+  const depthScale = (tip - seat + 0.026) / 1.52
   const toSaya = ([x, y, z]: Position): Position => [x, mouth - z * depthScale, y]
   const bore = stations.map(([z, rx, ry, x]) =>
     roundRow([z, rx + 0.0017, ry + 0.0014, x], z / 1.52, toSaya))
@@ -310,31 +288,12 @@ export function buildTravelerWeapon(tip: number, ironMaps: WeaponMaps, leather: 
     return roundRow([z, rx + 0.0042 + metalLip, ry + 0.004 + metalLip, x], z / 1.52, toSaya)
   })
   const heel = roundRow([1.520, 0.0065, 0.0049, 0.064], 1, toSaya)
-  addPart(saya, 'SayaShell', grid(shell.slice(2, -2), false, true), lacquer)
-  addPart(saya, 'SayaLiner', mergeGeometries([grid(bore, true, true), cap(bore.at(-1)!, true)]), lining)
+  addPart(saya, 'SayaShell', grid(shell.slice(2, -2), false, true), fittings, [], 'lacquer')
+  addPart(saya, 'SayaLiner', mergeGeometries([grid(bore, true, true), cap(bore.at(-1)!, true)]), fittings, [], 'lining')
   addPart(saya, 'SayaFittings', mergeGeometries([
     grid([bore[0], ...shell.slice(0, 3)], false, true),
     grid([...shell.slice(-3), heel], false, true),
     cap(heel),
-  ]), rim)
+  ]), fittings, [], 'gold')
   return { katana: sword, saya }
-}
-
-export async function loadTravelerWeapon(tip: number) {
-  const loader = new TextureLoader()
-  const assets = import.meta.env.BASE_URL + 'assets/'
-  async function loadMaps(kind: 'iron' | 'leather'): Promise<WeaponMaps> {
-    const [base, normal, orm] = await Promise.all(['base', 'normal', 'orm'].map(async (channel) => {
-      const map = await loader.loadAsync(assets + kind + '-' + channel + '.png')
-      map.flipY = false
-      map.wrapS = map.wrapT = RepeatWrapping
-      map.magFilter = LinearFilter
-      map.minFilter = LinearMipmapLinearFilter
-      if (channel === 'base') map.colorSpace = SRGBColorSpace
-      return map
-    }))
-    return { base, normal, orm }
-  }
-  const [iron, leather] = await Promise.all([loadMaps('iron'), loadMaps('leather')])
-  return buildTravelerWeapon(tip, iron, leather)
 }

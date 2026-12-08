@@ -2,6 +2,7 @@ import { Matrix4, Object3D, Quaternion, Vector3 } from 'three'
 import { clamp } from '../core/config'
 import { Carry } from './carry'
 import { solveLimb } from './limbs'
+import { height } from '../world/terrain'
 
 const v = () => new Vector3(),
   q = () => new Quaternion()
@@ -144,6 +145,43 @@ export class Scabbard {
     this.root.getWorldQuaternion(inverse).invert()
     object.getWorldQuaternion(orientation).premultiply(inverse)
   }
+  private ground: (at: Vector3) => number = at => height(at.x,at.z)
+  private sayaWorld = q()
+  private sayaParent = q()
+  private mountTilt = q()
+  private sayaAxis = v()
+  private desiredAxis = v()
+  private pivot = v()
+  private trail = v()
+
+  setGround(sample: (at:Vector3)=>number) { this.ground=sample }
+
+  private clearTerrain(sheath: Object3D) {
+    const mount=sheath.parent!
+    const scale=this.root.scale.x
+    const length=(this.length-guardZ+.026)*scale
+    const pivot=sheath.localToWorld(this.pivot.set(0,mouthY,0))
+    const rotation=sheath.getWorldQuaternion(this.sayaWorld)
+    const axis=this.sayaAxis.copy(axisY).applyQuaternion(rotation)
+    const heading=this.trail.set(axis.x,0,axis.z).normalize()
+    let pitch=axis.y
+    for(let i=0;i<2;i++) {
+      const horizontal=Math.sqrt(1-pitch*pitch)
+      for (const fraction of [.58,.81,1]) {
+        const distance=length*fraction
+        const sample=this.desiredAxis.copy(pivot).addScaledVector(heading,-distance*horizontal)
+        const ground=this.ground(sample)
+        pitch=Math.min(pitch,clamp((pivot.y-ground-.185)/distance,-.32,.92))
+      }
+    }
+    if (pitch>=axis.y-1e-5) return
+    const desired=this.desiredAxis.copy(heading).multiplyScalar(Math.sqrt(1-pitch*pitch))
+    desired.y=pitch
+    rotation.premultiply(this.mountTilt.setFromUnitVectors(axis,desired))
+    sheath.quaternion.copy(mount.getWorldQuaternion(this.sayaParent).invert().multiply(rotation))
+    sheath.position.copy(mount.worldToLocal(pivot).sub(this.trail.copy(axisY).multiplyScalar(mouthY).applyQuaternion(sheath.quaternion)))
+  }
+
   private setPull(value: number) {
     this.pull = value
     const sheath = this.n.Sheath
@@ -182,6 +220,7 @@ export class Scabbard {
       R.set(-.13-.645*value, .48-.34*value, .87-.255*value).normalize()
       sheath.quaternion.setFromUnitVectors(axisY, R)
     }
+    if(this.n.TsukaRear) this.clearTerrain(sheath)
     sheath.updateWorldMatrix(true, false)
     this.mouth.set(0, mouthY, 0)
     sheath.localToWorld(this.mouth)

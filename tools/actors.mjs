@@ -1,5 +1,4 @@
-import { brocadeMaps } from './brocade.mjs'
-import { makeTraveler, roundActorLoft, roundMask, softenActor } from './traveler.mjs'
+import { roundActorLoft, roundMask, softenActor } from './traveler.mjs'
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
 fs.mkdirSync('public/assets', { recursive: true })
@@ -722,7 +721,6 @@ function humanoid(kind) {
   m.save('public/assets/' + kind + '.glb')
 }
 for (const k of Object.keys(palettes)) humanoid(k)
-makeTraveler([0.064, 0, 1.7], await brocadeMaps())
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),

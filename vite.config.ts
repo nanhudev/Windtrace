@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { build, defineConfig, type Plugin, type ResolvedConfig } from 'vite'
 import { qaCapture } from './tools/qa-plugin.mjs'
 const actors=createHash('sha256')
-for(const name of ['traveler','roamer','guardian','duelist','beast'])
+for(const name of ['roamer','guardian','duelist','beast'])
   actors.update(readFileSync(new URL('./public/assets/'+name+'.glb',import.meta.url)))
 function mapPreview(): Plugin {
   let config: ResolvedConfig

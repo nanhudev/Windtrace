@@ -1,5 +1,8 @@
 import { BufferAttribute, DynamicDrawUsage, Matrix4, Mesh, Object3D, Vector3 } from 'three'
 import { clamp } from '../core/config'
+import { meadowWind } from '../world/clouds'
+import { CapeClearance } from './cape-clearance'
+import { travelerPanels } from './traveler-procedural' 
 
 type Nodes = Record<string, Object3D>
 type Link = { a: number; b: number; length: number; stiffness: number }
@@ -96,6 +99,7 @@ class FabricPanel {
   private sample: { i: number; s: number; t: number }[] = []
   private offsets: Vector3[] = []
   private body = Array.from({ length: 7 }, () => new Capsule())
+  private upperArms=[new Capsule(),new Capsule()]
   private saya = sayaClothEnvelope.map(() => new Capsule())
   private floorNormal = v()
   private floor = -Infinity
@@ -108,6 +112,7 @@ class FabricPanel {
     private cols: number,
     private rows: number,
     private kind: ClothKind,
+    private back?: CapeClearance,
   ) {
     for (const [index, mesh] of meshes.entries()) {
       mesh.geometry = mesh.geometry.clone()
@@ -182,7 +187,14 @@ class FabricPanel {
     shinL.prepare(0.082)
     endpoint('Head', neck.a, 0, 0.075, -0.050)
     endpoint('Head', neck.b, 0, 0.270, -0.065)
-    neck.prepare(0.182)
+    neck.prepare(0.165)
+    this.back?.updateFrames()
+    if(this.kind==='collar') for(const [index,side] of ['R','L'].entries()){
+      const arm=this.upperArms[index]
+      endpoint('Arm'+side,arm.a)
+      endpoint('Arm'+side,arm.b,0,-.15)
+      arm.prepare(.098)
+    }
     for (const [i, [a, b, radius]] of sayaClothEnvelope.entries()) {
       const c = this.saya[i]
       endpoint('Sheath', c.a, ...a)
@@ -197,9 +209,11 @@ class FabricPanel {
   private project(p: Vector3, margin: number) {
     if (this.kind === 'mantle') for (const c of this.body) c.project(p, margin)
     else if (this.kind === 'scarf') this.body[5].project(p, margin)
+    else for(const arm of this.upperArms)arm.project(p,.008)
     for (const c of this.saya) c.tuckUnder(p, margin)
     const depth = this.floor - this.floorNormal.dot(p)
     if (depth > 0) p.addScaledVector(this.floorNormal, depth / this.floorNormal.lengthSq())
+    this.back?.project(p)
   }
 
   step(
@@ -242,8 +256,8 @@ class FabricPanel {
       const back = scarf ? 1 : clamp(0.66 - rest.z, 0.23, 1)
       target.copy(rest)
       target.x += (0.065 * windX + 0.023 * gust + 0.18 * turn + 0.21 * stroke) * free * (1 - death)
-      target.z += (-run * (scarf ? 0.55 : 0.82) * back + 0.046 * windZ - 0.053 * gust * run) * free
-      target.y += (run * (scarf ? 0.31 : 0.35) * back + 0.11 * landing - 0.014 * clamp(vertical, -7, 7)) * free
+      target.z += (-run * (scarf ? 0.80 : 0.82) * back + 0.046 * windZ - 0.053 * gust * run) * free
+      target.y += (run * (scarf ? 0.40 : 0.35) * back + 0.11 * landing - 0.014 * clamp(vertical, -7, 7)) * free
       if (this.kind === 'mantle') {
         target.x += Math.sign(rest.x) * 0.38 * stepGust * free
         target.y += 0.28 * stepGust * free
@@ -293,7 +307,7 @@ class FabricPanel {
       if (k >= span) {
         this.project(point, 0.036)
         this.project(point, 0.036)
-      }
+      } else this.back?.project(point)
       for (const f of this.surfaces) f.position.setXYZ(
         k,
         point.x + f.bind[o] - bind[o],
@@ -324,16 +338,18 @@ class FabricPanel {
 
 export class TravelerFabric {
   private panels: FabricPanel[]
+  private clearance: CapeClearance
   private accumulator = 0
   private time = 0
   private settling = false
 
   constructor(private nodes: Nodes) {
     const n = nodes
+    this.clearance=new CapeClearance(n.Cape,n.Scarf,[n.CapeOuter as Mesh,n.ShoulderMantle as Mesh])
     this.panels = [
-      new FabricPanel(n.Cape, [n.CapeOuter as Mesh, n.CapeLining as Mesh], 16, 7, 64, 28, 'mantle'),
-      new FabricPanel(n.Cape, [n.ShoulderMantle as Mesh], 13, 7, 52, 14, 'collar'),
-      new FabricPanel(n.Scarf, [n.ScarfSilk as Mesh], 2, 12, 8, 36, 'scarf'),
+      new FabricPanel(n.Cape,[n.CapeOuter as Mesh,n.CapeLining as Mesh],15,7,...travelerPanels.cape,'mantle'),
+      new FabricPanel(n.Cape,[n.ShoulderMantle as Mesh],12,6,...travelerPanels.mantle,'collar'),
+      new FabricPanel(n.Scarf,[n.ScarfSilk as Mesh],2,9,...travelerPanels.scarf,'scarf',this.clearance),
     ]
   }
 
@@ -347,7 +363,7 @@ export class TravelerFabric {
     while (this.accumulator + 1e-9 >= fixed) {
       this.accumulator -= fixed
       const field = 0.62 + 0.34 * Math.sin(x * 0.063 + z * 0.083 + this.time * 0.41)
-      const angle = 0.93 + this.time * 0.09 - yaw
+      const angle = Math.atan2(meadowWind.x,meadowWind.y) - yaw + .09*Math.sin(this.time*1.2)
       for (const panel of this.panels) panel.step(
         this.nodes, this.time, speed, clamp(turn, -1.5, 1.5), vertical, land, stroke,
         Math.sin(angle) * field, Math.cos(angle) * field, death, stepGust,
@@ -358,7 +374,11 @@ export class TravelerFabric {
   present() {
     this.nodes.Root.updateWorldMatrix(true, true)
     const alpha = clamp(this.accumulator / fixed, 0, 1)
-    for (const panel of this.panels) panel.present(this.nodes, alpha, this.settling)
+    const [cape,shoulders,scarf]=this.panels
+    cape.present(this.nodes,alpha,this.settling)
+    shoulders.present(this.nodes,alpha,this.settling)
+    this.clearance.updateSurface()
+    scarf.present(this.nodes,alpha,this.settling)
   }
 
   reset() {
