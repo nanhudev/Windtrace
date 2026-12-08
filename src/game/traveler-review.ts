@@ -10,12 +10,12 @@ import { TUNE } from '../core/config'
 export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,chase:ChaseCamera){
   const camera=new PerspectiveCamera(44,innerWidth/innerHeight,.10,320),target=new Vector3()
   const step=(n:number)=>{for(let i=0;i<n;i++)g.tick(TUNE.step)}
-  const render=(view='play')=>{
+  const render=(view: string | PerspectiveCamera='play')=>{
     const p=g.physics.pos
     g.hero.traveler!.fabric.present()
-    const active=view==='play'?chase.camera:camera
+    const active=typeof view==='string'?(view==='play'?chase.camera:camera):view
     if(view==='play')chase.update(1/60,p,g.physics.vel.length(),g.input,g.physics,g.film,g.hitDirection,{ drawn: g.hero.carry.state === 'drawn', target: g.cameraTarget, locked: !!g.lock.target })
-    else {
+    else if(typeof view==='string') {
       const local=view==='front'?[-1.62,1.38,3.24]:view==='sword'?[-2.85,1.63,2.39]:[1.58,1.62,-2.95]
       g.hero.root.localToWorld(camera.position.set(local[0],local[1],local[2]))
       target.copy(p);target.y+=1.04;camera.lookAt(target);camera.updateMatrixWorld()

@@ -6,7 +6,8 @@ import { mountReview } from './traveler-qa-vite.mjs'
 const dir=process.env.WINDTRACE_TRAVELER_QA_DIR || 'QA/procedural-traveler'
 await mkdir(dir,{recursive:true})
 const origin=process.env.WINDTRACE_URL || 'http://127.0.0.1:4187'
-const {browser,page}=await launch({width:1200,height:760})
+const artOnly=process.env.WINDTRACE_TRAVELER_ART_ONLY==='1'
+const {browser,page}=await launch(artOnly?{width:920,height:620}:{width:1200,height:760})
 const vite=process.env.WINDTRACE_QA_MIDDLEWARE==='1'?await mountReview(page,origin):undefined
 const errors=[],requests=new Set(),report={errors}
 page.on('pageerror',e=>errors.push(e.message))
@@ -15,7 +16,7 @@ page.on('request',r=>{if(r.url().startsWith(origin))requests.add(r.url().slice(o
 const frame=name=>page.screenshot({path:dir+'/'+name+'.jpg',type:'jpeg',quality:92,timeout:60000})
 try {
   await page.addInitScript(()=>localStorage.setItem('windtrace.opening.seen.v1','1'))
-  if (process.env.WINDTRACE_TRAVELER_ART_ONLY !== '1') {
+  if (!artOnly) {
     await page.goto(origin)
     await page.locator('#loading').waitFor({state:'hidden',timeout:90000})
     await page.evaluate(async()=>{
@@ -60,14 +61,14 @@ try {
   await page.locator('[data-action="continue"], [data-action="start"]').first()
     .evaluate(button => button.click())
   await page.addStyleTag({content:'#hud{visibility:hidden}'})
-  await page.evaluate(async()=>{
+  await page.evaluate(async(artOnly)=>{
     const {PerspectiveCamera,Vector3,height}=await import('/tools/traveler-qa-entry.mjs')
     const {g,step,render,film}=travelerReview
     g.start(817);step(5)
     const camera=new PerspectiveCamera(37,innerWidth/innerHeight,.08,300)
     const aim=new Vector3(),point=new Vector3(),foot=new Vector3(),normal=new Vector3()
     const hero=g.hero
-    const scene=hero.root.parent.parent
+    if(artOnly) film.setAdaptiveScale(.72)
     const sideframes={front:[-.23,1.51,1.83,1.38],rear:[2.62,1.52,3.8,1.04],
       side:[1.53,1.50,3.96,1.03],low:[.23,.79,1.9,1.42]}
     const n=hero.nodes
@@ -88,15 +89,18 @@ try {
     }
     window.artProof={
       view(key){
-        render('back')
         const [angle,y,d,a]=sideframes[key]
         hero.root.localToWorld(camera.position.set(Math.sin(angle)*d,y,Math.cos(angle)*d))
         aim.copy(hero.root.position);aim.y+=a
         camera.lookAt(aim);camera.updateMatrixWorld()
         let count=0, triangles=0
-        for(const mesh of hero.batch.display.children)mesh.onAfterRender=()=>{count++;triangles+=mesh.geometry.index.count/3}
-        film.render(scene,camera,g.elapsed,g.film,g.pulse)
-        return {count,triangles,clearance:clearance()}
+        for(const mesh of hero.batch.display.children)mesh.onAfterRender=(_r,_s,active)=>{
+          if(active!==camera)return
+          count++;triangles+=mesh.geometry.index.count/3
+        }
+        render(camera)
+        const image=artOnly?film.canvas.toDataURL('image/jpeg',.91).split(',')[1]:null
+        return {count,triangles,clearance:clearance(),image}
       },
       actorFloor(){
         let smallest=Infinity, worst=''
@@ -120,15 +124,20 @@ try {
         for(let i=0;i<16;i++)hero.update(1/60,p,g.physics.facing,0,true,0,'stagger',i/20)
       }
     }
-  })
+  },artOnly)
   report.slope=await page.evaluate(()=>artProof.actorFloor())
   report.frames={}
   async function shot(view,name) {
-    report.frames[name]=await page.evaluate(view=>artProof.view(view),view)
-    await frame(name)
+    const {image,...sample}=await page.evaluate(view=>artProof.view(view),view)
+    if (image) await writeFile(dir+'/'+name+'.jpg',Buffer.from(image,'base64'))
+    else await frame(name)
+    report.frames[name]=sample
+    console.log(name,JSON.stringify(sample))
   }
-  await shot('front','02-title-close')
-  await shot('low','03-hood-low')
+  if (!artOnly) {
+    await shot('front','02-title-close')
+    await shot('low','03-hood-low')
+  }
   await shot('rear','04-rear-idle')
   await shot('side','05-saya-idle')
   await page.keyboard.down('w')
