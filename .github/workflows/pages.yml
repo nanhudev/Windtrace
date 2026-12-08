@@ -29,6 +29,7 @@ jobs:
       - run: npm run build
       - name: Verify attack warning and parry in Chrome
         if: github.event_name == 'pull_request'
+        timeout-minutes: 4
         run: |
           npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
           server_pid=$!

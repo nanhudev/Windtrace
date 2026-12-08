@@ -11,7 +11,6 @@ const V = () => new T.Vector3(),
   fleck = V()
 const warningLead = 0.28
 const warningTail = 0.14
-type Warning = { cue: T.Sprite; blade: T.Sprite }
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
   p: T.Vector3
@@ -33,9 +32,8 @@ export class Effects {
   particles: Particle[] = []
   readonly trails = new BladeTrails()
   sparks: T.InstancedMesh
-  private marks = new Map<number, Warning>()
-  private warningRing: T.CanvasTexture
-  private warningFlash: T.CanvasTexture
+  private marks = new Map<number, T.Sprite>()
+  private warningFlare: T.CanvasTexture
   private shadows = new Map<number, T.Mesh>()
   private shadowMat: T.MeshBasicMaterial
   private flare: T.CanvasTexture
@@ -134,62 +132,51 @@ export class Effects {
       c.closePath()
       c.fill()
     })
-    this.warningRing = tex((c) => {
+    this.warningFlare = tex((c) => {
       c.translate(64, 64)
-      const glow = c.createRadialGradient(0, 0, 25, 0, 0, 63)
-      glow.addColorStop(0, 'rgba(255,152,54,0)')
-      glow.addColorStop(0.64, 'rgba(255,152,54,0.32)')
-      glow.addColorStop(1, 'rgba(255,152,54,0)')
-      c.fillStyle = glow
+      c.save()
+      c.scale(1, 0.58)
+      const spill = c.createRadialGradient(0, 0, 0, 0, 0, 61)
+      spill.addColorStop(0, 'rgba(255,158,65,0.75)')
+      spill.addColorStop(0.43, 'rgba(249,121,40,0.25)')
+      spill.addColorStop(1, 'rgba(239,99,25,0)')
+      c.fillStyle = spill
       c.fillRect(-64, -64, 128, 128)
+      c.restore()
 
+      // A thin copper edge gives the bright core contrast against sunlit grass.
+      const edge = c.createLinearGradient(-59, 0, 59, 0)
+      edge.addColorStop(0, 'rgba(82,34,21,0)')
+      edge.addColorStop(0.24, 'rgba(101,42,23,0.64)')
+      edge.addColorStop(0.5, 'rgba(112,46,24,0.92)')
+      edge.addColorStop(0.76, 'rgba(101,42,23,0.64)')
+      edge.addColorStop(1, 'rgba(82,34,21,0)')
+      c.fillStyle = edge
       c.beginPath()
-      for (let quarter = 0; quarter < 4; quarter++) {
-        const start = quarter * Math.PI * 0.5 + 0.13
-        c.moveTo(49 * Math.cos(start), 49 * Math.sin(start))
-        c.arc(0, 0, 49, start, start + 1.31)
-      }
-      c.lineCap = 'round'
-      c.lineWidth = 12
-      c.strokeStyle = '#301e19'
-      c.stroke()
-      c.lineWidth = 6
-      c.strokeStyle = '#ffbb60'
-      c.stroke()
-      c.lineWidth = 2
-      c.strokeStyle = '#ffe7b6'
-      c.stroke()
-    })
-    this.warningRing.name = 'Attack preparation'
-    this.warningRing.colorSpace = T.SRGBColorSpace
-    this.warningFlash = tex((c) => {
-      c.translate(64, 64)
-      const glow = c.createRadialGradient(0, 0, 3, 0, 0, 62)
-      glow.addColorStop(0, 'rgba(255,214,142,0.72)')
-      glow.addColorStop(0.5, 'rgba(255,163,74,0.27)')
-      glow.addColorStop(1, 'rgba(255,163,74,0)')
-      c.fillStyle = glow
-      c.fillRect(-64, -64, 128, 128)
+      c.moveTo(-59, 0)
+      c.quadraticCurveTo(-22, -3, 0, -13)
+      c.quadraticCurveTo(22, -3, 59, 0)
+      c.quadraticCurveTo(22, 3, 0, 13)
+      c.quadraticCurveTo(-22, 3, -59, 0)
+      c.fill()
 
+      const light = c.createLinearGradient(-56, 0, 56, 0)
+      light.addColorStop(0, 'rgba(255,131,56,0)')
+      light.addColorStop(0.27, 'rgba(255,186,103,0.82)')
+      light.addColorStop(0.5, '#fff6df')
+      light.addColorStop(0.73, 'rgba(255,186,103,0.82)')
+      light.addColorStop(1, 'rgba(255,131,56,0)')
+      c.fillStyle = light
       c.beginPath()
-      c.moveTo(0, -50)
-      c.lineTo(10, -10)
-      c.lineTo(50, 0)
-      c.lineTo(10, 10)
-      c.lineTo(0, 50)
-      c.lineTo(-10, 10)
-      c.lineTo(-50, 0)
-      c.lineTo(-10, -10)
-      c.closePath()
-      c.lineJoin = 'round'
-      c.lineWidth = 8
-      c.strokeStyle = '#42271b'
-      c.stroke()
-      c.fillStyle = '#fff9ee'
+      c.moveTo(-56, 0)
+      c.quadraticCurveTo(-18, -2, 0, -8)
+      c.quadraticCurveTo(18, -2, 56, 0)
+      c.quadraticCurveTo(18, 2, 0, 8)
+      c.quadraticCurveTo(-18, 2, -56, 0)
       c.fill()
     })
-    this.warningFlash.name = 'Attack flash'
-    this.warningFlash.colorSpace = T.SRGBColorSpace
+    this.warningFlare.name = 'Weapon tip warning'
+    this.warningFlare.colorSpace = T.SRGBColorSpace
     this.highlight = new T.Sprite(
       new T.SpriteMaterial({
         map: this.flare,
@@ -242,59 +229,52 @@ export class Effects {
     m.scale.set(size * (1 + 0.18 * air), size * 0.82 * (1 + 0.18 * air), 1)
     m.visible = p.y - ground < 2.4
   }
-  warn(
-    id: number,
-    origin: T.Vector3,
-    height: number,
-    tip: T.Vector3,
-    secondsToCue: number,
-  ) {
+  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number) {
     let mark = this.marks.get(id)
     if (secondsToCue > warningLead || secondsToCue <= -warningTail) {
-      if (mark) mark.cue.visible = mark.blade.visible = false
+      if (mark) mark.visible = false
       return
     }
     if (!mark) {
-      const cue = new T.Sprite(
+      const edge = new T.Sprite(
         new T.SpriteMaterial({
-          map: this.warningRing,
+          map: this.warningFlare,
           depthWrite: false,
-          sizeAttenuation: false,
         }),
       )
-      cue.name = 'attack-warning-' + id
-      cue.renderOrder = 6
-      const blade = new T.Sprite(
-        new T.SpriteMaterial({
-          map: this.flare,
-          blending: T.AdditiveBlending,
-          depthWrite: false,
-          color: new T.Color(3.4, 2, 0.77),
-        }),
-      )
-      blade.renderOrder = 5
-      this.scene.add(cue, blade)
-      mark = { cue, blade }
-      this.marks.set(id, mark)
+      const axis = V()
+      edge.onBeforeRender = (_renderer, _scene, camera) => {
+        axis.subVectors(tip, base).transformDirection(camera.matrixWorldInverse)
+        if (axis.x * axis.x + axis.y * axis.y > 0.035)
+          edge.material.rotation = Math.atan2(axis.y, axis.x)
+      }
+      edge.name = 'attack-warning-' + id
+      edge.renderOrder = 5
+      this.scene.add(edge)
+      this.marks.set(id, edge)
+      mark = edge
     }
 
-    const { cue, blade } = mark
-    cue.visible = true
-    cue.position.set(origin.x, origin.y + height + 0.22, origin.z)
-    blade.visible = secondsToCue <= 0
-    if (blade.visible) {
+    mark.visible = true
+    mark.position.copy(tip)
+    if (secondsToCue <= 0) {
       const fade = 1 + secondsToCue / warningTail
-      cue.material.map = this.warningFlash
-      cue.material.opacity = Math.sqrt(fade)
-      cue.scale.setScalar(0.113 + (1 - fade) * 0.027)
-      blade.position.copy(tip)
-      blade.material.opacity = fade * 0.9
-      blade.scale.setScalar(0.47 + fade * 0.47)
+      mark.material.color.setRGB(
+        1.31 + fade,
+        0.87 + 0.91 * fade,
+        0.47 + 1.24 * fade,
+      )
+      mark.material.opacity = Math.sqrt(fade)
+      mark.scale.set(0.73 + 0.16 * fade, 0.39 + 0.12 * fade, 1)
     } else {
       const progress = 1 - secondsToCue / warningLead
-      cue.material.map = this.warningRing
-      cue.material.opacity = 0.56 + progress * 0.44
-      cue.scale.setScalar(0.117 - progress * 0.052)
+      mark.material.color.setRGB(
+        1.06 + 0.34 * progress,
+        0.62 + 0.32 * progress,
+        0.32 + 0.27 * progress,
+      )
+      mark.material.opacity = 0.62 + 0.29 * progress
+      mark.scale.set(0.58 + 0.15 * progress, 0.39 + 0.04 * progress, 1)
     }
   }
   hideShadow(id: number) {
@@ -304,10 +284,8 @@ export class Effects {
   remove(id: number) {
     const mark = this.marks.get(id)
     if (mark) {
-      for (const sprite of [mark.cue, mark.blade]) {
-        sprite.removeFromParent()
-        sprite.material.dispose()
-      }
+      mark.removeFromParent()
+      mark.material.dispose()
       this.marks.delete(id)
     }
     const contact = this.shadows.get(id)

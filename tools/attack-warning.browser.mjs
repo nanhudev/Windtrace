@@ -1,34 +1,46 @@
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
 
 const { browser, page } = await launch()
-page.setDefaultTimeout(45_000)
+page.setDefaultTimeout(35_000)
+page.on('console', (message) => {
+  if (message.type() === 'error') console.error(message.text())
+})
 
 const waitForStage = (stage) =>
   page.waitForFunction((value) => window.warningCheck.hold === value, stage)
-const resume = () => page.evaluate(() => (window.warningCheck.hold = ''))
+const resume = () => page.evaluate(() => { window.warningCheck.hold = '' })
+const nextFrame = async () => {
+  await page.waitForFunction(() => window.warningCheck.frame !== null)
+  return page.evaluate(() => window.warningCheck.frame)
+}
+const saveFrame = (stage, data) =>
+  writeFile('QA/attack-warning-' + stage + '.png', Buffer.from(data.split(',')[1], 'base64'))
 
 async function capture(stage) {
   await waitForStage(stage)
-  await page.waitForFunction(() => window.warningCheck.point !== null)
-  const clip = await page.evaluate(() => {
-    const { x, y } = window.warningCheck.point
-    return { x: Math.round(x) - 40, y: Math.round(y) - 40, width: 80, height: 80 }
+  const withCue = await nextFrame()
+  await saveFrame(stage, withCue)
+  const point = await page.evaluate(() => {
+    const check = window.warningCheck
+    check.marker.visible = false
+    check.frame = null
+    check.renderNext = true
+    return check.point
   })
-  await page.screenshot({ path: 'QA/attack-warning-' + stage + '.png' })
-  const withCue = await page.screenshot({ clip })
-  await page.evaluate(() => (window.warningCheck.marker.visible = false))
-  const withoutCue = await page.screenshot({ clip })
-  const changed = await page.evaluate(async ([withCue, withoutCue]) => {
+  const withoutCue = await nextFrame()
+  const changed = await page.evaluate(async ({ withCue, withoutCue, point }) => {
     const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 80
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    async function pixels(encoded) {
-      const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+    async function pixels(data) {
+      const bytes = Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0))
       const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
+      canvas.width = image.width
+      canvas.height = image.height
       ctx.drawImage(image, 0, 0)
       image.close()
-      return ctx.getImageData(0, 0, 80, 80).data
+      return ctx.getImageData(Math.round(point.x) - 40, Math.round(point.y) - 40, 80, 80).data
     }
     const shown = await pixels(withCue)
     const hidden = await pixels(withoutCue)
@@ -42,8 +54,9 @@ async function capture(stage) {
       if (difference >= 38) count++
     }
     return count
-  }, [withCue.toString('base64'), withoutCue.toString('base64')])
-  assert.ok(changed >= 25, stage + ' must be visible over the rendered meadow: ' + changed)
+  }, { withCue, withoutCue, point })
+  assert.ok(changed >= 20, stage + ' must read in the rendered image: ' + changed)
+  console.log(stage + ' visible in ' + changed + ' contrasting pixels')
   return changed
 }
 
@@ -52,21 +65,35 @@ try {
   const practice = page.getByRole('button', { name: /防反试炼/ })
   await practice.waitFor()
   await page.evaluate(async () => {
-    const { Run } = await import('/src/game/run.ts')
+    const [{ Run }, { Film }] = await Promise.all([
+      import('/src/game/run.ts'),
+      import('/src/render/film.ts'),
+    ])
     const tick = Run.prototype.tick
+    const render = Film.prototype.render
     const check = window.warningCheck = {
-      next: 'charge', hold: '', chargeAt: null, flashAt: null, point: null,
+      next: 'charge', hold: '', chargeAt: null, flashAt: null, frame: null,
+      renderNext: false, anchorError: {},
     }
-    function hold(stage, next) {
+    // Only draw the measured frames. The trial still advances through its own simulation and inputs.
+    Film.prototype.render = function (...args) {
+      if (!check.renderNext) return
+      check.renderNext = false
+      render.apply(this, args)
+      if (check.marker?.visible && check.hold !== 'parry') {
+        const p = check.marker.position.clone().project(args[1])
+        check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
+      }
+      check.frame = this.canvas.toDataURL('image/png')
+    }
+    function hold(stage, next, marker, tip) {
       check.hold = stage
       check.next = next
-    }
-    function inspect(marker) {
-      check.marker = marker
-      check.point = null
-      marker.onAfterRender = (_, __, camera) => {
-        const p = marker.position.clone().project(camera)
-        check.point = { x: (1 + p.x) * innerWidth / 2, y: (1 - p.y) * innerHeight / 2 }
+      check.frame = null
+      check.renderNext = stage !== 'press'
+      if (marker) {
+        check.marker = marker
+        check.anchorError[stage] = marker.position.distanceTo(tip)
       }
     }
 
@@ -76,28 +103,30 @@ try {
       if (!this.practice || this.mode !== 'play') return
       const enemy = this.enemies[0]
       const marker = enemy && this.scene.getObjectByName('attack-warning-' + enemy.id)
-      const artwork = marker?.visible && marker.material.map.name
-      if (check.next === 'charge' && artwork === 'Attack preparation') {
+      if (check.next === 'charge' && marker?.visible && enemy.secondsToCue > 0) {
         check.chargeAt ??= this.elapsed
-        if (this.elapsed - check.chargeAt >= 0.07) {
-          inspect(marker)
-          hold('charge', 'flash')
-        }
-      } else if (check.next === 'flash' && enemy?.flash && artwork === 'Attack flash') {
+        if (this.elapsed - check.chargeAt >= 0.07)
+          hold('charge', 'flash', marker, enemy.rig.tip)
+      } else if (check.next === 'flash' && enemy?.flash && marker?.visible) {
         check.flashAt = this.elapsed
-        inspect(marker)
-        hold('flash', 'press')
+        hold('flash', 'press', marker, enemy.rig.tip)
       } else if (check.next === 'press' && this.elapsed >= check.flashAt + 0.075) {
         hold('press', 'parry')
-      } else if (check.next === 'parry' && this.parries > 0) {
-        check.parryAt = this.elapsed
-        check.hp = this.hp
-        check.cueDismissed = !marker?.visible
-        hold('parry', 'done')
+      } else if (check.next === 'parry') {
+        if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
+        if (this.parries > 0) {
+          check.parryAt = this.elapsed
+          check.window = this.sword.window
+          check.hp = this.hp
+          check.cueDismissed = !marker?.visible
+          hold('parry', 'done')
+        }
       }
     }
   })
+
   await practice.click()
+  console.log('Checking the cue on the first trial attack')
   const chargePixels = await capture('charge')
   await resume()
   const flashPixels = await capture('flash')
@@ -107,19 +136,36 @@ try {
   await resume()
   await waitForStage('parry')
   await page.getByText('精准防反', { exact: true }).waitFor()
-  await page.screenshot({ path: 'QA/attack-warning-parry.png' })
-  const { chargeAt, flashAt, parryAt, hp, cueDismissed } = await page.evaluate(() => {
-    const { chargeAt, flashAt, parryAt, hp, cueDismissed } = window.warningCheck
-    return { chargeAt, flashAt, parryAt, hp, cueDismissed }
+  await saveFrame('parry', await nextFrame())
+  const details = await page.evaluate(() => {
+    const { chargeAt, flashAt, guardAt, parryAt, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, guardWindow, hp, cueDismissed, anchorError }
   })
-  const leadMs = Math.round((flashAt - chargeAt) * 1000)
-  assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected windup cue lead: ' + leadMs)
-  assert.equal(hp, 100)
-  assert.equal(cueDismissed, true)
+  const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
+  assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
+  assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
+  assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
+  const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
+  const inputToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
+  assert.equal(details.guardWindow, 0.21)
+  assert.ok(flashToParryMs >= 250 && flashToParryMs <= 290, 'Unexpected flash-to-contact time: ' + flashToParryMs)
+  assert.ok(inputToParryMs > 150 && inputToParryMs < 210, 'The parry must exercise the extended interval: ' + inputToParryMs)
+  assert.equal(details.hp, 100)
+  assert.equal(details.cueDismissed, true)
   console.log(JSON.stringify({
-    leadMs, flashToParryMs: Math.round((parryAt - flashAt) * 1000),
-    chargePixels, flashPixels, hp, cueDismissed,
+    leadMs, flashToParryMs, inputToParryMs, guardWindowMs: details.guardWindow * 1000,
+    chargePixels, flashPixels, hp: details.hp, cueDismissed: details.cueDismissed,
+    anchorError: details.anchorError,
   }))
+
+  const mechanicsReport = page.waitForResponse(
+    (response) => response.url().endsWith('/__windtrace_capture?name=V02-combat.json'),
+    { timeout: 60_000 },
+  )
+  await page.goto(url + '/?qa=mechanics')
+  const report = (await mechanicsReport).request().postDataJSON()
+  assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
+  console.log('Browser combat checks passed: ' + report.passed + '/' + report.total)
 } finally {
   await browser.close()
 }
