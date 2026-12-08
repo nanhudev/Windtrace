@@ -830,6 +830,7 @@ export class Run {
   }
   private crescentTravelTime(from: Vector3, direction: Vector3) {
     const dx = this.physics.pos.x - from.x, dz = this.physics.pos.z - from.z
+    if (dx * dx + dz * dz < crescentReach ** 2) return 0
     const along = dx * direction.x + dz * direction.z
     const side = dx * direction.z - dz * direction.x
     if (along < 0 || Math.abs(side) >= crescentReach) return Infinity

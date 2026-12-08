@@ -60,7 +60,7 @@ async function capture(stage) {
   return changed
 }
 
-try {
+async function verifyTrial() {
   await page.goto(url)
   const practice = page.getByRole('button', { name: /防反试炼/ })
   await practice.waitFor()
@@ -213,6 +213,16 @@ try {
   await page.getByText('−42 HP', { exact: true }).waitFor()
   console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
 
+}
+
+try {
+  const failures = []
+  try {
+    await verifyTrial()
+  } catch (error) {
+    console.error(error)
+    failures.push(error)
+  }
   const failedChecks = []
   for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
     const response = page.waitForResponse(
@@ -221,7 +231,9 @@ try {
     )
     await page.goto(url + '/?qa=' + mode)
     const report = (await response).request().postDataJSON()
-    failedChecks.push(...report.cases.filter((c) => !c.pass))
+    const failed = report.cases.filter((c) => !c.pass)
+    failedChecks.push(...failed)
+    if (failed.length) console.error(JSON.stringify(failed))
     console.log('Browser ' + mode + ' checks passed: ' + report.passed + '/' + report.total)
     for (const { name, pass, detail } of report.cases.filter((item) => /扣合|收刀|白闪首拍|极限闪避|夹击|同帧按下/.test(item.name))) {
       const { events, ...measurements } = detail
@@ -230,6 +242,11 @@ try {
   }
 
   await page.setViewportSize({ width: 480, height: 270 })
+  page.on('request', (request) => {
+    if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return
+    const { t, area, hp, kills, parries } = request.postDataJSON()
+    console.log('Field progress', JSON.stringify({ t, area, hp, kills, parries }))
+  })
   const journey = page.waitForResponse(
     (reply) => reply.url().endsWith('/__windtrace_capture?name=V03-journey.json'),
     { timeout: 140_000 },
@@ -243,6 +260,7 @@ try {
   assert.equal(uniqueKills.length, spawned)
   assert.equal(visited.length, 6)
   assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
+  if (failures.length) throw new AggregateError(failures, 'The first trial failed')
 } finally {
   await browser.close()
 }

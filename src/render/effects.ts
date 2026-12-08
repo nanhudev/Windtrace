@@ -371,12 +371,12 @@ export class Effects {
       mark.material.map = this.warningFlare
       const progress = 1 - secondsToCue / warningLead
       mark.material.color.setRGB(
-        0.82 + 0.45 * progress,
-        (red ? 0.25 : 0.37) + 0.27 * progress,
-        (red ? 0.16 : 0.24) + 0.07 * progress,
+        1.12 + 0.50 * progress,
+        (red ? 0.29 : 0.44) + 0.26 * progress,
+        (red ? 0.15 : 0.23) + 0.09 * progress,
       )
-      mark.material.opacity = 0.62 + 0.29 * progress
-      mark.scale.set(0.58 + 0.15 * progress, 0.39 + 0.04 * progress, 1)
+      mark.material.opacity = 0.80 + 0.18 * progress
+      mark.scale.set(0.76 + 0.14 * progress, 0.46 + 0.07 * progress, 1)
     }
   }
   hideShadow(id: number) {
