@@ -1,16 +1,95 @@
 export const TUNE = {
-  step:1/120, maxFrame:.10,
-  move:{speed:9.4, groundAccel:74, airAccel:25, brake:85, turn:18, jump:8.6, gravity:25, coyote:.095, buffer:.14},
-  camera:{fov:75, distance:5.3, pitch:.285, sensitivity:.00235, minPitch:-.25, maxPitch:1.10},
-  combat:{inputBuffer:.19, guardWindow:.15, guardRecovery:.48, hitstop:.035, parryStop:.075, slow:.27, slowDuration:.78, counterGrace:.88, stagger:.17, breakTime:1.25,
-    attacks:[{duration:.34,open:.15,close:.70,chain:.57,guardCancel:.71,damage:23,push:.30},
-             {duration:.40,open:.17,close:.72,chain:.60,guardCancel:.72,damage:27,push:.48},
-             {duration:.54,open:.17,close:.76,chain:.69,guardCancel:.78,damage:38,push:1.15}],
-    counter:{duration:.35,open:.10,close:.76,damage:62}},
-  map:{extent:90, segments:100}, health:100
+  step: 1 / 120,
+  maxFrame: 0.1,
+  move: {
+    speed: 9.4,
+    groundAccel: 74,
+    airAccel: 25,
+    brake: 85,
+    turn: 18,
+    jump: 8.6,
+    gravity: 25,
+    coyote: 0.095,
+    buffer: 0.14,
+  },
+  camera: {
+    fov: 75,
+    distance: 5.3,
+    pitch: 0.285,
+    sensitivity: 0.00235,
+    minPitch: -0.25,
+    maxPitch: 1.1,
+  },
+  combat: {
+    inputBuffer: 0.19,
+    guardWindow: 0.15,
+    guardRecovery: 0.48,
+    hitstop: 0.035,
+    parryStop: 0.075,
+    slow: 0.27,
+    slowDuration: 0.78,
+    counterGrace: 0.88,
+    stagger: 0.17,
+    breakTime: 1.25,
+    heavyBreakTime: 1.65,
+    parryActorRate: 0.90,
+    riposteHitRelease: 0.17,
+    riposteEndRelease: 0.12,
+    filmFadeIn: 31,
+    filmFadeOut: 12,
+    cameraPush: 0.24,
+    cameraShoulder: 0.12,
+    cameraFovPulse: 2,
+    attacks: [
+      {
+        duration: 0.34,
+        open: 0.15,
+        close: 0.7,
+        chain: 0.57,
+        guardCancel: 0.71,
+        damage: 23,
+        push: 0.3,
+      },
+      {
+        duration: 0.4,
+        open: 0.17,
+        close: 0.72,
+        chain: 0.6,
+        guardCancel: 0.72,
+        damage: 27,
+        push: 0.48,
+      },
+      {
+        duration: 0.54,
+        open: 0.17,
+        close: 0.76,
+        chain: 0.69,
+        guardCancel: 0.78,
+        damage: 38,
+        push: 1.15,
+      },
+    ],
+    counter: { duration: 0.35, open: 0.1, close: 0.76, damage: 62 },
+  },
+  map: { extent: 90, segments: 100 },
+  health: 100,
 } as const
-export function clamp(v:number, lo:number, hi:number){return Math.max(lo,Math.min(hi,v))}
-export function approach(a:number,b:number,n:number){return a<b?Math.min(a+n,b):Math.max(a-n,b)}
-export function deltaAngle(a:number,b:number){return Math.atan2(Math.sin(b-a),Math.cos(b-a))}
-export function damp(a:number,b:number,rate:number,dt:number){return a+(b-a)*(1-Math.exp(-rate*dt))}
-export function rng(seed:number){let s=seed>>>0;return ()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296}}
+export function clamp(v: number, lo: number, hi: number) {
+  return Math.max(lo, Math.min(hi, v))
+}
+export function approach(a: number, b: number, n: number) {
+  return a < b ? Math.min(a + n, b) : Math.max(a - n, b)
+}
+export function deltaAngle(a: number, b: number) {
+  return Math.atan2(Math.sin(b - a), Math.cos(b - a))
+}
+export function damp(a: number, b: number, rate: number, dt: number) {
+  return a + (b - a) * (1 - Math.exp(-rate * dt))
+}
+export function rng(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}

@@ -1,47 +1,189 @@
 import './ui/style.css'
 import * as T from 'three'
-import {initPhysics,Physics} from './core/physics'
-import {Input} from './core/input'
-import {ChaseCamera} from './render/camera'
-import {TUNE,clamp} from './core/config'
-import {loadActors} from './actors/rig'
-import {Run} from './game/run'
-import {Sound} from './game/audio'
-import {Effects} from './render/effects'
-import {Film} from './render/film'
-import {World} from './world/world'
-import {Interface} from './ui/interface'
-import {height} from './world/terrain'
-const canvas=document.querySelector<HTMLCanvasElement>('#game')!
-async function boot(){
- const film=new Film(canvas),scene=new T.Scene(),camera=new ChaseCamera(),input=new Input(canvas)
- await Promise.all([initPhysics(),loadActors()])
- const physics=new Physics(),effects=new Effects(scene),game=new Run(scene,physics,input,effects,new Sound()),world=new World(scene,film.renderer,physics),ui=new Interface(game,camera,film),titleCam=new T.PerspectiveCamera(49,1,.13,320)
- const resize=()=>{film.resize(innerWidth,innerHeight);camera.resize(innerWidth,innerHeight);titleCam.aspect=innerWidth/innerHeight;titleCam.updateProjectionMatrix()};window.addEventListener('resize',resize);resize()
- const metrics:number[]=[];let frames=0,nowT=0,visualTime=0,prev=performance.now(),acc=0,previousMode=game.mode,measure=0;const position=new T.Vector3(),heroTitle=new T.Vector3(0,height(0,5)+.02,5);let qa:typeof import('./game/replay')|undefined
- if(import.meta.env.DEV&&new URL(location.href).searchParams.has('qa')){qa=await import('./game/replay');qa.initReplay(game,ui,film)}
- document.getElementById('loading')!.hidden=true
- film.renderer.setAnimationLoop(stamp=>{
-  const raw=(stamp-prev)/1000;prev=stamp;const dt=clamp(raw,0,TUNE.maxFrame);nowT+=dt;frames++
-  if(raw>0&&raw<1){metrics.push(raw*1000);if(metrics.length>240)metrics.shift()}
-  measure+=dt;if(measure>.45){measure=0;const a=[...metrics].sort((a,b)=>a-b);ui.fps=1000/(a.reduce((s,v)=>s+v,0)/(a.length||1)||16.67);ui.p95=a[Math.floor(a.length*.95)]||0}
-  let active:T.PerspectiveCamera
-  if(game.mode==='title'){
-   visualTime+=dt;const t=visualTime;game.hero.update(dt,heroTitle,-2.30+.038*Math.sin(t*.19),0,true,0);effects.shadow(0,heroTitle,height(0,5),1.31)
-   titleCam.position.set(1.48+.14*Math.sin(t*.12),heroTitle.y+1.48,8.98+.07*Math.sin(t*.14));titleCam.lookAt(heroTitle.x,heroTitle.y+1.19,heroTitle.z);titleCam.rotateY(.296);titleCam.rotateX(.035);active=titleCam;position.copy(heroTitle)
-   for(const e of game.enemies)e.rig.root.visible=false
-  }else{
-   if(game.mode==='play'&&previousMode!=='play'){acc=0;if(previousMode==='title'||previousMode==='won'||previousMode==='lost'){camera.reset();physics.previous.copy(physics.pos)}}
-   if(game.mode==='play'){acc+=dt;let count=0;while(acc+1e-9>=TUNE.step&&count++<14&&game.mode==='play'){qa?.beforeTick(game);game.tick(TUNE.step);acc-=TUNE.step}}
-   const alpha=clamp(acc/TUNE.step,0,1);position.lerpVectors(physics.previous,physics.pos,alpha)
-   game.hero.root.position.copy(position);for(const e of game.enemies){e.rig.root.visible=true;e.rig.root.position.lerpVectors(e.previous,e.pos,alpha)}
-   const speed=Math.hypot(physics.vel.x,physics.vel.z);if(game.mode==='play')visualTime+=dt*(game.stop>0?0:game.slow>0?TUNE.combat.slow:1)
-   camera.impact=Math.max(camera.impact,game.pulse);camera.update(dt,position,speed,input,physics,game.film);active=camera.camera
-   if(game.debug){const pts=[game.hero.prevBase,game.hero.prevTip,game.hero.base,game.hero.tip,game.hero.prevTip,game.hero.tip];for(const e of game.enemies){pts.push(e.rig.base,e.rig.tip);const y=e.pos.y+e.spec.h*.5;for(let j=0;j<12;j++){const a=j/12*6.283,b=(j+1)/12*6.283;pts.push(new T.Vector3(e.pos.x+Math.cos(a)*e.spec.r,y,e.pos.z+Math.sin(a)*e.spec.r),new T.Vector3(e.pos.x+Math.cos(b)*e.spec.r,y,e.pos.z+Math.sin(b)*e.spec.r))}}effects.hitboxes(pts)}else if(effects.debug.visible)effects.hitboxes([])
+import { initPhysics, Physics } from './core/physics'
+import { Input } from './core/input'
+import { ChaseCamera } from './render/camera'
+import { TUNE, clamp } from './core/config'
+import { loadActors } from './actors/rig'
+import { Run } from './game/run'
+import { Sound } from './game/audio'
+import { Effects } from './render/effects'
+import { Film } from './render/film'
+import { World } from './world/world'
+import { Interface } from './ui/interface'
+import { height } from './world/terrain'
+const canvas = document.querySelector<HTMLCanvasElement>('#game')!
+async function boot() {
+  const film = new Film(canvas),
+    scene = new T.Scene(),
+    camera = new ChaseCamera(),
+    input = new Input(canvas)
+  await Promise.all([initPhysics(), loadActors()])
+  const physics = new Physics(),
+    effects = new Effects(scene),
+    game = new Run(scene, physics, input, effects, new Sound()),
+    world = new World(scene, film.renderer, physics),
+    ui = new Interface(game, camera, film),
+    titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
+  const resize = () => {
+    film.resize(innerWidth, innerHeight)
+    camera.resize(innerWidth, innerHeight)
+    titleCam.aspect = innerWidth / innerHeight
+    titleCam.updateProjectionMatrix()
   }
-  previousMode=game.mode;world.update(visualTime,position,Math.hypot(physics.vel.x,physics.vel.z),active);game.sound.cinema(game.mode==='play'?game.film:0);ui.update(dt)
-  film.render(scene,active,nowT,game.mode==='title'?0:game.film,game.mode==='play'?game.pulse:0)
-  qa?.afterFrame(game,ui,film,raw,frames)
- })
+  window.addEventListener('resize', resize)
+  resize()
+  const metrics: number[] = []
+  let frames = 0,
+    nowT = 0,
+    visualTime = 0,
+    prev = performance.now(),
+    acc = 0,
+    previousMode = game.mode,
+    measure = 0
+  const position = new T.Vector3(),
+    heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5)
+  let qa: typeof import('./game/replay') | undefined
+  if (import.meta.env.DEV && new URL(location.href).searchParams.has('qa')) {
+    qa = await import('./game/replay')
+    qa.initReplay(game, ui, film)
+  }
+  document.getElementById('loading')!.hidden = true
+  film.renderer.setAnimationLoop((stamp) => {
+    if (!qa && game.mode !== 'play' && stamp - prev < 15) return
+    const raw = (stamp - prev) / 1000
+    prev = stamp
+    const dt = clamp(raw, 0, TUNE.maxFrame)
+    nowT += dt
+    frames++
+    if (raw > 0 && raw < 1) {
+      metrics.push(raw * 1000)
+      if (metrics.length > 240) metrics.shift()
+    }
+    measure += dt
+    if (measure > 0.45) {
+      measure = 0
+      const a = [...metrics].sort((a, b) => a - b)
+      ui.fps = 1000 / (a.reduce((s, v) => s + v, 0) / (a.length || 1) || 16.67)
+      ui.p95 = a[Math.floor(a.length * 0.95)] || 0
+    }
+    let active: T.PerspectiveCamera
+    if (game.mode === 'title') {
+      visualTime += dt
+      const t = visualTime
+      game.hero.update(
+        dt,
+        heroTitle,
+        1.17 + 0.038 * Math.sin(t * 0.19),
+        0,
+        true,
+        0,
+      )
+      effects.shadow(0, heroTitle, height(0, 5), 1.31)
+      titleCam.position.set(
+        1.48 + 0.14 * Math.sin(t * 0.12),
+        heroTitle.y + 1.48,
+        8.98 + 0.07 * Math.sin(t * 0.14),
+      )
+      titleCam.lookAt(heroTitle.x, heroTitle.y + 1.19, heroTitle.z)
+      titleCam.rotateY(0.296)
+      titleCam.rotateX(0.035)
+      active = titleCam
+      position.copy(heroTitle)
+      for (const e of game.enemies) e.rig.root.visible = false
+    } else {
+      if (game.mode === 'play' && previousMode !== 'play') {
+        acc = 0
+        if (
+          previousMode === 'title' ||
+          previousMode === 'won' ||
+          previousMode === 'lost'
+        ) {
+          camera.reset()
+          physics.previous.copy(physics.pos)
+        }
+      }
+      if (game.mode === 'play') {
+        acc += dt
+        let count = 0
+        while (
+          acc + 1e-9 >= TUNE.step &&
+          count++ < 14 &&
+          game.mode === 'play'
+        ) {
+          qa?.beforeTick(game)
+          game.tick(TUNE.step)
+          acc -= TUNE.step
+        }
+      }
+      const alpha = clamp(acc / TUNE.step, 0, 1)
+      position.lerpVectors(physics.previous, physics.pos, alpha)
+      game.hero.root.position.copy(position)
+      for (const e of game.enemies) {
+        e.rig.root.visible = true
+        e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
+      }
+      const speed = Math.hypot(physics.vel.x, physics.vel.z)
+      if (game.mode === 'play')
+        visualTime +=
+          dt * (game.stop > 0 ? 0 : game.slow > 0 ? TUNE.combat.slow : 1)
+      camera.impact = Math.max(camera.impact, game.pulse)
+      camera.update(dt, position, speed, input, physics, game.film)
+      active = camera.camera
+      if (game.debug) {
+        const pts = [
+          game.hero.prevBase,
+          game.hero.prevTip,
+          game.hero.base,
+          game.hero.tip,
+          game.hero.prevTip,
+          game.hero.tip,
+        ]
+        for (const e of game.enemies) {
+          pts.push(e.rig.base, e.rig.tip)
+          const y = e.pos.y + e.spec.h * 0.5
+          for (let j = 0; j < 12; j++) {
+            const a = (j / 12) * 6.283,
+              b = ((j + 1) / 12) * 6.283
+            pts.push(
+              new T.Vector3(
+                e.pos.x + Math.cos(a) * e.spec.r,
+                y,
+                e.pos.z + Math.sin(a) * e.spec.r,
+              ),
+              new T.Vector3(
+                e.pos.x + Math.cos(b) * e.spec.r,
+                y,
+                e.pos.z + Math.sin(b) * e.spec.r,
+              ),
+            )
+          }
+        }
+        effects.hitboxes(pts)
+      } else if (effects.debug.visible) effects.hitboxes([])
+    }
+    previousMode = game.mode
+    world.update(
+      visualTime,
+      position,
+      Math.hypot(physics.vel.x, physics.vel.z),
+      active,
+    )
+    game.sound.cinema(game.mode === 'play' ? game.film : 0)
+    ui.update(dt)
+    film.render(
+      scene,
+      active,
+      nowT,
+      game.mode === 'title' ? 0 : game.film,
+      game.mode === 'play' ? game.pulse : 0,
+    )
+    qa?.afterFrame(game, ui, film, raw, frames)
+    if (qa?.complete()) film.renderer.setAnimationLoop(null)
+  })
 }
-boot().catch(error=>{console.error(error);const box=document.querySelector<HTMLElement>('#loading span')!;box.textContent='未能启动游戏：'+String(error?.message||error)})
+boot().catch((error) => {
+  console.error(error)
+  const box = document.querySelector<HTMLElement>('#loading span')!
+  box.textContent = '未能启动游戏：' + String(error?.message || error)
+})

@@ -2,23 +2,21 @@
   "name": "windtrace",
   "version": "0.1.0",
   "description": "Windtrace · 风息之刃",
-  "main": "index.js",
   "scripts": {
-    "test": "tsx --test tools/combat.test.ts",
+    "test": "tsx --test tools/*.test.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "assets": "node tools/actors.mjs"
+    "assets": "node tools/actors.mjs",
+    "start": "node tools/serve.mjs",
+    "test:browser": "node tools/browser-test.mjs"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "three": "^0.187.0"
   },
-  "private": "true",
+  "private": true,
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/three": "^0.185.0",
