@@ -269,7 +269,7 @@ export async function boot(sound: Sound) {
         input,
         physics,
         Math.max(game.film, game.sheathCinema * 0.7, game.finisherFocus * 1.34),
-        game.hitDirection,
+        cameraOptions.hitShake > camera.impact ? game.contactFeedback.direction : game.hitDirection,
         cameraOptions,
       )
       game.hero.root.visible = !camera.eyeView

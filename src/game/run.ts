@@ -106,6 +106,7 @@ export class Run {
   rewardFinish = false
   private artBuffer: WindArt | null = null
   private artBufferLeft = 0
+  private castGuardLeft = 0
   private assistLeft = 0
   dodgeSlow = 0
   timingText = ''
@@ -426,7 +427,7 @@ export class Run {
     this.rewardTime = this.rewardWind = this.rewardHealth = 0
     this.rewardFinish = false
     this.artBuffer = null
-    this.artBufferLeft = this.assistLeft = 0
+    this.artBufferLeft = this.castGuardLeft = this.assistLeft = 0
     this.pressedAt = this.lastImpactAt = this.lastJumpAt = -Infinity
     this.timingText = ''
     this.duelArena = false
@@ -1879,7 +1880,10 @@ export class Run {
       if (this.openInsight()) return
     }
     this.elapsed += h
+    const closingStrike = this.contactFeedback.kind === 'execute' &&
+      this.contactFeedback.age < .16 && this.contactFeedback.age + h >= .16 && this.deathTime === 0
     this.contactFeedback.tick(h)
+    if (closingStrike) this.sound.metal('flick')
     this.rewardTime = Math.max(0, this.rewardTime - h)
     if (this.deathTime > 0) {
       this.deathTime = Math.max(0, this.deathTime - h)
@@ -1939,14 +1943,32 @@ export class Run {
     this.wind.tick(h, engaged || !!this.cast.id || this.sword.stage >= 0 || this.dodgeTime > 0)
     this.pursuitFollow = Math.max(0, this.pursuitFollow - h)
     this.artBufferLeft = Math.max(0, this.artBufferLeft - h)
-    if (i.windArt && !this.cast.id) {
+    this.castGuardLeft = Math.max(0, this.castGuardLeft - h)
+    if (i.windArt) {
       this.artBuffer = i.windArt
       this.artBufferLeft = TUNE.combat.skillBuffer
     }
     i.windArt = null
     if (i.guard || i.dodge) this.artBufferLeft = 0
+    if (this.cast.id) {
+      if (i.guard) this.castGuardLeft = TUNE.combat.skillBuffer
+      if (i.dodge) this.dodgeBuffer = TUNE.combat.inputBuffer
+      const readyStep = this.dodgeBuffer > 0 && this.dodgeCooldown === 0
+      const readyArt = this.artBuffer && this.artBufferLeft > 0 &&
+        this.wind.ready(this.artBuffer, this.growth.level, false)
+      const slashRecovery = this.cast.id === 'slash' && this.cast.released &&
+        this.cast.time >= (this.cast.enhanced ? 0 : windTune.slash.windup) + .12
+      const repulseRecovery = this.cast.id === 'repulse' && this.cast.time >= .16
+      if ((slashRecovery || repulseRecovery) && !this.defense.broken && !this.sword.stun &&
+          (readyStep || this.castGuardLeft > 0 || i.guardHeld || readyArt)) {
+        this.endWindCast()
+        if (this.castGuardLeft > 0) i.guard = 1
+        this.castGuardLeft = 0
+        this.emit('wind-cast-cancel')
+      }
+    } else this.castGuardLeft = 0
     if (this.artBuffer && this.artBufferLeft > 0 && !this.sword.pendingGuard &&
-        (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash)) {
+        !i.guard && (!this.dodgeBuffer || this.dodgeCooldown > 0) && (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash)) {
       this.beginWindArt(this.artBuffer, mx, mz)
       this.artBufferLeft = 0
     }

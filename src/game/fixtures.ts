@@ -300,6 +300,22 @@ export async function mechanics(g: Run) {
       g.events.some(event => event.name === 'wind-cast-pursuit'),
     { confirmPhase, castPhase },
   )
+  begin()
+  const artVictim = place(0, 2.9)
+  g.input.windArt = 'slash'
+  let releasedAt = 0, guardedAt = 0
+  tick(120, () => {
+    if (!releasedAt && g.events.some(event => event.name === 'wind-slash')) {
+      releasedAt = g.elapsed
+      sendQ(true)
+      sendQ(false)
+    }
+    if (!guardedAt && g.events.some(event => event.name === 'wind-cast-cancel')) guardedAt = g.elapsed
+  })
+  record('大斜斩剑气留在场上，格挡可取消挥斩后摇',
+    releasedAt > 0 && guardedAt - releasedAt > .10 && guardedAt - releasedAt < .25 && artVictim.hp < 200,
+    { releasedAt, guardedAt, hp: artVictim.hp },
+  )
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
     ['roamer', 2.15, 1],

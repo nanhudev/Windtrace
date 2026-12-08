@@ -88,10 +88,13 @@ void main() {
 
   vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
   float edge = smoothstep(.68, 1.46, length(lens));
-  float strikeEdge = edge * strikeRim;
-  float bearing = smoothstep(-.30, .36, dot(v * 2. - 1., windLens.xy * 2. - 1.));
-  display *= 1. - edge * (vignette * .48 + mono * .04) - strikeEdge * .16;
-  display += vec3(.15, .077, .028) * strikeEdge * (.44 + .56 * bearing);
+  display *= 1. - edge * (vignette * .48 + mono * .04);
+  if (strikeRim > 0.) {
+    float strikeEdge = edge * strikeRim;
+    float bearing = smoothstep(-.30, .36, dot(v * 2. - 1., windLens.xy * 2. - 1.));
+    display = display * (1. - strikeEdge * .16) +
+      vec3(.15, .077, .028) * strikeEdge * (.44 + .56 * bearing);
+  }
   float frameNumber = mod(floor(time * 24.), 1024.);
   display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) * .0014;
   gl_FragColor = vec4(display + impact * .025, 1.);
