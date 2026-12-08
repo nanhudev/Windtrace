@@ -1,5 +1,11 @@
 # 实测记录
 
+## 旅人动作固定试玩版
+
+[固定试玩](https://nanhudev.github.io/Windtrace/v0.3.0/) 使用已验收的 `8f7ccd92`。角色实际跑入营地后保持归鞘，移动脱战满 7.000 秒自动收刀。六个收刀相位都能由左键在同一逻辑步切入居合。刀尖与鞘底保留约 1.75 厘米余量。重斩双手握点最大误差约 3.1 毫米。[逐帧测量与截图](https://github.com/nanhudev/Windtrace/actions/runs/48031270772)
+
+Linux 与 Windows Chrome 均从公开网址进入草原，加载了五个模型，持续后退时完成居合和自动归鞘，随后按 Q 格挡。两次测试都记录到零控制台错误和零资源请求失败。Windows 云测试机的 Microsoft Basic Render Driver 在 1920 × 1080、25.1 秒键鼠采样下为 2.31 FPS。Linux 的 SwiftShader 在 800 × 500 为 1.19 FPS。这两项均为软件渲染性能。硬件显卡的历史数据在下文按版本列出。[Windows 公开页实测](https://github.com/nanhudev/Windtrace/actions/runs/48157683295/job/147801416042) · [Linux 公开页实测](https://github.com/nanhudev/Windtrace/actions/runs/48156743332)
+
 ## 冷兵器战斗与光效
 
 - 战斗线在合并前用 Chromium 验证了三阶试炼、精准防反、实体处决、危技躲避、返箭与残塔隔离。近战白闪到接刃约 233 毫秒，精准窗口 210 毫秒。

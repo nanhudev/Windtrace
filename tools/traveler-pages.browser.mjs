@@ -112,6 +112,10 @@ try {
   assert.deepEqual(failed, [])
   assert.equal(assets.size, 5, 'The five original actor models must load')
   for (const path of assets) assert.ok(path.startsWith(target.pathname), path)
+} catch (error) {
+  const loading = await page.locator('#loading').textContent({ timeout: 3500 }).catch(() => '')
+  console.error('Public playthrough failed', JSON.stringify({ loading, errors, failed, assets: [...assets] }))
+  throw error
 } finally {
   await browser.close()
 }
