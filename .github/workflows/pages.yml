@@ -27,6 +27,24 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Verify attack warning and parry in Chrome
+        if: github.event_name == 'pull_request'
+        run: |
+          npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..40}; do
+            if curl -fs http://127.0.0.1:4187/ -o /dev/null; then break; fi
+            sleep 0.5
+          done
+          node tools/attack-warning.browser.mjs
+      - name: Keep attack warning frames
+        if: github.event_name == 'pull_request' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: attack-warning-frames
+          path: QA/attack-warning-*.png
+          retention-days: 7
       - run: cp -R third-party dist/licenses
       - name: Package playable site
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
