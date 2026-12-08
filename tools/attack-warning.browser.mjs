@@ -213,6 +213,7 @@ try {
   await page.getByText('−42 HP', { exact: true }).waitFor()
   console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
 
+  const failedChecks = []
   for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
     const response = page.waitForResponse(
       (reply) => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
@@ -220,11 +221,28 @@ try {
     )
     await page.goto(url + '/?qa=' + mode)
     const report = (await response).request().postDataJSON()
-    assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
+    failedChecks.push(...report.cases.filter((c) => !c.pass))
     console.log('Browser ' + mode + ' checks passed: ' + report.passed + '/' + report.total)
-    for (const check of report.cases.filter((item) => /扣合|收刀|白闪首拍|极限闪避|夹击/.test(item.name)))
-      console.log(JSON.stringify(check))
+    for (const { name, pass, detail } of report.cases.filter((item) => /扣合|收刀|白闪首拍|极限闪避|夹击|同帧按下/.test(item.name))) {
+      const { events, ...measurements } = detail
+      console.log(JSON.stringify({ name, pass, ...measurements }))
+    }
   }
+
+  await page.setViewportSize({ width: 480, height: 270 })
+  const journey = page.waitForResponse(
+    (reply) => reply.url().endsWith('/__windtrace_capture?name=V03-journey.json'),
+    { timeout: 140_000 },
+  )
+  await page.goto(url + '/?qa=acceptance&fast=1')
+  const { result, time, uniqueKills, kills, parries, counters, hp, visited, spawned } =
+    (await journey).request().postDataJSON()
+  console.log(JSON.stringify({ result, time, kills, parries, counters, hp, visited, spawned }))
+  assert.deepEqual(failedChecks, [], JSON.stringify(failedChecks))
+  assert.equal(result, 'won')
+  assert.equal(uniqueKills.length, spawned)
+  assert.equal(visited.length, 6)
+  assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
 } finally {
   await browser.close()
 }

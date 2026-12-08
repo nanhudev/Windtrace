@@ -353,31 +353,67 @@ export async function mechanics(g: Run) {
   const nearDodges = g.events.filter(({ name }) => name === 'near-dodge').length
   record('风步无敌帧擦过真实刀路，只触发一次极限闪避',
     nearDodges === 1 && g.hp === TUNE.health, { nearDodges, hp: g.hp, dodgedAt, events: g.events })
-  begin()
-  const archX = 4.5, archZ = -22.25
-  g.physics.reset(archX, archZ)
-  const group = [[0, -1.55], [1.6, 0], [-1.4, 0], [0, 1.55]].map(([x, z], index) => {
-    const enemy = g.spawn('roamer', archX + x, archZ + z)
-    enemy.wind(Math.hypot(x, z))
-    enemy.timer = enemy.duration - TUNE.combat.apexHold - 0.16 * index
-    return enemy
-  })
-  let protection = 0, evadedHurt = false, safeContact = false
+  const archGroup = (count: number) => {
+    begin()
+    const x0 = 4.5, z0 = -22.25
+    g.physics.reset(x0, z0)
+    return [[0, -1.55], [1.6, 0], [-1.55, 0], [0, 1.55]].slice(0, count).map(([x, z], index) => {
+      const enemy = g.spawn('roamer', x0 + x, z0 + z)
+      enemy.wind(Math.hypot(x, z))
+      enemy.timer = enemy.duration - TUNE.combat.apexHold - 0.16 * index
+      return enemy
+    })
+  }
+  const group = archGroup(4)
+  let protection = 0, safeContact = false
   tick(115, () => {
-    if (g.hitProtection > 0) {
-      protection ||= g.hitProtection
-      if (group.slice(2).some((e) => e.landed) && g.hp === TUNE.health - 2 * group[0].spec.damage)
-        safeContact = true
-    }
-    if (!evadedHurt && protection > 0 && g.sword.stun > 0 && g.sword.canStep) {
-      tapShift()
-      evadedHurt = true
-    }
+    if (g.hitProtection === 0) return
+    protection ||= g.hitProtection
+    if (group.slice(2).some((e) => e.landed) && g.hp === TUNE.health - 2 * group[0].spec.damage)
+      safeContact = true
   })
-  record('三连断拱门四向夹击触发二击保护，受击后段可风步',
-    g.area === '三连断拱门' && protection === TUNE.combat.damageProtection && safeContact &&
-      evadedHurt && g.events.some(({ name }) => name === 'wind-step'),
-    { area: g.area, protection, safeContact, evadedHurt, hp: g.hp, events: g.events },
+  record('三连断拱门四向夹击的第三刀被二击保护吸收',
+    g.area === '三连断拱门' && protection === TUNE.combat.damageProtection && safeContact && g.taken === 2,
+    { area: g.area, protection, safeContact, hp: g.hp, contacts: group.map((e) => e.landed), events: g.events },
+  )
+  archGroup(3)
+  let hurtAt = 0, stepAt = 0
+  tick(86, () => {
+    if (!hurtAt && g.taken > 0) hurtAt = g.elapsed
+    const recovered = g.events.find(({ name }) => name === 'wind-step')
+    if (recovered) stepAt = recovered.t
+    if (!stepAt && g.sword.stun > 0 && g.sword.canStep) tapShift()
+  })
+  const escapeDelay = stepAt - hurtAt
+  record('三连断拱门三向夹击中，受击后半段可立刻风步',
+    g.area === '三连断拱门' && hurtAt > 0 && escapeDelay >= 0.075 && escapeDelay < 0.10 &&
+      g.hp > TUNE.health - 3 * group[0].spec.damage,
+    { area: g.area, hurtAt, stepAt, escapeDelay, hp: g.hp, events: g.events },
+  )
+  begin()
+  const rearGuard = g.spawn('roamer', 0, 6.55)
+  rearGuard.wind(1.55)
+  sendQ(true)
+  tick(130)
+  sendQ(false)
+  record('长按架刀只承接正面来刀',
+    g.hp === TUNE.health - rearGuard.spec.damage && g.events.some(({ name }) => name === 'hurt'),
+    { hp: g.hp, events: g.events },
+  )
+  const aimChanges = [40, 65].map((bearing) => {
+    begin()
+    const angle = bearing * Math.PI / 180
+    place(2.6 * Math.sin(angle), 5 - 2.6 * Math.cos(angle))
+    const facing = g.physics.facing
+    g.input.keys.add('KeyW')
+    tapPointer(0)
+    tick(1)
+    return facing - g.physics.facing
+  })
+  g.input.keys.clear()
+  record('走砍朝前方扇形内的目标平滑修正',
+    Math.abs(aimChanges[0] - TUNE.combat.assistTurn * TUNE.step) < 0.0001 && Math.abs(aimChanges[1]) < 0.0001,
+    { aimChanges },
   )
   const cameraStart = new Vector3(-11, height(-11, -12) + 1.2, -8),
     dir = new Vector3(0, 0, -1)

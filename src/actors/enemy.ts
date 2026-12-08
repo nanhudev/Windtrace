@@ -175,7 +175,7 @@ export class Enemy {
       this.kind === 'guardian' ? 1 : this.kind === 'duelist' ? this.combo : 0
     // The marker is sampled on the strike pose. A long pounce needs more travel before it reaches that pose.
     this.impactPhase = this.kind === 'beast' ? clamp((distance - 1.48) / (13.3 * this.spec.cut), 0.23, 0.48)
-      : this.kind === 'guardian' ? 0.46
+      : this.kind === 'guardian' ? 0.516 + clamp((distance - 2.12) * 0.05, -0.012, 0.026)
       : this.kind === 'duelist' ? [0.38, 0.38, 0.35][this.combo]
       : 0.37
     this.serial++
