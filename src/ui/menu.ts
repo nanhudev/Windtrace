@@ -9,8 +9,8 @@ const gear =
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
-  [['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'], ['Q / 右键', '防反']],
-  [['长按左键', '蓄力斩'], ['Tab / 中键', '锁定'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停']],
+  [['WASD', '移动'], ['鼠标 / V', '视角'], ['左键', '挥刀'], ['Q / 右键', '防反'], ['Shift', '风步']],
+  [['空格', '跳跃'], ['Tab / 中键', '锁定'], ['R', '收拔刀'], ['Esc', '暂停']],
 ].map(group => `<div class="keys-group">${group.map(([key, label]) =>
   `<span><kbd>${key}</kbd>${label}</span>`).join('')}</div>`).join('')
 export const settingsTabs = {
@@ -48,13 +48,12 @@ export function rangeFill(key: RangeSetting, value: number) {
 function quickReference(guard: Settings['guardBinding']) {
   const parry = guard === 'mouse' ? '右键' : guard === 'keyboard' ? 'Q' : 'Q / 右键'
   const moves = [
+    ['蓄力重斩', '按住左键', '首刀立即出手，持续按住后追加一次重斩。'],
     ['三段斩', '左键 ×3', '收招前接续左键。'],
-    ['居合', '收刀时左键', '拔刀横斩，接轻击三连。'],
-    ['蓄力斩', '长按左键', '起手后继续按住，接重斩压制敌人架势。'],
-    ['防反反击', parry + ' → 左键', '敌刃转白时轻点，精准防反后追击。'],
-    ['风步', 'Shift', '配合方向键突进，无方向时后撤。猩红危技也可跳过。'],
-    ['锁定', 'Tab / 中键', '锁定后用滚轮或轻甩鼠标切换目标。'],
-    ['破防绝杀', '左键', '敌人架势崩溃后追击，命中恢复生命。'],
+    ['精准防反', parry + ' → 左键', '刃光转白时轻点防反，接左键反击。'],
+    ['破势处决', '左键', '敌人架势崩溃后，靠近并追击。'],
+    ['风步', 'Shift', '配合方向键突进，无方向时后撤。'],
+    ['锁定', 'Tab / 中键', '锁定后用滚轮切换目标。'],
   ]
   return `<details class="quick-reference"><summary>招式与键位速查</summary><dl>
     ${moves.map(([name, key, hint]) => `<div><dt>${name} <kbd>${key}</kbd></dt><dd>${hint}</dd></div>`).join('')}
@@ -164,6 +163,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
       ${ghost('title', '回到标题')}</div>
       ${saveStatus}`)
   }
+  if (state.mode !== 'won' && state.mode !== 'lost') return ''
   const won = state.mode === 'won'
   const heading = g.practice ? won ? '试炼已成' : '再候刃光' : won ? '风又认得这条路' : '止步于风中'
   const caption = g.practice ? '风息古道仍在前方。' : won ? '残塔的风幡落下，一条旧路重新显现。' : '古道还记得你的脚步。'
@@ -179,7 +179,8 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <div class="result-heading"><h2 id="panel-heading">${heading}</h2><span class="result-seal" aria-label="评级 ${rating}">${rating}</span></div>
     <p class="caption">${caption}</p>
     <dl class="result">
-      ${stat('清剿', g.kills + ' / ' + g.fieldCount)}
+      ${g.practice ? stat('精准度', g.trialAccuracy === null ? '—' : g.trialAccuracy + '%')
+        : stat('清剿', g.kills + ' / ' + g.fieldCount)}
       ${stat('精准防反', g.parries)}
       ${stat('耗时', Math.floor(g.elapsed / 60) + '′ ' + String(Math.floor(g.elapsed % 60)).padStart(2, '0') + '″')}
     </dl>

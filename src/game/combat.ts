@@ -1,6 +1,6 @@
 import { rootDistance } from '../actors/strokes'
 import { Triangle, Vector3 } from 'three'
-import { IAI_STAGE, TUNE, CHARGED_STAGE, clamp } from '../core/config'
+import { AIR_IAI_STAGE, IAI_STAGE, TUNE, CHARGED_STAGE, clamp } from '../core/config'
 
 const tri = new Triangle(),
   nearest = new Vector3(),
@@ -83,7 +83,7 @@ export class Sword {
   get window() { return TUNE.combat.guardWindow }
   drive = 0
   get move() { return this.stage }
-  get iai() { return this.stage === IAI_STAGE }
+  get iai() { return this.stage === IAI_STAGE || this.stage === AIR_IAI_STAGE }
   get guardPhase() {
     return clamp((this.guardAge + TUNE.step) / TUNE.combat.guardRaise, 0, 1)
   }
@@ -115,6 +115,7 @@ export class Sword {
   }
   get spec() {
     if (this.stage === CHARGED_STAGE) return TUNE.combat.charged
+    if (this.stage === AIR_IAI_STAGE) return TUNE.combat.airIai
     if (this.iai) return TUNE.combat.iai
     return this.stage === 3
       ? TUNE.combat.counter
@@ -206,7 +207,11 @@ export class Sword {
       if (actorDt > 0)
         this.drive = (rootDistance(this.move, this.phase) - rootDistance(this.move, from)) / actorDt
       const p = this.phase
-      if (
+      if (!intent.stepping && intent.finisher && this.stage !== 3 &&
+          this.buffer > 0 && this.canFinish) {
+        this.counterLeft = 0
+        this.cut(3)
+      } else if (
         (this.stage < 2 || this.iai) &&
         'chain' in spec && p >= (this.seen.size ? spec.chain : spec.close) &&
         this.buffer > 0
@@ -217,11 +222,6 @@ export class Sword {
         this.stage = -1
         this.comboGrace = TUNE.combat.comboGrace
       }
-    }
-    if (intent.finisher && this.buffer > 0 && this.canFinish && !intent.stepping &&
-        !intent.holdGuard && this.stage >= 0 && actorDt > 0) {
-      this.counterLeft = 0
-      this.cut(3)
     }
     if (
       !intent.stepping &&

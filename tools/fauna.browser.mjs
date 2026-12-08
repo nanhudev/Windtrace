@@ -110,7 +110,7 @@ try {
     let input=false, reflected=false
     for(let i=0;i<430;i++) {
       step()
-      if(!input && g.events.some(e=>e.name==='arrow-cue')) {
+      if(!input && g.events.some(e=>e.name==='wind-arrow-cue')) {
         input=true
         for(const type of ['keydown','keyup']) document.dispatchEvent(new KeyboardEvent(type,{code:'KeyQ',bubbles:true,cancelable:true}))
       }
@@ -130,12 +130,37 @@ try {
       for(const type of ['keydown','keyup'])
         document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}))
     }
+    const matrix=new T.Matrix4(), point=new T.Vector3()
+    const getY=wild=>{
+      wild.birds.mesh.getMatrixAt(0,matrix)
+      return point.setFromMatrixPosition(matrix).y
+    }
     const counts = new T.Scene()
     const newWild = () => new fauna.constructor(counts)
     const fresh=()=>{
       g.start(77331)
       for(const e of g.enemies) e.rig.dispose()
       g.enemies.length=0
+    }
+    fresh()
+    g.physics.reset(-3.1,-1)
+    const foe=g.spawn('roamer',-3.1,-2.7)
+    foe.pos.y=g.physics.height(foe.pos.x,foe.pos.z)
+    foe.enter('broken',20)
+    g.input.setControls('drag','both')
+    const clashWild=newWild()
+    let clashes=0
+    g.onClash=at=>{ clashes++; clashWild.startle(at) }
+    clashWild.update(1/60,g.physics.pos,false)
+    const ground=getY(clashWild)
+    g.input.canvas.dispatchEvent(new PointerEvent('pointerdown',{button:0}))
+    window.dispatchEvent(new PointerEvent('pointerup',{button:0}))
+    let rise=0
+    const observer=new T.Vector3(60,0,60)
+    for(let i=0;i<210;i++){
+      step()
+      clashWild.update(1/120,observer,true)
+      rise=Math.max(rise,getY(clashWild)-ground)
     }
     fresh()
     g.input.yaw=0
@@ -174,8 +199,10 @@ try {
     for(const group of [scene,counts])group.traverse(node=>{
       if(node.isInstancedMesh) {node.dispose();node.geometry.dispose();node.material.dispose()}
     })
-    return {gust,motes,draws,triangles,average}
+    g.onClash=at=>fauna.startle(at)
+    return {clashes,rise,gust,motes,draws,triangles,average}
   })
+  assert.ok(ecology.clashes>0 && ecology.rise>1,JSON.stringify(ecology))
   assert.ok(ecology.gust && ecology.motes>.18,JSON.stringify(ecology))
   assert.equal(ecology.draws,3)
   assert.ok(ecology.triangles<37000,JSON.stringify(ecology))

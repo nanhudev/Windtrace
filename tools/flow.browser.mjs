@@ -122,7 +122,7 @@ try {
     const data = JSON.parse(localStorage.getItem(key))
     const { checkpoint } = data
     Object.assign(checkpoint, {
-      level: 3, xp: 25, totalXp: 145, pendingUpgrades: 1, owned: ['wind-slash'], techniques: ['resonance'],
+      level: 3, xp: 25, totalXp: 145, pendingUpgrades: 1, owned: ['wind-slash'], techniques: ['resonance'], wind: { energy: 68 },
       hp: 68, defeated: [1, 2], parries: 3, tutorialReleased: true,
     })
     checkpoint.foes[0] = checkpoint.foes[1] = 0
@@ -131,7 +131,7 @@ try {
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await control('continue').waitFor({ state: 'visible', timeout: 35000 })
-  assert.match(await page.locator('.journey-detail').textContent(), /已清剿 2\/13 · /)
+  assert.match(await page.locator('.journey-detail').textContent(), /^已清剿 2\/13 · /)
   assert.equal((await prefs()).effectsVolume, 0)
   await control('continue').click()
   await hud.waitFor({ state: 'visible' })
@@ -140,12 +140,11 @@ try {
   assert.equal(restored.seed, saved.seed)
   assert.deepEqual(restored.foes, enriched.foes)
   assert.deepEqual(restored.defeated, [1, 2])
-  assert.equal(restored.owned, undefined)
-  assert.equal(restored.level, undefined)
   assert.deepEqual([restored.hp, restored.parries], [68, 3])
+  for (const field of ['level', 'xp', 'totalXp', 'pendingUpgrades', 'owned', 'techniques', 'wind'])
+    assert.ok(!(field in restored), field + ' should be removed when continuing')
   await page.getByText('残敌 11', { exact: true }).waitFor()
   assert.ok(Math.hypot(...restored.position.map((n, i) => n - saved.position[i])) < 1.25)
-
   await pause()
   await control('title').click()
   const beforePractice = (await profile()).checkpoint
@@ -183,44 +182,6 @@ try {
   assert.equal((await profile()).checkpoint.defeated.length, 0)
   const glError = await page.locator('#game').evaluate(canvas => canvas.getContext('webgl2').getError())
   assert.equal(glError, 0)
-
-  const field = (await profile()).checkpoint
-  await page.evaluate((checkpoint) => {
-    const key = 'windtrace.save.v1'
-    const slot = JSON.parse(localStorage.getItem(key))
-    slot.checkpoint = { ...checkpoint, level: 3, totalXp: 120, xp: 0, pendingUpgrades: 2, techniques: [] }
-    localStorage.setItem(key, JSON.stringify(slot))
-  }, field)
-  await page.reload()
-  await control('continue').click()
-  const cards = control('learn')
-  const hint = page.locator('.insight-hint')
-  await cards.first().waitFor({ state: 'visible' })
-  assert.equal(await cards.count(), 3)
-  await page.keyboard.press('Escape')
-  await cards.first().waitFor({ state: 'detached' })
-  assert.match(await hint.innerText(), /Tab .*2/)
-  await page.keyboard.press('Tab')
-  await cards.first().waitFor({ state: 'visible' })
-  const first = await cards.first().getAttribute('data-technique')
-  await page.keyboard.press('1')
-  assert.deepEqual((await profile()).checkpoint.techniques, [first])
-  assert.match(await page.locator('.insight-box .caption').innerText(), /1/)
-  await page.reload()
-  await control('continue').click()
-  await cards.first().waitFor({ state: 'visible' })
-  assert.equal(await cards.count(), 3)
-  const second = await cards.nth(1).getAttribute('data-technique')
-  await cards.nth(1).click()
-  await cards.first().waitFor({ state: 'detached' })
-  await hint.waitFor({ state: 'hidden' })
-  assert.deepEqual((await profile()).checkpoint.techniques, [first, second])
-
-  await pause()
-  await control('techniques').click()
-  assert.equal(await page.locator('.arsenal-panel .learned-deck li').count(), first === second ? 5 : 6)
-  await control('dismiss-overlay').click()
-
 
   await control('settings').click()
   await tab('story').click()

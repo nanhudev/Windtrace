@@ -217,7 +217,7 @@ export async function verifyDuel(page, url) {
     const scout = g.spawn('wisp', 0, -1.5)
     scout.face = 0
     scout.wind()
-    const arrowCue = until(() => g.events.some(event => event.name === 'arrow-cue'), 280)
+    const arrowCue = until(() => g.events.some(event => event.name === 'wind-arrow-cue'), 280)
     if (arrowCue) press('KeyQ')
     const reflected = until(() => scout.hp < 42, 240) && g.events.some(event => event.name === 'reflect')
     const arrow = { cue: arrowCue, reflected, hp: g.hp, damage: 42 - scout.hp }

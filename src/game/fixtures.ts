@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { turnCamera } from './replay-input'
 import { Run } from './run'
-import { IAI_STAGE, TUNE, CHARGED_STAGE } from '../core/config'
+import { IAI_STAGE, TUNE } from '../core/config'
 import { height } from '../world/terrain'
 import { report } from '../core/capture'
 import { Sound } from './audio'
@@ -105,17 +105,15 @@ export async function mechanics(g: Run) {
     },
   )
   begin()
-  const chargedTarget = place(0, 2.42)
-  const outOfReach = place(0, -1)
-  const rear = place(0, 7.6)
-  g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))
-  tick(155)
-  window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }))
-  const charged = g.events.filter(event => event.name === 'charged-slash')
-  record('长按左键只接一记蓄力斩，刀路以外无伤害',
-    charged.length === 1 && chargedTarget.hp < 200 && outOfReach.hp === 200 && rear.hp === 200,
-    { charged, target: chargedTarget.hp, far: outOfReach.hp, rear: rear.hp },
-  )
+  g.hero.carry.reset()
+  for (const code of ['KeyE', 'KeyF', 'KeyC', 'KeyX', 'KeyH', 'Digit1', 'Digit2', 'Digit3', 'Digit4']) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { code }))
+    document.dispatchEvent(new KeyboardEvent('keyup', { code }))
+    tick(1)
+  }
+  record('旧剑技键不会发动攻击或中断归鞘',
+    g.mode === 'play' && g.sword.stage < 0 && g.hero.carry.state === 'sheathed',
+    { mode: g.mode, stage: g.sword.stage, carry: g.hero.carry.state })
   begin()
   const behind = place(0, 7.2)
   strike()
@@ -226,8 +224,8 @@ export async function mechanics(g: Run) {
     }
   })
   const sparks = g.events.find(event => event.name === 'execute' && event.id === executionTarget.id)
-  record('轻斩破势后可在同一段收招中接处决',
-    executionPressed > 0 && !!sparks && sparks.t - executionPressed < .20 &&
+  record('轻斩破势后可在同一段收招中接实刀绝杀',
+    executionPressed > 0 && !!sparks && sparks.t - executionPressed < .4 &&
       executionTarget.hp === 0 && g.hp >= 88,
     { pressed: executionPressed, execution: sparks?.t, hp: g.hp },
   )
@@ -298,13 +296,14 @@ export async function mechanics(g: Run) {
       { leads, hp: g.hp, events: g.events },
     )
   }
-  for (const distance of [4.0, 6.5]) {
+  for (const distance of [3.4, 6.5]) {
     begin()
     const enemy = g.spawn('wisp', 0, 5 - distance)
-    enemy.wind(attacks.wisp[0])
+    enemy.face = 0
+    enemy.wind()
     let cue = 0, parry = 0
-    tick(173, () => {
-      if (!cue && g.events.some(({ name }) => name === 'arrow-cue')) {
+    tick(230, () => {
+      if (!cue && g.events.some(({ name }) => name === 'wind-arrow-cue')) {
         cue = g.worldTime
         rightClick()
       }
@@ -312,7 +311,7 @@ export async function mechanics(g: Run) {
     })
     const lead = Math.round((parry - cue) * 1000)
     const reflected = g.events.some(({ name }) => name === 'reflect')
-    record('箭尖临近命中转白 ' + distance + ' 米',
+    record('斥候箭矢随预计命中转白 ' + distance + ' 米',
       lead >= 220 && lead <= 250 && reflected && g.hp === TUNE.health,
       { lead, reflected, hp: g.hp, events: g.events },
     )

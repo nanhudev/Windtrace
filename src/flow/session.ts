@@ -149,7 +149,7 @@ export class Session {
   }
 
   private save() {
-    if (!this.ownsJourney || !['play', 'pause'].includes(this.game.mode)) return
+    if (!this.ownsJourney || this.game.mode !== 'play' && this.game.mode !== 'pause') return
     const checkpoint = this.game.checkpoint()
     if (!checkpoint) return
     this.saveClock = 0

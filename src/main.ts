@@ -62,6 +62,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
+  if (fauna) game.onClash = (at) => fauna.startle(at)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -165,7 +166,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     if (frames > 0 && !qa && game.mode === 'title' && stamp - prev < 15) return
     const started = performance.now()
     film.profile = game.debug
-    effects.signals.setReduced(session.settings.reducedFlash)
     const raw = (stamp - prev) / 1000
     prev = stamp
     const dt = clamp(raw, 0, TUNE.maxFrame)
@@ -349,7 +349,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       game.hero.batch?.sync()
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
-
+    effects.signals.setReduced(session.settings.reducedFlash)
+    if (game.mode !== 'play') effects.signals.hideTactical()
     film.cpuSimulation = performance.now() - started
     const backdrop = game.flow.state
     film.blur = freeze() ? backdrop.mode !== 'opening' && backdrop.panel === 'settings' ? .27 : 1 : 0

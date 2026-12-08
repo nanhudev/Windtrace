@@ -5,7 +5,7 @@ import { Mesh, Vector3, type Object3D } from 'three'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
 import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
-import { IAI_STAGE, CHARGED_STAGE, TUNE } from '../src/core/config'
+import { CHARGED_STAGE, IAI_STAGE, TUNE } from '../src/core/config'
 
 test('each strike loads, accelerates through contact, overshoots and returns', () => {
   for (let stage = 0; stage <= IAI_STAGE; stage++) {

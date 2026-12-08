@@ -59,7 +59,7 @@ export class Carry {
     return true
   }
   // Only player intent enters this path. Enemy sentries request their own draw from AI.
-  intent(dt: number, engaged: boolean, attack: boolean, guard: boolean, toggle: boolean, busy: boolean, quietScale = 1) {
+  intent(dt: number, engaged: boolean, attack: boolean, guard: boolean, toggle: boolean, busy: boolean) {
     if (attack || guard) {
       this.quiet = 0
       this.draw(guard ? 'guard' : 'attack')
@@ -75,7 +75,7 @@ export class Carry {
       return
     }
     this.quiet += dt
-    if (this.autoSheathAfter !== null && this.quiet + 1e-9 >= this.autoSheathAfter * quietScale)
+    if (this.autoSheathAfter !== null && this.quiet + 1e-9 >= this.autoSheathAfter)
       this.sheath(false)
 
   }

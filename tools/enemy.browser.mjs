@@ -63,29 +63,27 @@ try {
     }
 
     start()
-    const archer = g.spawn('wisp', 0, -1.5)
-    archer.face = 0
-    archer.wind(attacks.wisp[0])
+    const scout = g.spawn('wisp', 0, -1.5)
+    scout.face = 0
+    scout.wind()
     let defend = Infinity, cueTime = 0
-    const before = archer.hp
-    for (let i = 0; i < 390 && archer.hp === before; i++) {
+    const before = scout.hp
+    for (let i = 0; i < 390 && scout.hp === before; i++) {
       if (g.elapsed >= defend) {
         guard()
         defend = Infinity
       }
       const events = g.events.length
       step(1)
-      if (g.events.slice(events).some((event) => event.name === 'arrow-cue')) {
+      if (g.events.slice(events).some((event) => event.name === 'wind-arrow-cue')) {
         cueTime = g.worldTime
         defend = g.elapsed + .134
       }
     }
     const arrow = {
-      fired: g.events.some((event) => event.name === 'arrow'),
+      fired: g.events.some((event) => event.name === 'wind-arrow'),
       reflected: g.events.some((event) => event.name === 'reflect'),
-      damage: before - archer.hp,
-      hp: g.hp,
-      cueTime,
+      damage: before - scout.hp, hp: g.hp, cueTime,
     }
 
     start()
@@ -138,6 +136,7 @@ try {
     step(8)
     render()
     const eye = g.input.firstPerson
+    const edge = g.effects.signals.edgeVisible
     start()
     g.physics.reset(0,9.7)
     const actor = g.spawn('roamer',0,2.8)
@@ -177,7 +176,7 @@ try {
     })
     const pose = {parryLift,kneel,asymmetry:Math.abs(forwardKnee-backKnee),raisedBoot,models}
     const gl = film.renderer.getContext().getError()
-    return { defenses, arrow, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, gl, pose, step: TUNE.step }
+    return { defenses, arrow, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, edge, gl, pose, step: TUNE.step }
   })
   console.log(JSON.stringify(combat))
   assert.ok(combat.defenses.every((row) => row.parries === 1 && row.hp === 100), JSON.stringify(combat.defenses))
@@ -193,6 +192,7 @@ try {
   assert.equal(combat.arcades.archOutside, 0)
   assert.ok(combat.arcades.archAttackers <= 2 && combat.arcades.archGap >= .68)
   assert.equal(combat.eye, true)
+  assert.equal(combat.edge, true)
   assert.equal(combat.gl, 0)
   assert.ok(combat.pose.parryLift > .22 && combat.pose.kneel > .24 && combat.pose.asymmetry > .18,JSON.stringify(combat.pose))
   assert.ok(combat.pose.raisedBoot > .15,JSON.stringify(combat.pose))

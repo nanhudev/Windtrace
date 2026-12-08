@@ -121,7 +121,7 @@ export class Enemy {
     return this.state === 'swing' && !this.landed && !this.rangedBeat &&
       this.secondsToImpact <= impactStart && this.secondsToImpact >= -impactEnd
   }
-  get rangedBeat() { return this.beat.style === 'arrow' }
+  get rangedBeat() { return this.beat.style === 'wind-arrow' }
   get radial() { return this.beat.style === 'tail' || this.beat.style === 'stomp' }
   get canFinish() { return this.state === 'broken' && this.finishable }
   consumeFinish() { this.finishable = false }
@@ -247,7 +247,7 @@ export class Enemy {
   deflect(direction: Vector3) {
     this.landed = true
     this.air = 0
-    this.knock.copy(direction).multiplyScalar(this.kind === 'guardian' ? 2.75 : this.kind === 'duelist' ? 3.85 : 5.25)
+    this.knock.copy(direction).multiplyScalar(this.kind === 'guardian' ? 2.45 : this.kind === 'duelist' ? 3.55 : 4.8)
     this.hitDirection.copy(direction)
     this.hitPower = 1.13
     if (this.state === 'swing')

@@ -176,17 +176,19 @@ test('journey, results and seen marker survive reloads without overwriting a new
   assert.equal(new JourneyStore(storage).seenOpening, true)
 })
 
-test('old saves migrate with fixed IDs, discarding skill data', () => {
+test('the old storage key migrates while ignoring removed combat progression', () => {
   const storage = memoryStorage()
-  const legacy = { ...checkpoint, earned: 55, level: 2, owned: ['wind-slash'], pendingUpgrades: 1 }
+  const legacy = { ...checkpoint, facing: undefined, defeated: undefined,
+    xp: 'obsolete', earned: 55, level: 2, wind: { energy: 61 }, techniques: ['stride'] }
   storage.setItem('windtrace.journey.v1', JSON.stringify({ version: 1, checkpoint: legacy }))
   storage.setItem('windtrace.opening.seen.v1', '1')
   const store = new JourneyStore(storage)
-  assert.deepEqual(store.checkpoint, checkpoint)
   assert.deepEqual(store.checkpoint?.defeated, [1])
   assert.equal(store.seenOpening, true)
-  assert.ok(store.save(checkpoint))
-  assert.equal(JSON.parse(storage.getItem(saveKey)!).version, 1)
+  assert.ok(store.save(store.checkpoint!))
+  const written = JSON.parse(storage.getItem(saveKey)!)
+  assert.equal(written.version, 1)
+  assert.deepEqual(Object.keys(written.checkpoint).sort(), Object.keys(checkpoint).sort())
   storage.setItem(saveKey, '{"version":99}')
   assert.equal(new JourneyStore(storage).checkpoint, null)
   storage.setItem(saveKey, '{invalid')
@@ -211,17 +213,19 @@ test('the 15-enemy format keeps its scout defeats and victory when reopening the
   assert.deepEqual(store.result, { outcome: 'won', elapsed: 85, kills: totalFoes, parries: 9 })
 })
 
-test('retired progression is discarded and the best trial streak survives', () => {
+test('current saves ignore obsolete progression while keeping health and trial records', () => {
   const values = new Map<string, string>()
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value) },
   }
-  const saved = decodeJourney({
-    ...checkpoint, level: 3, xp: 0, totalXp: 120,
-    techniques: ['stride', 'unknown', 'stride', 'whitewake'],
-  })!
-  assert.deepEqual(saved, checkpoint)
+  const retained = { ...checkpoint }
+  storage.setItem(saveKey, JSON.stringify({ version: 1, checkpoint: {
+    ...retained, level: -2, xp: null, pendingUpgrades: 10, owned: ['obsolete'],
+    techniques: { stale: true }, wind: { energy: 95 }, breath: { charges: 2 },
+  } }))
+  const saved = decodeJourney(JSON.parse(storage.getItem(saveKey)!).checkpoint)!
+  assert.deepEqual(saved, retained)
   const store = new JourneyStore(storage)
   assert.ok(store.save(saved))
   store.rememberTrialBest(5)

@@ -143,6 +143,19 @@ export class Fauna {
     this.animals = batch(scene, 'deer', this.deer.length, this.clock)
   }
 
+  startle(origin: Readonly<T.Vector3>) {
+    const send = (animal: Animal, limit: number) => {
+      if (Number.isFinite(animal.age)) return
+      const dx = animal.to.x - origin.x, dz = animal.to.z - origin.z
+      const distance = Math.hypot(dx, dz)
+      if (distance > limit || Math.abs(animal.to.y - origin.y) > 4) return
+      animal.alarm = Math.min(animal.alarm, distance / 23)
+      animal.turn = dx < 0 ? -1 : 1
+    }
+    for (const bird of this.flock) send(bird, 11)
+    for (const deer of this.deer) send(deer, 8)
+  }
+
   private markWake(player: Readonly<T.Vector3>, active: boolean) {
     const dx = player.x - this.lastPlayer.x, dz = player.z - this.lastPlayer.z
     const distance = Math.hypot(dx, dz)

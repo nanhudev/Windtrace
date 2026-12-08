@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-const lifetimes = [.108, .119, .158, .137, .155, .129] as const
+const lifetimes = [.108, .119, .158, .137, .155, .129, .142] as const
 const capacity = 768
 const radial = [0, 1, 1, 0, 1, 0]
 const current = [false, false, true, false, true, true]

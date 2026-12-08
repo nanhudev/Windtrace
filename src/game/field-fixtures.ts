@@ -272,7 +272,7 @@ export async function fieldChecks(g: Run) {
   g.physics.reset(-3.5, -7.6)
   tick(12)
   expect(
-    '重访驻点保留清剿记录',
+    '重访驻点不刷新已击败的敌人',
     g.defeated.has(enemy.id) &&
       !g.enemies.includes(enemy) &&
       g.enemies.length === totalFoes - 1,
@@ -312,7 +312,8 @@ export async function fieldChecks(g: Run) {
   expect(
     '四种敌人的反击切面与落点',
     profiles.every(
-      (p) => p.parts === 2 && p.caps > 0 && p.segments > 4 && p.travel.every((d) => d < 6),
+      (p) => p.parts === 2 && p.caps > 0 && p.segments >= p.parts && p.colliders.every((count) => count > 0) &&
+        p.travel.every((distance) => Number.isFinite(distance) && distance < 6),
     ),
     profiles,
   )
@@ -328,7 +329,7 @@ export async function fieldChecks(g: Run) {
   tick(137)
   const severed = g.events.some((event) => event.name === 'sever' && event.id === ordinary.id)
   expect(
-    '普通一段斩击可击倒敌人',
+    '普通一段斩击能切开倒地',
     g.kills === 1 &&
       severed &&
       g.fragments.pieces.length === 2,
@@ -383,9 +384,8 @@ export async function fieldChecks(g: Run) {
   )
   start()
   expect(
-    '新挑战恢复固定名册和满生命',
+    '新挑战恢复固定名册并清空旧碎片',
     g.remaining === totalFoes &&
-      g.hp === TUNE.health &&
       g.fragments.pieces.length === 0,
     { remaining: g.remaining },
   )

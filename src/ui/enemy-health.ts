@@ -45,11 +45,10 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat', boss?: Enemy) {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat', boss?: Enemy, finish?: Enemy | null) {
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
-    const finish = game.finishTarget
     camera.updateWorldMatrix(true, false)
     for (const [enemy, meter] of this.meters) {
       if (enemy.hp > 0 && !enemy.removed && game.enemies.includes(enemy)) continue
@@ -88,15 +87,12 @@ export class EnemyHealth {
       meter.box.hidden = meter.occluded
       if (meter.occluded) continue
 
-      const finishing = enemy === finish,
-        broken = enemy.state === 'broken',
+      const broken = enemy.state === 'broken',
         scale = clamp(1.18 - distance * 0.026, 0.64, 1)
       meter.box.style.transform =
         `translate3d(${(this.screen.x + 1) * innerWidth / 2}px, ${(1 - this.screen.y) * innerHeight / 2}px, 0) translate(-50%, -100%) scale(${scale})`
-      meter.box.classList.toggle('execute-ready', finishing)
-      meter.box.classList.toggle('locked', enemy === game.lock.target)
+      meter.box.classList.toggle('finish-ready', enemy === finish)
       meter.box.classList.toggle('broken', broken)
-      meter.box.classList.toggle('posture-hit', enemy.posture > 0)
       health(meter.box, meter.health, enemy.hp, enemy.spec.hp, dt)
       meter.posture.style.transform = `scaleX(${enemy.posture})`
     }

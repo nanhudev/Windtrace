@@ -85,6 +85,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     parries, counters,
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
+
   }
 }
 

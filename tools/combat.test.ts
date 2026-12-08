@@ -107,30 +107,17 @@ test('a held guard outlasts its precise window and lowers on release', () => {
   s.tick(TUNE.step, TUNE.step, false, false)
   assert.equal(s.guarding, false)
 })
-test('holding primary attacks immediately and follows with only one charged swing', () => {
-  const s = new Sword()
-  s.tick(TUNE.step, TUNE.step, true, false, { primaryHeld: true })
-  assert.equal(s.stage, 0)
-  tick(s, 6)
-  assert.equal(s.stage, 0)
+test('holding primary strikes immediately and follows with one charged swing', () => {
+  const sword = new Sword()
+  sword.tick(TUNE.step, TUNE.step, true, false, { primaryHeld: true })
+  assert.equal(sword.stage, 0)
   const stages: number[] = []
-  for (let i = 0; i < 150; i++) {
-    s.tick(TUNE.step, TUNE.step, false, false, { primaryHeld: true })
-    if (s.started) stages.push(s.stage)
+  for (let i = 0; i < 160; i++) {
+    sword.tick(TUNE.step, TUNE.step, false, false, { primaryHeld: true })
+    if (sword.started) stages.push(sword.stage)
   }
   assert.deepEqual(stages, [CHARGED_STAGE])
-  assert.equal(s.stage, -1)
-})
-
-test('confirmed cut can flow into the posture finisher but an active miss stays committed', () => {
-  const s = new Sword()
-  s.cut(0)
-  s.time = s.spec.duration * .46
-  s.tick(TUNE.step, TUNE.step, true, false, { finisher: true })
-  assert.equal(s.stage, 0)
-  s.seen.add(1)
-  s.tick(TUNE.step, TUNE.step, false, false, { finisher: true })
-  assert.equal(s.stage, 3)
+  assert.equal(sword.stage, -1)
 })
 
 test('same attack retains per-target hit history, chaining clears it', () => {

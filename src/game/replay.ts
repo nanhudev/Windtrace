@@ -176,7 +176,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   }
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
-    if (name === 'cue' || name === 'arrow-cue') {
+    if (name === 'cue' || name === 'wind-arrow-cue') {
       guardAt = g.elapsed + TUNE.step
     }
     if (name === 'danger-cue') {

@@ -12,7 +12,7 @@ import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
 const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
-const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, .arsenal-scroll'
+const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'
 
 export class Interface {
   host = document.getElementById('ui')!
@@ -183,7 +183,7 @@ export class Interface {
   private dismissOverlay() {
     this.overlay = undefined
     this.render(this.session.saves.checkpoint || this.session.saves.result
-        ? '[data-action="clear-save"]' : '[aria-selected="true"]')
+      ? '[data-action="clear-save"]' : '[aria-selected="true"]')
   }
 
   private navigate(event: KeyboardEvent) {
@@ -379,7 +379,7 @@ export class Interface {
               e.state +
               ' ' +
               Math.round(e.phase * 100) + '%　架势 ' + Math.round(e.posture * 100) + '%' +
-              (e.beat.danger && e.attackLive ? '　危' : e.ranged ? '　弓箭' : ''),
+              (e.beat.danger && e.attackLive ? '　危' : e.ranged ? '　风矢' : ''),
           )
           .join('\n')
     } else this.debugBox.textContent = this.fps.toFixed(0) + ' FPS'

@@ -149,7 +149,7 @@ export class EnemyMotion {
     if (attacking) {
       const u = wind ? charge : 1 - travel
       switch (beat.style) {
-        case 'arrow':
+        case 'wind-arrow':
           waist -= .085 * u
           chestYaw += .46 * u
           chest -= .16 * u

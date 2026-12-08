@@ -239,18 +239,9 @@ export class Sound {
     }
     if (beat === 'flick') this.air(1250, 2900, 0.065, 0.15)
   }
-  absorb(level = false, gilded = false) {
-    const notes = level ? [392, 494, 659] : gilded ? [988, 1319, 1760] : [622, 831]
-    notes.forEach((f, i) =>
-      this.tone(
-        f,
-        f * 0.998,
-        level ? 0.32 : 0.19,
-        level ? 0.115 : 0.065,
-        'sine',
-        i * 0.06,
-      ),
-    )
+  trialMilestone() {
+    for (const [index, pitch] of [988, 1319, 1760].entries())
+      this.tone(pitch, pitch * .998, .19, .065, 'sine', index * .06)
   }
   hit(heavy = false, pan = 0) {
     this.air(heavy ? 2350 : 3650, heavy ? 320 : 720, heavy ? .13 : .071, heavy ? .43 : .32, .96, pan)

@@ -11,9 +11,10 @@ const profile = {
 }
 
 async function inspect(id, name) {
-  const { browser, page } = await launch({ width: 640, height: 360 })
+  const software = process.env.WINDTRACE_SOFTWARE_GPU === '1'
+  const { browser, page } = await launch(software ? { width: 480, height: 270 } : { width: 640, height: 360 })
   const requests = new Set(), errors = []
-  page.setDefaultTimeout(90000)
+  page.setDefaultTimeout(software ? 180000 : 90000)
   page.on('request', request => requests.add(new URL(request.url()).pathname))
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
@@ -52,6 +53,9 @@ async function inspect(id, name) {
     await page.locator('#debug').waitFor({ state: 'visible' })
     await page.keyboard.press('KeyR')
     await page.waitForFunction(() => document.getElementById('debug').textContent.includes('drawn'))
+    await page.locator('#game').dispatchEvent('pointerdown', { button: 0 })
+    await page.locator('#game').dispatchEvent('pointerup', { button: 0 })
+    await page.waitForFunction(() => /刀段 [1-3]/.test(document.getElementById('debug').textContent))
     await page.keyboard.press('Space')
     await page.keyboard.press('Escape')
     await click('settings')
@@ -64,6 +68,9 @@ async function inspect(id, name) {
     assert.equal(await page.locator('#game').evaluate(canvas => canvas.getContext('webgl2').getError()), 0)
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ id, scene: name, checkpointsUntouched: true }))
+  } catch (error) {
+    console.error(JSON.stringify({ id, errors, page: await page.locator('body').innerText({ timeout: 3000 }).catch(() => '') }))
+    throw error
   } finally {
     await browser.close()
   }
