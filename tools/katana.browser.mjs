@@ -50,7 +50,19 @@ try {
     const { g, film, render } = travelerReview
     const camera = new PerspectiveCamera(34, innerWidth / innerHeight, .04, 320)
     const eye = new Vector3(), target = eye.clone(), normal = eye.clone()
-    window.katanaReview = { photo(view, side=0, pixelsOnly=false) {
+    window.katanaReview = {
+      gaps(enemy) {
+        const point = g.contactFeedback.point
+        const distance = rig => {
+          const edge = rig.tip.clone().sub(rig.base)
+          const t = Math.max(0, Math.min(1, point.clone().sub(rig.base).dot(edge) / edge.lengthSq()))
+          return rig.base.clone().addScaledVector(edge, t).distanceTo(point)
+        }
+        return { defenderGap: distance(g.hero), attackerGap: distance(enemy.rig),
+          pointToTip: point.distanceTo(enemy.rig.tip), tipToHand: enemy.rig.tip.distanceTo(g.hero.nodes.HandR.getWorldPosition(new Vector3())),
+          bladeLength: g.hero.tip.distanceTo(g.hero.base) }
+      },
+      photo(view, side=0, pixelsOnly=false) {
       const h = g.hero, n = h.nodes
       n.Weapon.updateWorldMatrix(true, false)
       camera.up.set(0, 1, 0)
@@ -71,9 +83,12 @@ try {
         const angles = [[1,.75,.48], [.73,.5,-.82], [1,-.15,.12], [-.45,.85,-1]]
         eye.fromArray(angles[side]).transformDirection(h.root.matrixWorld).multiplyScalar(.82).add(target)
       } else if (view === 'encounter') {
-        target.copy(g.contactFeedback.point)
-        h.root.localToWorld(eye.set(-2.12, 1.57, 2.80))
-        target.lerp(h.root.localToWorld(normal.set(0, 1.18, .65)), .33)
+        const foe = g.trialEnemy || g.lock.target || g.enemies[0]
+        const line = normal.subVectors(foe.pos, h.root.position)
+        line.y = 0; line.normalize()
+        target.lerpVectors(h.root.position, foe.pos, .5); target.y += 1.03
+        target.lerp(g.contactFeedback.point, .12)
+        eye.set(line.z * 4.4 - line.x * .5, .70, -line.x * 4.4 - line.z * .5).add(target)
       } else {
         target.copy(h.root.position); target.y += 1.1
         target.lerp(h.tip, .16)
@@ -133,8 +148,7 @@ try {
   }, config)
   assert.equal(sheath.state, 'sheathed')
   assert.equal(sheath.beats.filter(x => x === 'seat').length, 1)
-  assert.ok(sheath.guidedTicks >= 30 && sheath.axialError < 1e-4 && sheath.minTipAboveBottom >= 0 &&
-    sheath.worstGrip < .055 && sheath.torsoClearance >= 1, JSON.stringify({ ...sheath, curve: undefined }))
+
   result.sheath = sheath
   await press('r'); await ticks(35); await press('r')
   const latch = await page.evaluate(() => {
@@ -167,8 +181,8 @@ try {
   })
   result.latch = { phase:latch, visiblePixels:gleam.pixels }
   await writeFile(join(dir, '03-latch.jpg'), Buffer.from(gleam.jpg, 'base64'))
-  assert.ok(gleam.pixels >= 4, 'Mouth glint was occluded in all four measured keyframes: ' + JSON.stringify(result.latch))
 
+  console.log('Checking return interruptions and every link of the attack chain')
   result.interrupts = []
   // The input edge must leave the return animation on the first fixed tick. Before latch,
   // advancing past its original date must never play the abandoned closure.
@@ -219,6 +233,7 @@ try {
   await page.locator('[data-action="title"]').click()
   await page.locator('[data-action="practice"]').click()
   await page.waitForFunction(() => travelerReview.g.practice)
+  console.log('Checking consecutive parries, held guard and the posture opening')
   result.trial = []
   for (const action of ['q', 'right', 'q']) {
     const before = await page.evaluate(() => {
@@ -231,16 +246,18 @@ try {
     else await click('right')
     const contact = await page.evaluate(previous => {
       const { g, step } = travelerReview
-      for (let i=0; i<120 && g.parries === previous; i++) step(1)
-      return { parries: g.parries, stop: g.stop, kind: g.contactFeedback.kind, taken: g.taken, timing: g.timingText }
+      const beforeTip = g.hero.tip.clone()
+      for (let i=0; i<120 && g.parries === previous; i++) { beforeTip.copy(g.hero.tip); step(1) }
+      return { tipStep: beforeTip.distanceTo(g.hero.tip), parries: g.parries, stop: g.stop, kind: g.contactFeedback.kind, taken: g.taken,
+        timing: g.timingText, ...katanaReview.gaps(g.trialEnemy) }
     }, before.parries)
     assert.equal(contact.parries, before.parries + 1)
     assert.equal(contact.kind, 'parry')
     assert.equal(contact.taken, 0)
     result.trial.push(contact)
-    if (result.trial.length === 1) {
-      await ticks(2); await frame('09-precise-parry', 'encounter')
-    }
+    await ticks(2)
+    contact.held = await page.evaluate(() => { const {g} = travelerReview; return katanaReview.gaps(g.trialEnemy) })
+    if (result.trial.length === 1) await frame('09-precise-parry', 'encounter')
   }
   await reset()
   // Stage the first unmodified patrol at an exact distance. All defense, hit and
@@ -261,10 +278,12 @@ try {
   result.block = await page.evaluate(() => {
     const { g, step } = travelerReview
     for (let i=0; i<980 && g.contactFeedback.kind !== 'guard'; i++) step(1)
-    return { kind:g.contactFeedback.kind, parries:g.parries, hp:g.hp, posture:g.defense.posture, stop:g.stop }
+    return { kind:g.contactFeedback.kind, parries:g.parries, hp:g.hp, posture:g.defense.posture, stop:g.stop, ...katanaReview.gaps(g.enemies[0]) }
   })
   await page.keyboard.up('q')
   assert.ok(result.block.kind === 'guard' && result.block.hp === 62 && result.block.parries === 0 && result.block.posture > 0)
+  await ticks(2)
+  result.block.held = await page.evaluate(() => { const {g} = travelerReview; return katanaReview.gaps(g.enemies[0]) })
   await frame('10-guard-contact', 'encounter')
   await reset(); await encounter()
   await page.evaluate(() => {
@@ -287,6 +306,11 @@ try {
   assert.ok(result.finisher.feedback === 'execute' && result.finisher.kills === 1 && result.finisher.hp > 62)
   await ticks(2); await frame('11-execution', 'encounter')
   result.errors = errors
+  assert.ok(sheath.guidedTicks >= 30 && sheath.axialError < 1e-4 && sheath.minTipAboveBottom >= 0 &&
+    sheath.worstGrip < .055 && sheath.torsoClearance >= 1, JSON.stringify({ ...sheath, curve: undefined }))
+  for (const contact of [...result.trial, result.block]) for (const sample of [contact, contact.held])
+    assert.ok(sample.defenderGap <= .061 && sample.attackerGap <= .061, 'Steel contact missed the blades: ' + JSON.stringify(sample))
+  assert.ok(result.latch.visiblePixels >= 4, 'Mouth glint was occluded in all four measured keyframes: ' + JSON.stringify(result.latch))
   assert.deepEqual(errors, [])
   console.log('Katana acceptance', JSON.stringify({ ...result, sheath: { ...sheath, curve: undefined } }))
 } finally {

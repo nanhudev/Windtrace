@@ -77,6 +77,7 @@ export class Scabbard {
   private outRot = q()
   private fromSlide = 0
   private fromPull = 0
+  private fromReach = 0
   private pull = 0
   private axial = false
   private lastPhase = 0
@@ -144,6 +145,7 @@ export class Scabbard {
     private length: number,
   ) {}
   get handAtMouth() { return this.reachWeight }
+  get presented() { return this.pull }
   steadySheath(weight: number) {
     reachHand(this.n, 'L', this.sayaGrip, weight, this.root)
   }
@@ -218,7 +220,10 @@ export class Scabbard {
       this.extendedPosition.copy(this.leftShoulder)
         .addScaledVector(this.extendedAxis, -spread - mouthY)
       this.extendedPosition.y -= .080
-      this.extendedPosition.z += .20
+      // Present in front of the shoulder line, including a twisted iai windup.
+      // A fixed actor-forward offset loses its clearance when the hips turn.
+      this.extendedPosition.x += .20 * this.extendedAxis.z
+      this.extendedPosition.z -= .20 * this.extendedAxis.x
       this.root.localToWorld(this.extendedPosition)
       sheath.parent!.worldToLocal(this.extendedPosition)
       this.root.getWorldQuaternion(rotation)
@@ -282,6 +287,7 @@ export class Scabbard {
       } else this.localPose(w,this.fromPos,this.fromRot)
       this.fromSlide = this.sliding
       this.fromPull = this.pull
+      this.fromReach = this.reachWeight
       this.axial = w.parent === s
       this.lastPhase = -0.001
       if (carry.state === 'drawing') this.onBeat('draw')
@@ -339,7 +345,8 @@ export class Scabbard {
         this.free(this.outPos, this.outRot, u)
         this.sliding = 1
       }
-      this.reachWeight = ease((phase + .04) / .22) * (1 - ease((phase - clearAt) / .48))
+      const guiding = this.fromReach + (1 - this.fromReach) * ease((phase + .04) / .22)
+      this.reachWeight = guiding * (1 - ease((phase - clearAt) / .48))
     } else {
       const { flick, align, slide, seat } = sheathPhases
       const seek = .17

@@ -228,6 +228,12 @@ export class Rig {
     )
     this.sampleBlade()
   }
+  trackGuard(base?: T.Vector3, tip?: T.Vector3) {
+    this.traveler?.trackGuard(base, tip)
+  }
+  meetGuard(base: T.Vector3, tip: T.Vector3) {
+    if (this.traveler?.meetGuard(base, tip)) this.sampleBlade()
+  }
   setHitFlash(remaining: number) {
     this.enemyHit.value = clamp(remaining / .08, 0, 1)
   }

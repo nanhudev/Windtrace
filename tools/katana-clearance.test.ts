@@ -36,15 +36,22 @@ test('the exposed blade clears the posed hands, sleeves and coat throughout draw
     const index = body.geometry.getIndex()!, h = TUNE.step
     const inverse = new Matrix4(), relative = new Matrix4(), mouth = new Vector3()
     const slab = new Box3(), tri = new Triangle()
-    for (const action of ['manual', 'attack', 'guard', 'sheath', 'flourish'] as const) {
+    const paths = [
+      ['manual', 0], ['attack', 0], ['guard', 0], ['sheath', 0], ['flourish', 0],
+      ['manual', .46], ['guard', .46], ['attack', .54], ['attack', .68], ['attack', .91],
+    ] as const
+    for (const [action, interruption] of paths) {
       rig.resetAction()
       rig.carry.reset()
       for (let i = 0; i < 30; i++) rig.update(h, p, 0, 0, true, 0)
-      if (action === 'sheath' || action === 'flourish') {
+      if (interruption || action === 'sheath' || action === 'flourish') {
         rig.carry.draw('manual')
         for (let i = 0; i < 80; i++) rig.update(h, p, 0, 0, true, 0)
         rig.carry.sheath(true, action === 'flourish')
-      } else rig.carry.draw(action)
+        for (let i = 0; i < Math.ceil(interruption * TUNE.carry.sheath / h); i++)
+          rig.update(h, p, 0, 0, true, 0)
+      }
+      if (action !== 'sheath' && action !== 'flourish') rig.carry.draw(action)
       const pose = action === 'attack' ? 'cut' : action === 'guard' ? 'guard' : 'idle'
       for (let tick = 0; tick < Math.ceil(rig.carry.duration / h); tick++) {
         const phase = tick * h / (pose === 'guard' ? TUNE.combat.guardRaise : TUNE.combat.iai.duration)
@@ -67,7 +74,7 @@ test('the exposed blade clears the posed hands, sleeves and coat throughout draw
             if (cell.min.z > visibleEnd) break
             slab.copy(cell)
             slab.max.z = Math.min(cell.max.z, visibleEnd)
-            assert.ok(!slab.intersectsTriangle(tri), action + ' crosses the body at tick ' + tick)
+            assert.ok(!slab.intersectsTriangle(tri), action + ' after ' + interruption + ' crosses the body at tick ' + tick)
           }
         }
       }

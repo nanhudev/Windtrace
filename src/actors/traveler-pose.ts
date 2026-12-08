@@ -50,6 +50,13 @@ export class TravelerPose {
   private leftWeight = 0
   private desiredGrip = v()
   private desiredAim = q()
+  private incomingBase = v()
+  private incomingTip = v()
+  private guardTarget = v()
+  private guardSegment = v()
+  private guardStation = v()
+  private guardCorrection = q()
+  private trackingGuard = false
   private shoulders: [Vector3, Vector3]
   private previousPosition = v()
   private velocity = v()
@@ -75,6 +82,7 @@ export class TravelerPose {
 
   reset() {
     this.ready = false
+    this.trackingGuard = false
     this.height = .865
     this.cycle = this.blend = this.inAir = this.locomotion = this.time = this.speedBefore = 0
     this.balance = this.rightWeight = this.leftWeight = this.brake = this.launch = this.dodge = 0
@@ -122,6 +130,61 @@ export class TravelerPose {
     }
   }
 
+  trackGuard(base?: Vector3, tip?: Vector3) {
+    this.trackingGuard = !!base && !!tip
+    if (base && tip) {
+      this.incomingBase.copy(base)
+      this.incomingTip.copy(tip)
+    }
+  }
+
+  private aimGuard(hilt: Vector3, orientation: Quaternion, bank: number) {
+    const target = this.root.worldToLocal(this.guardTarget.copy(this.incomingBase))
+    const line = this.root.worldToLocal(this.guardSegment.copy(this.incomingTip)).sub(target)
+    // Pick the incoming steel nearest the forward crossing plane, away from its hilt.
+    const offset = ray.set(.04, 1.35, 1.16).sub(target)
+    target.addScaledVector(line, clamp(offset.dot(line) / Math.max(line.lengthSq(), 1e-8), .14, .97))
+    if (target.z < .21) return
+    const distance = target.distanceTo(hilt)
+    // Reach only for the excess. The two shoulder spheres still limit both hands.
+    if (distance > 1.57) hilt.lerp(target, Math.min(.19, distance - 1.57) / distance)
+    for (let i = 0; i < 3; i++) {
+      direction.subVectors(target, hilt)
+      const length = direction.length()
+      if (length < .16) return
+      direction.divideScalar(length)
+      const fraction = clamp((length - this.n.BladeBase.position.z) /
+        (this.n.BladeTip.position.z - this.n.BladeBase.position.z), 0, 1)
+      // The curved kissaki is offset from +Z. Aim the actual point on the socket segment.
+      this.guardStation.lerpVectors(this.n.BladeBase.position, this.n.BladeTip.position, fraction).normalize()
+      orientation.setFromUnitVectors(forward, direction)
+        .multiply(rollQ.setFromAxisAngle(forward, bank))
+        .multiply(this.guardCorrection.setFromUnitVectors(this.guardStation, forward))
+      this.fitGrip(hilt, orientation, true)
+    }
+  }
+
+  // The enemy's final fixed-step pose arrives after the player's pose. At a confirmed
+  // clash resample the two hands against that exact blade before freezing the frame.
+  meetGuard(base: Vector3, tip: Vector3) {
+    if (this.carry.state !== 'drawn' || this.n.Weapon.parent !== this.n.HandR) return false
+    this.trackGuard(base, tip)
+    this.root.worldToLocal(this.n.HandR.getWorldPosition(grip))
+    this.aimGuard(grip, this.desiredAim, .47)
+    this.desiredGrip.copy(grip)
+    const n = this.n, root = this.root
+    root.localToWorld(right.copy(grip))
+    root.localToWorld(pole.set(-.82, 1.015, -.06))
+    solveLimb(n.ArmR, n.ForeR, n.HandR, right, pole, 1, root.scale.x)
+    root.getWorldQuaternion(rootQ)
+    worldRotation(n.HandR, aim.copy(this.desiredAim).premultiply(rootQ))
+    n.TsukaRear.getWorldPosition(rear)
+    root.localToWorld(pole.set(.79, 1.02, -.055))
+    solveLimb(n.ArmL, n.ForeL, n.HandL, rear, pole, 1, root.scale.x)
+    worldRotation(n.HandL, n.Weapon.getWorldQuaternion(aim))
+    return true
+  }
+
   update(
     dt: number, speed: number, grounded: boolean, vertical: number, pose: Pose, phase: number,
     stage: number, turn: number, land: number, pitchKick: number, rollKick: number,
@@ -164,9 +227,9 @@ export class TravelerPose {
     const load = m.compression.value, lean = m.lean.value, hip = m.hip.value, shoulder = m.shoulder.value
     const brace = guard ? 1 : 0
     const guiding = c.state === 'sheathing' ? Math.sin(Math.PI * c.phase) ** 2
-      : c.state === 'drawing' ? .75 * Math.sin(Math.PI * c.phase) : 0
+      : c.state === 'drawing' ? Math.max(.75 * Math.sin(Math.PI * c.phase), .9 * this.scabbard.presented) : 0
     const extension = c.state === 'sheathing' ? Math.sin(Math.PI * c.phase) ** 2
-      : c.state === 'drawing' ? ease(c.phase / .36) * (1 - ease((c.phase - .43) / .56)) : 0
+      : c.state === 'drawing' ? Math.max(this.scabbard.presented, ease(c.phase / .36) * (1 - ease((c.phase - .43) / .56))) : 0
     const settle = sheathFocus(c)
     const accel = dt > 0 ? clamp((speed - this.speedBefore) / dt, -70, 70) : 0
     this.speedBefore = speed
@@ -253,13 +316,18 @@ export class TravelerPose {
     }
     direction.set(Math.sin(angle) * Math.cos(elevation), Math.sin(elevation), Math.cos(angle) * Math.cos(elevation))
     aim.setFromUnitVectors(forward, direction).multiply(rollQ.setFromAxisAngle(forward, bankAngle))
+    if (guard && this.trackingGuard && armed) this.aimGuard(grip, aim, bankAngle)
     if (!this.ready) {
       this.desiredAim.copy(aim)
       this.desiredGrip.copy(grip)
     }
     const bladeFollow = 1 - Math.exp(-(attacking ? 122 : guard ? 83 : 22) * dt)
     this.desiredGrip.lerp(grip, bladeFollow)
-    this.desiredAim.slerp(aim, bladeFollow)
+    if (guard) {
+      // Bound the travel into and out of the bind so a change of attacking side
+      // cannot turn the sword across half the screen in one 120 Hz pose.
+      this.desiredAim.rotateTowards(aim, Math.min(19 * dt, this.desiredAim.angleTo(aim) * bladeFollow))
+    } else this.desiredAim.slerp(aim, bladeFollow)
     const coupled = (guard || attacking) && !death && dash < .35
     if (this.rightWeight > .001) {
       grip.copy(this.desiredGrip)

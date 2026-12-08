@@ -229,10 +229,7 @@ export class Run {
           this.hero.nodes.BladeTip.getWorldPosition(this.steelTip)
           this.effects.signals.airCut(this.steelTip, this.steelDirection.subVectors(this.steelTip, this.hero.tip))
         } else if (beat === 'draw' || beat === 'seat') {
-          const mouth = this.hero.nodes.Mouth
-          mouth.getWorldPosition(this.steelTip)
-          this.steelDirection.set(0, -1, 0).transformDirection(mouth.matrixWorld)
-          this.effects.sheathGlint(this.steelTip, this.steelDirection, beat === 'seat')
+          this.effects.sheathGlint(this.hero.nodes.Mouth, beat === 'seat')
         }
         this.emit(beat)
       }
@@ -693,8 +690,26 @@ export class Run {
     this.sound.contact(kind, this.enemyPan(enemy))
   }
 
+  private crossesSteel(enemy: Enemy) {
+    return !enemy.radial && enemy.kind !== 'beast' && !enemy.rangedBeat
+  }
+
+  private guardThreat() {
+    let first: Enemy | null = null, soonest = TUNE.combat.whiteLead + 2 * TUNE.step
+    for (const foe of this.enemies) {
+      if (foe.landed || !foe.attackLive || foe.beat.danger || !this.crossesSteel(foe)) continue
+      const time = foe.secondsToImpact
+      if (time < -TUNE.step || time >= soonest ||
+          foe.pos.distanceToSquared(this.physics.pos) > (foe.beat.reach + .45) ** 2) continue
+      first = foe
+      soonest = time
+    }
+    return first
+  }
+
   private playClash(kind: 'guard' | 'break' | 'parry', enemy: Enemy, arrow?: Arrow) {
-    const steel = !arrow && !enemy.radial && enemy.kind !== 'beast' && !enemy.rangedBeat
+    const steel = !arrow && this.crossesSteel(enemy)
+    if (steel) this.hero.meetGuard(enemy.rig.base, enemy.rig.tip)
     bladeClashPoint(contact, this.hero, contact, steel ? enemy.rig : undefined)
     this.playContact(kind, contact, impactDir, enemy)
   }
@@ -1264,6 +1279,8 @@ export class Run {
       const guarding = s.guarding || this.guardFX > 0.58
       const pose = s.stun > 0 ? 'stagger' : dodging ? 'dodge' :
         s.stage >= 0 ? 'cut' : guarding ? 'guard' : speed > 0.28 ? 'walk' : 'idle'
+      const threat = pose === 'guard' ? this.guardThreat() : null
+      this.hero.trackGuard(threat?.rig.base, threat?.rig.tip)
       const phase = pose === 'dodge' ? dodgePhase :
         pose === 'guard' ? (s.guarding ? s.guardPhase : 1) : s.phase
       this.hero.update(

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildTraveler } from '../src/actors/traveler-procedural'
-import { Mesh, Vector3, type Object3D } from 'three'
+import { Line3, Mesh, Vector3, type Object3D } from 'three'
+import { Rig, loadActors } from '../src/actors/rig'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
 import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
@@ -65,6 +66,39 @@ test('precise deflection holds the wrist during hitstop and returns to guard wit
   assert.ok(Math.abs(motion.parryLift.value) < .01)
   motion.reset()
   assert.equal(motion.parryLift.velocity, 0)
+})
+
+test('a raised guard crosses incoming steel on either side with two hands and a bounded approach', async () => {
+  await loadActors()
+  const hero = new Rig('traveler'), pos = new Vector3(0, .65, 5)
+  try {
+    hero.scabbard!.setGround(() => .65)
+    hero.carry.draw('manual')
+    const h = TUNE.step
+    for (let i = 0; i < 80; i++) hero.update(h, pos, Math.PI, 0, true, 0, 'guard', 1)
+    const enemy = new Line3(), guard = new Line3(), hand = new Vector3(), rear = new Vector3()
+    for (const side of [-1, 1]) {
+      enemy.start.set(side * .54, 1.79, 3.37)
+      enemy.end.set(side * 1.09, 1.89, 4.17)
+      hero.trackGuard(enemy.start, enemy.end)
+      for (let i = 0; i < 27; i++) {
+        const before = hero.tip.clone().sub(hero.base)
+        hero.update(h, pos, Math.PI, 0, true, 0, 'guard', 1)
+        assert.ok(before.angleTo(hero.tip.clone().sub(hero.base)) < .18)
+      }
+      const beforeContact = hero.tip.clone()
+      hero.meetGuard(enemy.start, enemy.end)
+      guard.set(hero.base, hero.tip)
+      assert.ok(Math.sqrt(guard.distanceSqToLine3(enemy)) < .005)
+      assert.ok(hero.tip.distanceTo(beforeContact) < .015)
+      hero.nodes.HandL.getWorldPosition(hand)
+      hero.nodes.TsukaRear.getWorldPosition(rear)
+      assert.ok(hand.distanceTo(rear) < .006)
+      assert.equal(hero.root.position.distanceTo(pos), 0)
+    }
+  } finally {
+    hero.dispose()
+  }
 })
 
 test('interleaved blade and echo trails use their own physical sockets and expire after hitstop', () => {

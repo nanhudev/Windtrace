@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { InstancedBufferGeometry, Mesh, Scene, ShaderMaterial, Vector3 } from 'three'
+import { InstancedBufferGeometry, Mesh, Object3D, Scene, ShaderMaterial, Vector3 } from 'three'
 import { Effects } from '../src/render/effects'
 import { impactProfiles } from '../src/game/impact'
 
@@ -39,13 +39,18 @@ test('parry cross and directional filings share one batch; only the filings trav
 
 test('a sheath latch reflects only at the mouth and clears without a trailing spark', () => {
   const { effects, geo } = setup()
-  const mouth = new Vector3(-.25, .75, .5), axis = new Vector3(0,0,-1)
-  effects.sheathGlint(mouth,axis,true)
+  const mouth = new Object3D()
+  mouth.position.set(-.25,.75,.5)
+  mouth.rotation.y = .54
+  effects.sheathGlint(mouth,true)
   effects.update(0,0)
-  assert.equal(geo.instanceCount,1)
-  assert.deepEqual(new Vector3().fromBufferAttribute(geo.attributes.center,0),mouth)
-  assert.deepEqual(new Vector3().fromBufferAttribute(geo.attributes.velocity,0),axis)
-  assert.ok(geo.attributes.state.getX(0) < .15)
+  assert.equal(geo.instanceCount,4)
+  for (let i=0; i<geo.instanceCount; i++) {
+    const rim = mouth.worldToLocal(new Vector3().fromBufferAttribute(geo.attributes.center,i))
+    assert.ok(Math.abs(rim.y+.010) < 1e-5)
+    assert.ok(rim.length() < .09 && rim.length() > .019)
+    assert.ok(geo.attributes.state.getX(i) < .046)
+  }
   effects.update(0,.036)
   assert.equal(geo.instanceCount,0)
 })

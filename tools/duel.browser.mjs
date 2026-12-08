@@ -19,13 +19,14 @@ export async function verifyDuel(page, url) {
       attacked ||= foe.attackLive
     }
     render()
-    const stats = document.querySelector('.trial-stats')
-    return { ...init, attacked, elapsed: g.elapsed, wrap: getComputedStyle(stats).whiteSpace }
+    const count = document.querySelector('.locale [data-count]')
+    return { ...init, attacked, elapsed: g.elapsed, title: document.querySelector('.locale strong').textContent, count: count.textContent }
   })
   assert.equal(start.distance, 7.5)
   assert.equal(start.carry, 'drawn')
   assert.equal(start.attacked, false)
-  assert.equal(start.wrap, 'nowrap')
+  assert.ok(start.title.includes('听风'))
+  assert.equal(start.count, '0 / 3')
   console.log('Trial entry', JSON.stringify(start))
 
   const trial = await page.evaluate(() => {
@@ -120,7 +121,7 @@ export async function verifyDuel(page, url) {
     const { g, step, render } = window.travelerReview
     step(2)
     render()
-    const mark = document.querySelector('.enemy-meter.locked:not([hidden])')
+    const mark = g.lock.target && document.querySelector('.enemy-meter:not([hidden]) .enemy-posture')
     return { id: g.lock.target?.id, marker: !!mark }
   })
   assert.equal(primary.id, 14)
@@ -256,7 +257,7 @@ export async function verifyDuel(page, url) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { browser, page } = await launch()
+  const { browser, page } = await launch({ width: 960, height: 540 })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
