@@ -25,7 +25,18 @@ const settle = (n: number) => {
   const t = clamp(n, 0, 1)
   return t * t * t * (10 + t * (-15 + 6 * t))
 }
-export const sheathPhases = { align: 0.48, slide: 0.52, slow: 0.67, seat: 0.86 } as const
+export const sheathPhases = { flick: .14, align: .48, slide: .52, slow: .67, pause: .80, latch: .83, seat: .86 } as const
+const terrainStations = [.58, .81, 1] as const
+
+// Fraction of travel left on the saya axis. Leave the last ~19 mm for the latch.
+export function sheathExtension(phase: number) {
+  const { slide, pause, latch, seat } = sheathPhases
+  if (phase < pause) {
+    const travel = clamp((phase - slide) / (pause - slide), 0, 1)
+    return 1 - .988 * settle(travel + .33 * travel * (1 - travel))
+  }
+  return .012 * (1 - settle((phase - latch) / (seat - latch)))
+}
 
 export function sheathFocus(carry: Carry) {
   if (carry.state !== 'sheathing') return 0
@@ -46,12 +57,13 @@ function reachHand(
   root: Object3D,
 ) {
   if (weight < 0.001) return
-  P.set(side === 'L' ? .78 : -.78,1.05,-.09)
+  P.set(side === 'L' ? .77 : -.78, side === 'L' ? .82 : 1.05, side === 'L' ? -.24 : -.09)
   root.localToWorld(P)
   solveLimb(nodes['Arm'+side],nodes['Fore'+side],nodes['Hand'+side],target,P,weight,root.scale.x)
 }
 export class Scabbard {
   mouth = v()
+  readonly sayaGrip = v()
   sliding = 0
   onBeat = (_event: MetalBeat) => {}
   private previous = -1
@@ -133,7 +145,7 @@ export class Scabbard {
   ) {}
   get handAtMouth() { return this.reachWeight }
   steadySheath(weight: number) {
-    reachHand(this.n, 'L', this.mouth, weight, this.root)
+    reachHand(this.n, 'L', this.sayaGrip, weight, this.root)
   }
   private localPose(
     object: Object3D,
@@ -167,7 +179,7 @@ export class Scabbard {
     let pitch=axis.y
     for(let i=0;i<2;i++) {
       const horizontal=Math.sqrt(1-pitch*pitch)
-      for (const fraction of [.58,.81,1]) {
+      for (const fraction of terrainStations) {
         const distance=length*fraction
         const sample=this.desiredAxis.copy(pivot).addScaledVector(heading,-distance*horizontal)
         const ground=this.ground(sample)
@@ -185,7 +197,7 @@ export class Scabbard {
   private setPull(value: number) {
     this.pull = value
     const sheath = this.n.Sheath
-    sheath.position.set(.246, .082, .012)
+    sheath.position.set(this.n.TsukaRear ? .266 : .246, .082, .012)
     sheath.quaternion.copy(this.seatedRotation)
     if (value > 0 && this.n.TsukaRear) {
       // Use the current shoulder span to draw the long blade across the front of the body.
@@ -202,11 +214,11 @@ export class Scabbard {
       const rightReach = this.n.ForeR.position.length() + this.n.HandR.position.length()
       const span = N.subVectors(this.rightShoulder, this.leftShoulder).dot(this.extendedAxis)
       const handSpace = this.length + this.clearance - span
-      const spread = handSpace * leftReach / (leftReach + rightReach)
+      const spread = handSpace * leftReach / (leftReach + rightReach) + .025
       this.extendedPosition.copy(this.leftShoulder)
         .addScaledVector(this.extendedAxis, -spread - mouthY)
       this.extendedPosition.y -= .080
-      this.extendedPosition.z += .155
+      this.extendedPosition.z += .20
       this.root.localToWorld(this.extendedPosition)
       sheath.parent!.worldToLocal(this.extendedPosition)
       this.root.getWorldQuaternion(rotation)
@@ -224,6 +236,11 @@ export class Scabbard {
     sheath.updateWorldMatrix(true, false)
     this.mouth.set(0, mouthY, 0)
     sheath.localToWorld(this.mouth)
+    // Support the outside of the saya behind its throat. The inside edge of the
+    // palm can touch the lacquer while the wrist and sleeve stay below the steel.
+    sheath.localToWorld(this.sayaGrip.set(0, mouthY - .059, 0))
+    this.root.getWorldQuaternion(rotation)
+    this.sayaGrip.add(D.set(0, -.068, -.060).applyQuaternion(rotation).multiplyScalar(this.root.scale.x))
   }
   private dock(slide: number) {
     const { Weapon: w, Sheath: s } = this.n
@@ -295,7 +312,8 @@ export class Scabbard {
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.dock(this.fromSlide + (1 - this.fromSlide) * u)
       } else {
-        const u = settle(this.axial ? (phase - clearAt) / (1 - clearAt) : phase)
+        const freePhase = this.axial ? (phase - clearAt) / (1 - clearAt) : phase
+        const u = settle(freePhase)
         this.setPull((this.axial ? 1 : this.fromPull) * (1 - u))
         // The end of the guided slide is a fixed reference in actor space.
         if (this.axial) {
@@ -309,7 +327,7 @@ export class Scabbard {
           this.heldPos,
           u,
         )
-        this.outPos.z += 0.26 * Math.sin(Math.PI * u)
+        this.outPos.z += .23 * Math.sin(Math.PI * u) + .10 * Math.sin(Math.PI * freePhase)
         this.outRot.slerpQuaternions(
           this.axial ? this.alignedRot : this.fromRot,
           this.heldRot,
@@ -323,8 +341,8 @@ export class Scabbard {
       }
       this.reachWeight = ease((phase + .04) / .22) * (1 - ease((phase - clearAt) / .48))
     } else {
-      const { align, slide, seat } = sheathPhases
-      const seek = carry.flourish ? 0.17 : 0
+      const { flick, align, slide, seat } = sheathPhases
+      const seek = .17
       if(this.axial){
         // Reversing a manual draw before the tip has cleared the mouth stays in its bore.
         const insert=settle(phase/seat)
@@ -340,21 +358,18 @@ export class Scabbard {
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
         this.bladeTurn(this.fromRot,this.alignedRot,u)
         if (phase < seek) {
-          const snap = Math.sin(Math.PI * settle(phase / seek))
+          const snap = Math.sin(Math.PI * ease(phase / seek) ** 1.8) * (carry.flourish ? 1 : .42)
           this.outPos.y -= 0.12 * snap
           rotation.setFromAxisAngle(axisY, -0.36 * snap)
           this.outRot.premultiply(rotation)
         }
         this.free(this.outPos, this.outRot, u)
       } else {
-        // One axial slide decelerates to the collar. Hold on the mouth before entry and
-        // keep both hands in contact for thirty milliseconds after the latch.
-        const travel = clamp((phase - slide) / (seat - slide), 0, 1)
-        const insert = settle(travel + .22 * travel * (1 - travel))
-        this.setPull(1 - insert)
-        this.dock(1 - insert)
+        const extension = sheathExtension(phase)
+        this.setPull(extension)
+        this.dock(extension)
       }
-      if (carry.flourish && this.lastPhase < 0.14 && phase >= 0.14)
+      if (!this.axial && this.lastPhase < flick && phase >= flick)
         this.onBeat('flick')
       if (this.lastPhase < slide && phase >= slide) this.onBeat('slide')
       if (this.lastPhase < seat && phase >= seat) this.onBeat('seat')
@@ -368,7 +383,7 @@ export class Scabbard {
     w.getWorldQuaternion(rotation)
     hand.parent!.getWorldQuaternion(inverse).invert()
     hand.quaternion.slerp(inverse.multiply(rotation), rightWeight)
-    reachHand(this.n, 'L', this.mouth, this.reachWeight, this.root)
+    reachHand(this.n, 'L', this.sayaGrip, this.reachWeight, this.root)
     this.lastPhase = phase
   }
 }

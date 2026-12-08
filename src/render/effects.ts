@@ -8,12 +8,14 @@ const V = () => new T.Vector3(),
   direction = V(),
   metalDirection = new T.Vector3(.94, .32, 0),
   tint = new T.Color()
-type GroundContact = { center: T.Vector3; size: number; opacity: number }
+type GroundContact = { id: number; center: T.Vector3; size: number; opacity: number }
 const maxContacts = 32
 export class Effects {
   readonly signals: CombatSignals
   readonly trails = new BladeTrails()
-  private shadows = new Map<number, GroundContact>()
+  private readonly shadows: GroundContact[] = Array.from({ length: maxContacts }, () => ({
+    id: -1, center: V(), size: 0, opacity: 0,
+  }))
   private shadowBatch: T.InstancedMesh
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
   debug: T.LineSegments
@@ -63,23 +65,25 @@ export class Effects {
     this.debugGeo.setAttribute('position', this.debugPositions)
     this.debug = new T.LineSegments(
       this.debugGeo,
-      new T.LineBasicMaterial({ color: 0x38ffff, depthTest: false }),
+      new T.LineBasicMaterial({ color: 0xb9c1c2, depthTest: false }),
     )
     this.debug.frustumCulled = false
     this.debug.renderOrder = 8
     this.debug.visible = false
     scene.add(this.debug)
   }
+  private shadowSlot(id: number) {
+    for (let i = 0; i < this.shadows.length; i++)
+      if (this.shadows[i].id === id) return this.shadows[i]
+  }
   shadow(id: number, p: T.Vector3, ground: number, size: number) {
     if (p.y - ground >= 2.4) {
       this.hideShadow(id)
       return
     }
-    let spot = this.shadows.get(id)
-    if (!spot) {
-      spot = { center: V(), size: 0, opacity: 0 }
-      this.shadows.set(id, spot)
-    }
+    const spot = this.shadowSlot(id) ?? this.shadowSlot(-1)
+    if (!spot) return
+    spot.id = id
     spot.center.set(p.x, ground + 0.047, p.z)
     const air = clamp(p.y - ground, 0, 2)
     spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
@@ -89,12 +93,13 @@ export class Effects {
     this.signals.warn(id, base, tip, secondsToCue, white, red, peril)
   }
   hideShadow(id: number) {
-    const spot = this.shadows.get(id)
+    const spot = this.shadowSlot(id)
     if (spot) spot.opacity = 0
   }
   remove(id: number) {
     this.signals.clearCue(id)
-    this.shadows.delete(id)
+    const spot = this.shadowSlot(id)
+    if (spot) { spot.id = -1; spot.opacity = 0 }
   }
   windStep(at: T.Vector3, drift: T.Vector3) {
     this.signals.dust(at, 15, .83, tint.setHex(0x9a958a), drift)
@@ -113,16 +118,25 @@ export class Effects {
     if (this.trails.add(root, tip, id, stage, burn)) this.signals.airCut(tip, direction.subVectors(tip, prevTip))
   }
   glint(at: T.Vector3, seat: boolean) { this.signals.glint(at, metalDirection, seat) }
+  sheathGlint(mouth: T.Vector3, bladeDirection: T.Vector3, seat: boolean) {
+    this.signals.glint(mouth, bladeDirection, false, seat ? .14 : .10)
+  }
+  setReduced(reduced: boolean) {
+    this.signals.setReduced(reduced)
+    this.trails.setReduced(reduced)
+  }
   resetField() {
     this.signals.reset()
-    this.shadows.clear()
+    this.trails.clear()
+    for (const spot of this.shadows) { spot.id = -1; spot.opacity = 0 }
     this.update(0)
   }
   update(dt: number, visualDt = dt) {
     this.signals.tick(visualDt)
     let contacts = 0
     tmp.quaternion.identity()
-    for (const spot of this.shadows.values()) {
+    for (let i = 0; i < this.shadows.length; i++) {
+      const spot = this.shadows[i]
       if (spot.opacity <= 0 || contacts === maxContacts) continue
       tmp.position.copy(spot.center)
       tmp.scale.set(spot.size, 1, spot.size * 0.82)

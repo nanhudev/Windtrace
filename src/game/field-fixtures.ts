@@ -107,22 +107,30 @@ export async function fieldChecks(g: Run) {
     first,
   )
   tick(44)
-  const sheathStart = g.elapsed,
-    worldAtSheathStart = g.worldTime
   key('KeyR')
   tick(1)
   const at = g.physics.pos.clone()
   g.input.keys.add('KeyW')
   key('Space')
-  let peak = 0,
-    slideError = 0,
+  tick(1)
+  const interrupted = g.hero.carry.state
+  let peak = 0
+  tick(110, () => { peak = Math.max(peak, g.physics.pos.y - at.y) })
+  g.input.keys.clear()
+  expect(
+    '收刀中跑跳从输入帧中断纳刀',
+    interrupted === 'drawing' && g.hero.carry.state === 'drawn' && at.distanceTo(g.physics.pos) > 3 && peak > .8,
+    { interrupted, meters: at.distanceTo(g.physics.pos), peak },
+  )
+  const sheathStart = g.elapsed, worldAtSheathStart = g.worldTime
+  key('KeyR')
+  let slideError = 0,
     holdFrames = 0,
     slowest = 1,
     seatError: number | undefined
   const socket = new Vector3(),
     collar = new Vector3()
   tick(112, () => {
-    peak = Math.max(peak, g.physics.pos.y - at.y)
     slowest = Math.min(slowest, g.worldRate)
     if (g.hero.carry.state === 'sheathing') {
       const phase = g.hero.carry.phase
@@ -138,15 +146,7 @@ export async function fieldChecks(g: Run) {
     if (seatError === undefined && g.events.at(-1)?.name === 'seat')
       seatError = weapon.localToWorld(collar.copy(guard)).distanceTo(mouth.getWorldPosition(socket))
   })
-  g.input.keys.clear()
-  expect(
-    '收刀中跑跳和鞘轴滑入',
-    at.distanceTo(g.physics.pos) > 3 &&
-      peak > 0.8 &&
-      slideError < 0.002 &&
-      g.hero.carry.state === 'sheathed',
-    { meters: at.distanceTo(g.physics.pos), peak, slideError },
-  )
+  expect('静止纳刀沿鞘轴滑入', slideError < .002 && g.hero.carry.state === 'sheathed', { slideError })
   const beats = g.events.filter((event) =>
     event.t >= sheathStart && (event.name === 'slide' || event.name === 'seat'),
   )

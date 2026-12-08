@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Box3, Matrix4, Mesh, SkinnedMesh, Triangle, Vector3, type BufferGeometry } from 'three'
+import { loadActors, Rig } from '../src/actors/rig'
+import { IAI_STAGE, TUNE } from '../src/core/config'
+
+// Conservative short boxes enclosing the authored mune, shinogi and cutting edge.
+function bladeSections(geometry: BufferGeometry) {
+  geometry.computeBoundingBox()
+  const limits = geometry.boundingBox!
+  const heel = limits.min.z, step = (limits.max.z - heel) / 8
+  const sections = Array.from({ length: 8 }, () => new Box3())
+  const point = new Vector3(), triangle = new Box3()
+  const index = geometry.getIndex()!, position = geometry.getAttribute('position')
+  for (let i = 0; i < index.count; i += 3) {
+    triangle.makeEmpty()
+    for (let k = 0; k < 3; k++)
+      triangle.expandByPoint(point.fromBufferAttribute(position, index.getX(i + k)))
+    for (let n = 0; n < sections.length; n++)
+      if (triangle.min.z <= heel + (n + 1) * step && triangle.max.z >= heel + n * step)
+        sections[n].union(triangle)
+  }
+  sections.forEach((box, n) => { box.min.z = heel + n * step; box.max.z = heel + (n + 1) * step })
+  return sections
+}
+
+test('the exposed blade clears the posed hands, sleeves and coat throughout draw and return', async () => {
+  await loadActors()
+  const rig = new Rig('traveler'), p = new Vector3()
+  try {
+    rig.scabbard!.setGround(() => 0)
+    const { Weapon, Sheath, TravelerBody: body, ChippedSteel: steel } = rig.nodes
+    assert.ok(body instanceof SkinnedMesh && steel instanceof Mesh)
+    const cells = bladeSections(steel.geometry), global = steel.geometry.boundingBox!
+    const vertex = Array.from({ length: body.geometry.attributes.position.count }, () => new Vector3())
+    const index = body.geometry.getIndex()!, h = TUNE.step
+    const inverse = new Matrix4(), relative = new Matrix4(), mouth = new Vector3()
+    const slab = new Box3(), tri = new Triangle()
+    for (const action of ['manual', 'attack', 'guard', 'sheath', 'flourish'] as const) {
+      rig.resetAction()
+      rig.carry.reset()
+      for (let i = 0; i < 30; i++) rig.update(h, p, 0, 0, true, 0)
+      if (action === 'sheath' || action === 'flourish') {
+        rig.carry.draw('manual')
+        for (let i = 0; i < 80; i++) rig.update(h, p, 0, 0, true, 0)
+        rig.carry.sheath(true, action === 'flourish')
+      } else rig.carry.draw(action)
+      const pose = action === 'attack' ? 'cut' : action === 'guard' ? 'guard' : 'idle'
+      for (let tick = 0; tick < Math.ceil(rig.carry.duration / h); tick++) {
+        const phase = tick * h / (pose === 'guard' ? TUNE.combat.guardRaise : TUNE.combat.iai.duration)
+        rig.update(h, p, 0, 0, true, 0, pose, Math.min(1, phase), IAI_STAGE)
+        inverse.copy(Weapon.matrixWorld).invert()
+        const visibleEnd = Weapon.parent === Sheath
+          ? mouth.copy(rig.scabbard!.mouth).applyMatrix4(inverse).z : global.max.z
+        if (visibleEnd <= global.min.z) continue
+        relative.multiplyMatrices(inverse, body.matrixWorld)
+        body.skeleton.update()
+        for (let j = 0; j < vertex.length; j++)
+          body.getVertexPosition(j, vertex[j]).applyMatrix4(relative)
+        for (let j = 0; j < index.count; j += 3) {
+          const a = vertex[index.getX(j)], b = vertex[index.getX(j + 1)], c = vertex[index.getX(j + 2)]
+          if (Math.max(a.z, b.z, c.z) < global.min.z || Math.min(a.z, b.z, c.z) > visibleEnd ||
+              Math.min(a.y, b.y, c.y) > global.max.y || Math.max(a.y, b.y, c.y) < global.min.y ||
+              Math.min(a.x, b.x, c.x) > global.max.x || Math.max(a.x, b.x, c.x) < global.min.x) continue
+          tri.set(a, b, c)
+          for (const cell of cells) {
+            if (cell.min.z > visibleEnd) break
+            slab.copy(cell)
+            slab.max.z = Math.min(cell.max.z, visibleEnd)
+            assert.ok(!slab.intersectsTriangle(tri), action + ' crosses the body at tick ' + tick)
+          }
+        }
+      }
+    }
+  } finally {
+    rig.dispose()
+  }
+})

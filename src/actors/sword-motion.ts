@@ -1,10 +1,15 @@
 import { AIR_IAI_STAGE, CHARGED_STAGE, IAI_STAGE, clamp, TUNE } from '../core/config'
 import { strokes,strokeTravel } from './strokes'
 export { strokeTravel as strikeTravel } from './strokes'
-export function strikePose(stage:number,u:number) {
-  const s=strokes[stage]
-  return {a:s.yaw+s.span*u, elevation:s.pitch+s.rise*u+s.bow*Math.sin(Math.PI*u),
-    roll:s.roll+(stage===1||stage===IAI_STAGE?-1:1)*(1.03*u+.16*Math.sin(Math.PI*2*u))}
+export type StrikePose = { a: number; elevation: number; roll: number }
+
+export function strikePose(stage: number, u: number, out: StrikePose = { a: 0, elevation: 0, roll: 0 }) {
+  const s = strokes[stage]
+  out.a = s.yaw + s.span * u
+  out.elevation = s.pitch + s.rise * u + s.bow * Math.sin(Math.PI * u)
+  out.roll = s.roll + (stage === 1 || stage === IAI_STAGE ? -1 : 1) *
+    (1.03 * u + .16 * Math.sin(Math.PI * 2 * u))
+  return out
 }
 
 export function strikeDuration(stage: number) {
@@ -43,11 +48,12 @@ export class Spring {
   }
 }
 export class SwordMotion {
-  hip = new Spring(47, 0.82)
-  shoulder = new Spring(42, 0.73)
-  compression = new Spring(35, 0.77)
+  hip = new Spring(58, .85)
+  shoulder = new Spring(47, .82)
+  compression = new Spring(41, .84)
   cloth = new Spring(21, 0.57)
-  wrist = new Spring(54, 0.53)
+  wrist = new Spring(59, .66)
+  readonly parryLift = new Spring(32, .83)
   lean = new Spring(24, 0.76)
   reach = 0
   private lastSpeed = 0
@@ -65,9 +71,9 @@ export class SwordMotion {
     const cutting = stage >= 0,
       side = stage === 1 || stage === IAI_STAGE ? -1 : 1
     const travel = cutting ? strokeTravel(stage, phase) : 0
-    const lead = cutting ? strokeTravel(stage, phase + .035/strikeDuration(stage)) : 0
+    const lead = cutting ? strokeTravel(stage, phase + .032 / strikeDuration(stage)) : 0
     const weight = cutting
-      ? clamp((phase + 0.05) / 0.28, 0, 1) * (1 - clamp((phase - 0.29) / 0.42, 0, 1))
+      ? clamp((phase + .04) / .25, 0, 1) * (1 - clamp((phase - .24) / .32, 0, 1))
       : 0
     const twist = cutting ? side * (2 * lead - 1) : 0
     const acceleration = clamp((speed - this.lastSpeed) / dt, -65, 65)
@@ -86,6 +92,7 @@ export class SwordMotion {
     )
     this.cloth.step(clamp(-0.11 * angular - turn * 0.22, -0.85, 0.85), dt)
     this.wrist.step(0, dt)
+    this.parryLift.step(0, dt)
     this.lean.step(weight * 0.105 + acceleration * 0.0027, dt)
     this.reach +=
       ((cutting ? 1 : 0) - this.reach) *
@@ -93,6 +100,13 @@ export class SwordMotion {
     this.lastTravel = travel
     this.lastStage = stage
     this.lastSpeed = speed
+  }
+  deflect() {
+    // Unweight the tip at contact; the wrist finishes its lateral beat when hitstop releases.
+    this.parryLift.value = .58
+    this.parryLift.velocity = 15
+    this.shoulder.velocity -= 2.1
+    this.cloth.velocity += 2.8
   }
   contact(stage: number) {
     const direction = stage === 1 || stage === IAI_STAGE ? 1 : -1
@@ -111,6 +125,7 @@ export class SwordMotion {
       this.compression,
       this.cloth,
       this.wrist,
+      this.parryLift,
       this.lean,
     ])
       spring.reset()

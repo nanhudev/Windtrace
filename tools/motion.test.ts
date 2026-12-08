@@ -23,6 +23,8 @@ test('each strike loads, accelerates through contact, overshoots and returns', (
     if (stage < 3) {
       assert.ok(fastest >= 0.25 && fastest <= 0.40)
       assert.ok(peak > 0.40 && peak < 0.65)
+      assert.ok(Math.max(...speed) > .09, 'the edge snaps through the active interval')
+      assert.ok(Math.abs(sample[100] - sample[80]) < .002, 'the wrist must finish quietly')
     }
   }
 })
@@ -48,6 +50,21 @@ test('recoil conserves velocity through hitstop and settles consistently across 
       Math.abs(m.wrist.value) < 0.0001 &&
       m.reach < 0.0001,
   )
+})
+
+test('precise deflection holds the wrist during hitstop and returns to guard without a second beat', () => {
+  const motion = new SwordMotion()
+  motion.deflect()
+  const atContact = motion.parryLift.value
+  motion.step(-1, 0, 0, 0, 0, 0)
+  assert.equal(motion.parryLift.value, atContact)
+  motion.step(-1, 0, 0, 0, 0, TUNE.step)
+  assert.ok(motion.parryLift.value > atContact)
+  for (let tick = 0; tick < 32; tick++)
+    motion.step(-1, 0, 0, 0, 0, TUNE.step)
+  assert.ok(Math.abs(motion.parryLift.value) < .01)
+  motion.reset()
+  assert.equal(motion.parryLift.velocity, 0)
 })
 
 test('interleaved blade and echo trails use their own physical sockets and expire after hitstop', () => {

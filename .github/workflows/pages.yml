@@ -27,9 +27,9 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Verify combat cues and sheathing in Chrome
+      - name: Verify combat cues, katana motion and carry in Chrome
         if: github.event_name == 'pull_request'
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: |
           npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
           server_pid=$!
@@ -39,13 +39,15 @@ jobs:
             sleep 0.5
           done
           node tools/attack-warning.browser.mjs
-      - name: Keep attack warning frames
+          node tools/katana.browser.mjs
+      - name: Keep katana and contact frames
         if: github.event_name == 'pull_request' && !cancelled()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: attack-warning-frames
+          name: katana-keyframes
           path: |
             QA/attack-warning-*.png
+            QA/katana/
           retention-days: 7
       - run: cp -R third-party dist/licenses
       - name: Package playable site

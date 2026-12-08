@@ -16,6 +16,8 @@ const v = () => new Vector3()
 const q = () => new Quaternion()
 const grip = v(), pole = v(), rear = v(), direction = v(), right = v()
 const rightShoulder = v(), leftShoulder = v(), ray = v()
+const stroke = { a: 0, elevation: 0, roll: 0 }
+const bodySides = [['R', -1], ['L', 1]] as const
 const forward = new Vector3(0, 0, 1)
 const aim = q(), rollQ = q(), rootQ = q(), offset = q(), euler = new Euler()
 const ease = (u: number) => {
@@ -189,14 +191,14 @@ export class TravelerPose {
       -.36 * (hip + shoulder) + .07 * brace, .062 * this.balance - .26 * rollKick)
     n.ClavR.position.copy(this.shoulders[0])
     n.ClavL.position.copy(this.shoulders[1])
-    n.ClavR.position.x -= .068 * extension
-    n.ClavL.position.x += .068 * extension
+    n.ClavR.position.x -= .082 * extension
+    n.ClavL.position.x += .082 * extension
     n.ClavR.position.z += .025 * extension
     n.ClavL.position.z += .025 * extension
     this.add('ClavR', 0, -.14 * shoulder - .13 * brace, -.1 * load)
     this.add('ClavL', 0, .13 * shoulder + .15 * brace, .08 * load)
 
-    for (const [side, sign] of [['R', -1], ['L', 1]] as const) {
+    for (const [side, sign] of bodySides) {
       const forwardKnee = sign < 0
       const armSwing = (1 - stance) * .21 * stride * sign * gait
       this.add('Arm' + side, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
@@ -227,8 +229,8 @@ export class TravelerPose {
     let angle = -1.08, elevation = -.50, bankAngle = -.31
     grip.set(-.23, .988 - .11 * dash - .2 * fall, .31)
     if (attacking) {
-      const u = strikeTravel(stage, phase - .020 / strikeDuration(stage))
-      const stroke = strikePose(stage, u)
+      const u = strikeTravel(stage, phase - .012 / strikeDuration(stage))
+      strikePose(stage, u, stroke)
       angle = stroke.a + m.wrist.value
       elevation = stroke.elevation + .29 * m.wrist.value
       bankAngle = stroke.roll
@@ -237,10 +239,12 @@ export class TravelerPose {
         .31 + .13 * Math.cos(angle) + extension)
       if (stage === CHARGED_STAGE) grip.y += .095 * Math.cos(phase * Math.PI)
     } else if (guard) {
-      grip.set(-.078, 1.192 + .012 * Math.sin(this.time * 4), .375)
-      angle = -1.48 + .61 * m.wrist.value
-      elevation = .36 - .66 * m.wrist.value
-      bankAngle = .45
+      const raise = ease(phase), beat = m.parryLift.value
+      grip.set(-.12 + .042 * raise + .044 * beat,
+        1.08 + .114 * raise + .046 * beat + .006 * Math.sin(this.time * 4), .356 + .023 * raise)
+      angle = -1.09 - .37 * raise + .57 * beat
+      elevation = .035 + .345 * raise + .43 * beat
+      bankAngle = .12 + .36 * raise - .42 * beat
     } else if(dash>.10) {
       grip.set(-.35,.86-.13*dash,.17)
       angle=-2.10
@@ -288,7 +292,7 @@ export class TravelerPose {
       }
       const touch = Math.max(0, Math.cos(this.time * .68) - .76) / .24 * (1 - .68 * run) * .72
       root.localToWorld(pole.set(.69, 1, -.10))
-      solveLimb(n.ArmL, n.ForeL, n.HandL, this.scabbard.mouth, pole, touch * (1 - death), root.scale.x)
+      solveLimb(n.ArmL, n.ForeL, n.HandL, this.scabbard.sayaGrip, pole, touch * (1 - death), root.scale.x)
     }
     root.updateWorldMatrix(true, true)
     this.fabric.update(dt, speed, this.balance, vertical, land,

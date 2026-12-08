@@ -3,11 +3,12 @@ import { clamp } from '../core/config'
 import { impactProfiles, type ImpactKind } from '../game/impact'
 
 const plane = new T.PlaneGeometry(1, 1)
-const steel = new T.Color('#e5e9ef')
-const hotSteel = new T.Color('#fff0cf')
+const steel = new T.Color('#dce1e2')
+const hotSteel = new T.Color('#f4f0e8')
+const brass = new T.Color('#cab18a')
 const darkRed = new T.Color('#ac493e')
 const heated = new T.Color('#c9a17f')
-const vapor = new T.Color('#a19f94')
+const vapor = new T.Color('#9b9d98')
 const axis = new T.Vector3()
 const cueVertex = `
 uniform vec3 direction;
@@ -56,9 +57,10 @@ function bladeGlint() {
   return mesh
 }
 type CueSlot = { id: number; mark: Cue; whiteAt: number; bright: boolean }
+const Filing = 0, Dust = 1, Wind = 2, Reflection = 3, Cross = 4
 type Particle = {
   pos: T.Vector3; vel: T.Vector3; color: T.Color
-  remaining: number; life: number; size: number; dust: boolean
+  remaining: number; life: number; size: number; shape: number; opacity: number
 }
 
 const count = 384
@@ -78,43 +80,56 @@ void main() {
   vec3 speed = (viewMatrix * vec4(velocity, 0.0)).xyz;
   vec2 along = normalize(speed.xy + vec2(.0001, 0.0));
   vec2 side = vec2(-along.y, along.x);
-  float span = state.x + min(.32, length(speed) * .025);
-  if (state.z > .5) span = state.x * 1.6;
-  at.xy += along * position.x * span + side * position.y * state.x;
+  float span = state.x + min(.34, length(speed) * .030);
+  float width = state.x;
+  if (state.z == 1.0) { span *= 1.6; width *= .69; }
+  if (state.z >= 3.0) { span = state.x; width *= state.z == 4.0 ? .50 : .17; }
+  at.xy += along * position.x * span + side * position.y * width;
   gl_Position = projectionMatrix * at;
 }`
 const particleFragment = `
+uniform float glare;
 varying vec3 color;
 varying vec3 form;
 varying vec2 point;
 void main() {
-  float along = max(0.0, 1.0 - abs(point.x));
-  float line = 1.0 - smoothstep(.11, max(.28, .11 + fwidth(point.y)), abs(point.y));
-  float alpha = line * pow(along, .68) * form.y;
-  if (form.z > .5) {
-    float edge = dot(point, point);
-    alpha = .17 * form.y * pow(max(0.0, 1.0 - edge), 2.0);
+  float taper = max(0.0,1.0-abs(point.x));
+  float width = form.z == 4.0 ? .055 : .14;
+  float line = 1.0-smoothstep(width*taper, width*taper + max(fwidth(point.y)*.65,.035), abs(point.y));
+  float alpha = line * pow(taper,.69) * form.y;
+  if (form.z == 1.0) {
+    // Feathered, sheared layers of ground dust. Keep the core as translucent as the tails.
+    float strand = (point.y + .18*sin(4.0*point.x)) * 2.3;
+    float bed = max(0.0,1.0-point.x*point.x-strand*strand);
+    alpha = .16 * form.y * bed * bed * (.69+.31*cos(strand*3.0+4.0*point.x));
   }
+  if (form.z == 4.0) {
+    // The second, shorter polish reflection runs across the first at the collision point.
+    float across = max(0.0,1.0-abs(point.y)*1.33);
+    float x = abs(point.x - .07*point.y);
+    float blade = 1.0-smoothstep(.013*across,.021*across+max(.012,fwidth(point.x)*.7),x);
+    alpha = max(alpha,blade*across*across*form.y*.88);
+  }
+  if (form.z == 0.0 || form.z >= 3.0) alpha *= glare;
+  if (alpha < .004) discard;
   gl_FragColor = vec4(color, alpha);
   #include <colorspace_fragment>
 }`
 
 export class CombatSignals {
   private readonly slots: CueSlot[]
-  private readonly contactFlashes: { mark: Cue; end: number }[]
   private readonly projectiles: T.Group[]
   private readonly particles: Particle[] = Array.from({ length: count }, () => ({
-    pos: new T.Vector3(), vel: new T.Vector3(), color: new T.Color(), remaining: 0, life: 0, size: 0, dust: false,
+    pos: new T.Vector3(), vel: new T.Vector3(), color: new T.Color(), remaining: 0, life: 0, size: 0, shape: Filing, opacity: 1,
   }))
   private readonly geometry = new T.InstancedBufferGeometry().setIndex(plane.index).setAttribute('position', plane.attributes.position)
   private readonly centers = this.attribute('center')
   private readonly velocities = this.attribute('velocity')
   private readonly colors = this.attribute('tint')
   private readonly states = this.attribute('state')
-  private readonly stream: T.Mesh
+  private readonly stream: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>
   private time = 0
   private cursor = 0
-  private flashCursor = 0
   private reduced = false
 
   constructor(scene: T.Object3D, private readonly ground?: (x: number, z: number) => number) {
@@ -122,11 +137,6 @@ export class CombatSignals {
       const mark = bladeGlint()
       scene.add(mark)
       return { id: 0, mark, whiteAt: 0, bright: false }
-    })
-    this.contactFlashes = Array.from({ length: 10 }, () => {
-      const mark = bladeGlint()
-      scene.add(mark)
-      return { mark, end: 0 }
     })
     this.projectiles = Array.from({ length: 12 }, () => {
       const group = new T.Group()
@@ -145,6 +155,7 @@ export class CombatSignals {
       return group
     })
     this.stream = new T.Mesh(this.geometry, new T.ShaderMaterial({
+      uniforms: { glare: { value: 1 } },
       vertexShader: particleVertex,
       fragmentShader: particleFragment,
       transparent: true,
@@ -173,12 +184,18 @@ export class CombatSignals {
     mark.visible = true
   }
 
+  private cueSlot(id: number) {
+    for (let i = 0; i < this.slots.length; i++)
+      if (this.slots[i].id === id) return this.slots[i]
+  }
+
   marker(id: number) {
-    return this.slots.find(slot => slot.id === id && slot.mark.visible)?.mark
+    const mark = this.cueSlot(id)?.mark
+    return mark?.visible ? mark : undefined
   }
 
   clearCue(id: number) {
-    const slot = this.slots.find(entry => entry.id === id)
+    const slot = this.cueSlot(id)
     if (!slot) return
     slot.id = 0
     slot.bright = slot.mark.visible = false
@@ -189,7 +206,7 @@ export class CombatSignals {
       this.clearCue(id)
       return
     }
-    const slot = this.slots.find(entry => entry.id === id) ?? this.slots.find(entry => entry.id === 0)
+    const slot = this.cueSlot(id) ?? this.cueSlot(0)
     if (!slot) return
     slot.id = id
     if (white && !slot.bright) slot.whiteAt = this.time
@@ -203,21 +220,22 @@ export class CombatSignals {
       width, opacity * (this.reduced ? .58 : 1))
   }
 
-  glint(at: T.Vector3, direction: T.Vector3, warm: boolean, size = .35) {
-    const flash = this.contactFlashes[this.flashCursor]
-    this.flashCursor = (this.flashCursor + 1) % this.contactFlashes.length
-    this.reflection(flash.mark, at, direction, warm ? hotSteel : steel, size, this.reduced ? .53 : .96)
-    flash.end = this.time + .038
+  glint(at: T.Vector3, direction: T.Vector3, warm: boolean, size = .35, crossed = false) {
+    const steelFlash = this.start(at, warm ? hotSteel : steel, crossed ? .042 : .035,
+      size, crossed ? Cross : Reflection)
+    steelFlash.vel.copy(direction)
+    steelFlash.opacity = .98
   }
 
-  private start(at: T.Vector3, color: T.Color, life: number, size: number, dust: boolean) {
+  private start(at: T.Vector3, color: T.Color, life: number, size: number, shape: number) {
     const particle = this.particles[this.cursor]
     this.cursor = (this.cursor + 1) % this.particles.length
     particle.pos.copy(at)
     particle.color.copy(color)
     particle.remaining = particle.life = life
     particle.size = size
-    particle.dust = dust
+    particle.shape = shape
+    particle.opacity = 1
     return particle
   }
 
@@ -228,15 +246,16 @@ export class CombatSignals {
     const amount = this.reduced ? Math.ceil(profile.sparks * .56) : profile.sparks
     for (let i = 0; i < amount; i++) {
       const random = Math.random()
-      const color = warm || clash && i % 3 === 0 ? hotSteel : steel
-      const spark = this.start(at, color, .17 + random * .34, .011 + random * .018, false)
+      const color = (warm || clash) && i % 3 === 0 ? brass : (warm || clash) && i % 3 === 1 ? hotSteel : steel
+      const spark = this.start(at, color, .15 + random * .32, .018 + random * .019, Filing)
       const sign = clash && i % 4 === 0 ? -.82 : 1
       spark.vel.set(direction.x * sign + (Math.random() - .5) * profile.spread,
         direction.y * .40 + .18 + Math.random() * .64,
         direction.z * sign + (Math.random() - .5) * profile.spread)
       spark.vel.setLength(profile.speed * (0.72 + random * .79))
     }
-    if (clash || warm) this.glint(at, direction, warm, kind === 'guard' ? .28 : .57)
+    const extent = kind === 'parry' ? .58 : kind === 'execute' ? .47 : warm ? .38 : clash ? .24 : .18
+    this.glint(at, direction, kind === 'execute', extent, kind === 'parry')
   }
 
   impact(at: T.Vector3, direction: T.Vector3, kind: 0 | 1 | 2 | 3 | 4) {
@@ -251,7 +270,7 @@ export class CombatSignals {
     for (let i = 0; i < amount; i++) {
       const angle = Math.random() * Math.PI * 2, spread = .15 + Math.random() * .38
       const x = Math.cos(angle), z = Math.sin(angle)
-      const cloud = this.start(at, color, .28 + Math.random() * .35, (.19 + Math.random() * .32) * strength, true)
+      const cloud = this.start(at, color, .28 + Math.random() * .35, (.22 + Math.random() * .34) * strength, Dust)
       cloud.pos.x += x * spread
       cloud.pos.y += .10 + Math.random() * .12
       cloud.pos.z += z * spread
@@ -262,47 +281,53 @@ export class CombatSignals {
 
   airCut(at: T.Vector3, direction: T.Vector3) {
     if (direction.lengthSq() < .001) return
-    const cut = this.start(at, vapor, .11, .017, false)
+    const cut = this.start(at, vapor, .11, .014, Wind)
+    cut.opacity = .44
     cut.vel.copy(direction).setLength(7)
     cut.color.multiplyScalar(.73)
   }
 
   projectile() {
-    const arrow = this.projectiles.find(item => !item.visible)
-    if (arrow) arrow.visible = true
-    return arrow
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const arrow = this.projectiles[i]
+      if (!arrow.visible) { arrow.visible = true; return arrow }
+    }
   }
 
   releaseProjectile(mesh: T.Group) { mesh.visible = false }
 
   tick(dt: number) {
     this.time += dt
-    for (const flash of this.contactFlashes)
-      if (flash.end <= this.time) flash.mark.visible = false
-
     let live = 0
-    for (const particle of this.particles) {
+    for (let i = 0; i < this.particles.length; i++) {
+      const particle = this.particles[i]
       if (particle.remaining <= 0) continue
       particle.remaining -= dt
       if (particle.remaining <= 0) continue
-      if (particle.dust) particle.vel.multiplyScalar(Math.exp(-3.7 * dt))
-      else particle.vel.y -= 14 * dt
-      particle.pos.addScaledVector(particle.vel, dt)
-      if (!particle.dust && particle.vel.y < 0) {
-        const floor = this.ground?.(particle.pos.x, particle.pos.z) ?? 0
-        if (particle.pos.y < floor + .015) {
-          particle.pos.y = floor + .015
-          particle.vel.y *= -.38
-          particle.vel.x *= .68
-          particle.vel.z *= .68
+      const shape = particle.shape
+      if (shape < Reflection) {
+        if (shape === Dust) particle.vel.multiplyScalar(Math.exp(-3.7 * dt))
+        if (shape === Filing) particle.vel.y -= 14 * dt
+        particle.pos.addScaledVector(particle.vel, dt)
+        if (shape === Filing && particle.vel.y < 0) {
+          const floor = this.ground?.(particle.pos.x, particle.pos.z) ?? 0
+          if (particle.pos.y < floor + .01) {
+            particle.pos.y = floor + .01
+            particle.vel.y *= -.36
+            particle.vel.x *= .65
+            particle.vel.z *= .65
+            particle.opacity *= .72
+          }
         }
       }
       const life = particle.remaining / particle.life
-      const size = particle.size * (particle.dust ? 1.35 - life * .55 : .47 + .53 * life)
+      const size = particle.size * (shape === Dust ? 1.42 - life * .59 : shape >= Reflection ? .82 + .18 * life : .47 + .53 * life)
+      const intensity = shape === Dust ? Math.sin(Math.PI * life)
+        : shape >= Reflection ? Math.min(1, life * 2.3) : life ** .65
       this.centers.setXYZ(live, particle.pos.x, particle.pos.y, particle.pos.z)
       this.velocities.setXYZ(live, particle.vel.x, particle.vel.y, particle.vel.z)
       this.colors.setXYZ(live, particle.color.r, particle.color.g, particle.color.b)
-      this.states.setXYZ(live++, size, particle.dust ? Math.sin(Math.PI * life) : life ** .65, Number(particle.dust))
+      this.states.setXYZ(live++, size, intensity * particle.opacity, shape)
     }
     this.geometry.instanceCount = live
     this.stream.visible = live > 0
@@ -311,7 +336,10 @@ export class CombatSignals {
     }
   }
 
-  setReduced(reduced: boolean) { this.reduced = reduced }
+  setReduced(reduced: boolean) {
+    this.reduced = reduced
+    this.stream.material.uniforms.glare.value = reduced ? .53 : 1
+  }
 
   hideTactical() {
     for (const slot of this.slots) {
@@ -322,7 +350,6 @@ export class CombatSignals {
 
   reset() {
     this.hideTactical()
-    for (const flash of this.contactFlashes) flash.mark.visible = false
     for (const arrow of this.projectiles) arrow.visible = false
     for (const particle of this.particles) particle.remaining = 0
     this.geometry.instanceCount = 0

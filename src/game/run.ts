@@ -8,7 +8,7 @@ import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
 import { track } from '../world/terrain'
 import type { WorldMapModule } from '../maps/types'
-import { Sword, swordContact } from './combat'
+import { Sword, bladeClashPoint, swordContact } from './combat'
 import { ContactFeedback, impactProfiles, type ImpactKind } from './impact'
 import { camps, closestCamp, fixedPosts, totalFoes } from './field'
 import { DuelDefense, duelRules, SwordTrial, trialDistance } from './duel'
@@ -72,6 +72,12 @@ export class Run {
   readonly contactFeedback = new ContactFeedback()
 
   private assistLeft = 0
+  private soundedSwing = -1
+  private readonly steelTip = new Vector3()
+  private readonly steelDirection = new Vector3()
+  private readonly heroSweep: Sweep = {
+    a0: this.hero.prevBase, b0: this.hero.prevTip, a1: this.hero.base, b1: this.hero.tip,
+  }
   dodgeSlow = 0
   timingText = ''
 
@@ -219,9 +225,15 @@ export class Run {
       this.hero.scabbard.onBeat = (beat) => {
         if (this.mode !== 'play') return
         this.sound.metal(beat)
-        if (beat === 'flick') this.effects.burst(this.hero.tip, 5, 0.44, false)
-        if (beat === 'draw' || beat === 'seat')
-          this.effects.glint(this.hero.scabbard!.mouth, beat === 'seat')
+        if (beat === 'flick') {
+          this.hero.nodes.BladeTip.getWorldPosition(this.steelTip)
+          this.effects.signals.airCut(this.steelTip, this.steelDirection.subVectors(this.steelTip, this.hero.tip))
+        } else if (beat === 'draw' || beat === 'seat') {
+          const mouth = this.hero.nodes.Mouth
+          mouth.getWorldPosition(this.steelTip)
+          this.steelDirection.set(0, -1, 0).transformDirection(mouth.matrixWorld)
+          this.effects.sheathGlint(this.steelTip, this.steelDirection, beat === 'seat')
+        }
         this.emit(beat)
       }
     scene.add(this.hero.root)
@@ -249,6 +261,7 @@ export class Run {
     this.hero.carry.reset()
     this.hero.resetAction()
     this.sword.reset()
+    this.soundedSwing = -1
     this.input.clear()
     this.target = this.riposteTarget = this.finisherStrike = this.trialEnemy = null
     this.lock.clear()
@@ -579,7 +592,7 @@ export class Run {
     if (e.exposed > 0 && behind) {
       n *= 1.35
       if (this.practice && e === this.trialEnemy) n = Math.min(n, e.hp - 1)
-      if (this.strainEnemy(e, 0.12)) this.emit('back-opening', e.id)
+      if (this.strainEnemy(e, 0.12, undefined, strike.point)) this.emit('back-opening', e.id)
     }
     vec.subVectors(e.pos, this.physics.pos)
     vec.y = 0
@@ -665,9 +678,6 @@ export class Run {
     if (e.kind === 'beast') {
       this.effects.dust(e.pos, 19, 1.2, 0x9a9181)
       this.sound.enemyWake(e.kind, this.enemyPan(e))
-    } else if (e.kind === 'duelist') {
-      this.sound.metal('seat')
-      this.effects.glint(e.rig.tip, true)
     } else if (heavy && !pending.impact) this.effects.shock(e.pos, 2.1, 0xad8f60)
     if (severed) this.emit('sever', e.id)
   }
@@ -681,6 +691,12 @@ export class Run {
     if (!this.practice) this.onClash?.(point)
     this.stop = Math.max(this.stop, impactProfiles[kind].stop)
     this.sound.contact(kind, this.enemyPan(enemy))
+  }
+
+  private playClash(kind: 'guard' | 'break' | 'parry', enemy: Enemy, arrow?: Arrow) {
+    const steel = !arrow && !enemy.radial && enemy.kind !== 'beast' && !enemy.rangedBeat
+    bladeClashPoint(contact, this.hero, contact, steel ? enemy.rig : undefined)
+    this.playContact(kind, contact, impactDir, enemy)
   }
 
   private rewardFinisher(e: Enemy) {
@@ -707,7 +723,7 @@ export class Run {
     this.hitDirection.copy(impactDir)
     const execution = finishing && e !== this.trialEnemy && Math.round(damage) >= e.hp
     this.damage(e, damage, finishing ? 11 : heavy ? 8 : s.iai ? 5 : 3.8, { sweep, cut, point }, execution)
-    const broke = this.strainEnemy(e, charged ? .38 : s.stage === 2 ? .31 : riposte ? .22 : s.iai ? .17 : .10)
+    const broke = this.strainEnemy(e, charged ? .38 : s.stage === 2 ? .31 : riposte ? .22 : s.iai ? .17 : .10, undefined, point)
     if (finishing) this.rewardFinisher(e)
     if (execution) this.emit('execute', e.id)
     if (!broke || finishing) {
@@ -778,15 +794,15 @@ export class Run {
     }
   }
 
-  private strainEnemy(e: Enemy, amount: number, direction?: Vector3) {
+  private strainEnemy(e: Enemy, amount: number, direction?: Vector3, point?: Vector3) {
     if (!e.addPosture(amount, direction)) return false
-    this.onPostureBreak(e)
+    this.onPostureBreak(e, point)
     return true
   }
 
-  private onPostureBreak(e: Enemy) {
-    mid.copy(e.pos).y += e.spec.h * 0.56
-    this.playContact('break', mid, e.hitDirection, e)
+  private onPostureBreak(e: Enemy, point?: Vector3) {
+    if (!point) mid.copy(e.pos).y += e.spec.h * 0.56
+    this.playContact('break', point ?? mid, e.hitDirection, e)
     this.emit('posture-break', e.id)
     this.advanceTrial('break', e)
   }
@@ -831,7 +847,7 @@ export class Run {
       this.defense.parry()
       this.hitDirection.copy(impactDir)
       this.hero.recoil(impactDir, 5.5)
-      this.hero.motion.contact(3)
+      this.hero.motion.deflect()
       vec.subVectors(e.pos, p).y = 0
       vec.normalize()
       this.target = e
@@ -842,21 +858,17 @@ export class Run {
         this.noteTiming('完美 +' + margin + ' ms')
         this.trialStreak++
         this.trialBest = Math.max(this.trialBest, this.trialStreak)
-        if (this.trialStreak === 3 || this.trialStreak === 5) {
-
-          this.effects.glint(this.hero.tip, true)
-          this.sound.trialMilestone()
+        if (this.trialStreak === 3 || this.trialStreak === 5)
           this.emit('trial-' + this.trialStreak)
-        }
       }
       this.slow = TUNE.combat.slowDuration
       this.film = Math.max(this.film, .92)
       this.guardFX = TUNE.combat.counterGrace
-      this.playContact('parry', contact, impactDir, e)
+      this.playClash('parry', e, projectile)
       this.cueGuard('perfect')
       this.emit('parry', e.id)
       if (!projectile) e.showParry()
-      const broke = this.strainEnemy(e, duelRules.parryPosture[e.kind], vec)
+      const broke = this.strainEnemy(e, duelRules.parryPosture[e.kind], vec, contact)
       if (!broke && !projectile) e.deflect(vec)
       this.advanceTrial('parry', e)
       if (projectile) {
@@ -890,7 +902,7 @@ export class Run {
       const breakGuard = this.defense.block(weight)
       this.pulse = breakGuard ? 0.66 : 0.20
       this.physics.repel(e.pos, breakGuard ? 4.9 : 1.85)
-      this.playContact(breakGuard ? 'break' : 'guard', contact, impactDir, e)
+      this.playClash(breakGuard ? 'break' : 'guard', e, projectile)
       this.cueGuard(this.sword.guardAge > this.sword.window ? 'early' : 'blocked')
       this.emit('block', e.id)
       if (breakGuard) {
@@ -1095,6 +1107,7 @@ export class Run {
     this.hurt = Math.max(0, this.hurt - h)
     this.pulse = Math.max(0, this.pulse - h * 5)
     const [mx, mz] = i.direction()
+    const moving = Math.abs(mx) + Math.abs(mz) > 0.01
     const engaged = this.fighting
     const finishing = this.finishTarget
     const frozen = this.stop > 0
@@ -1155,6 +1168,7 @@ export class Run {
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
       s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
+      moving || i.jump > 0,
     )
     i.sheath = 0
     i.guard = i.dodge = 0
@@ -1165,12 +1179,16 @@ export class Run {
       this.riposteTarget = target && target.state !== 'dead' &&
         target.pos.distanceToSquared(p.pos) <= TUNE.combat.counterRange ** 2 &&
         this.clearPath(target) ? target : null
-      this.sound.swing(s.iai ? 0 : s.stage)
       this.emit(s.iai ? 'iai' : s.stage === 3 ? 'counter' : 'swing-' + s.stage)
       if (s.stage === 3) this.counters++
     }
     if (!frozen) {
-      const moving = Math.abs(mx) + Math.abs(mz) > 0.01
+      // Let the wind speak as the blade accelerates, once per cut even through hitstop.
+      if (s.stage >= 0 && this.soundedSwing !== s.seq &&
+          s.time >= Math.max(0, s.spec.open * s.spec.duration - .035)) {
+        this.soundedSwing = s.seq
+        this.sound.swing(s.stage)
+      }
       const cameraFacing = i.yaw + Math.PI
       let turn = s.stage >= 0 ? 8 : TUNE.move.turn
       let moveX = dodging ? this.dodgeDirection.x : mx
@@ -1282,10 +1300,10 @@ export class Run {
       s.phase >= s.spec.open &&
       s.phase <= s.spec.close + 0.1
     ) {
-      this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move, s.stage === CHARGED_STAGE)
+      this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move, followup || s.iai)
     }
     if (s.active && !frozen && this.hero.exposed) {
-      const sweep: Sweep = { a0: prevBase, b0: prevTip, a1: base, b1: tip }
+      const sweep = this.heroSweep
       for (const e of this.enemies) {
         if (e.state === 'dead' || s.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 16) continue
         const locked = followup && e === this.riposteTarget
@@ -1392,8 +1410,7 @@ export class Run {
       }
       if (world > 0 && e.state === 'swing' && !e.rangedBeat && !e.radial && e.kind !== 'beast' &&
           e.phase < .77 && e.pos.distanceToSquared(p.pos) < 18 ** 2)
-        this.effects.trails.add(e.rig.base, e.rig.tip, -e.id, e.beat.red ? 2 : 0,
-          e.beat.red)
+        this.effects.trails.add(e.rig.base, e.rig.tip, -e.id, e.beat.red ? 2 : 0)
       this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.cueShown, e.beat.red, e.beat.danger)
       if (this.mode !== 'play') break
     }
@@ -1407,7 +1424,7 @@ export class Run {
       }
     }
     this.effects.shadow(0, p.pos, this.physics.height(p.pos.x, p.pos.z), 1.31)
-    this.effects.update(world, this.slow > 0 ? h * .55 : h)
+    this.effects.update(world, h)
     if (!frozen) this.dodgeTime = Math.max(0, this.dodgeTime - h)
     if (this.ending > 0 && this.mode === 'play') {
       this.ending = Math.max(0, this.ending - h)
