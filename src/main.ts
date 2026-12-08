@@ -3,6 +3,7 @@ import * as T from 'three'
 import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
 import { ChaseCamera } from './render/camera'
+import { FirstPersonRig } from './render/first-person'
 import { TUNE, clamp } from './core/config'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
@@ -24,7 +25,10 @@ async function boot() {
     game = new Run(scene, physics, input, effects, new Sound()),
     world = new World(scene, film.renderer, physics),
     ui = new Interface(game, camera, film),
+    hands = new FirstPersonRig(game.hero),
     titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
+  camera.camera.add(hands.root)
+  scene.add(camera.camera)
   const resize = () => {
     film.resize(innerWidth, innerHeight)
     camera.resize(innerWidth, innerHeight)
@@ -71,6 +75,8 @@ async function boot() {
     if (game.mode === 'title') {
       visualTime += dt
       const t = visualTime
+      game.hero.root.visible = true
+      hands.update(false)
       game.hero.update(
         dt,
         heroTitle,
@@ -120,10 +126,10 @@ async function boot() {
       position.lerpVectors(physics.previous, physics.pos, alpha)
       game.hero.root.position.copy(position)
       for (const e of game.enemies) {
-        e.rig.root.visible = !e.severed
+        e.rig.root.visible = e.state !== 'dead'
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
-      game.fragments.render(game.mode === 'play' ? alpha : 1)
+      game.fragments.render(game.mode === 'play' && game.stop <= 0 ? alpha : 1)
       const speed = Math.hypot(physics.vel.x, physics.vel.z)
       if (game.mode === 'play' && game.stop <= 0)
         visualTime += dt * game.worldRate
@@ -136,6 +142,8 @@ async function boot() {
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
       )
+      game.hero.root.visible = !camera.eyeView
+      hands.update(camera.eyeView)
       active = camera.camera
       if (game.debug) {
         const pts = [

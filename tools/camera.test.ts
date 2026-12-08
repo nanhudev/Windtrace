@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
 import { Vector3 } from 'three'
+import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
 import { ChaseCamera } from '../src/render/camera'
 import { height } from '../src/world/terrain'
@@ -36,7 +37,7 @@ test('the camera retracts inside the old distance floor and eases out after turn
   const camera = new ChaseCamera()
   const feet = new Vector3(0, 8, 0)
   const chest = feet.clone().add(new Vector3(0, 1.23, 0))
-  const input = { yaw: 0, pitch: 0 }
+  const input = { yaw: 0, pitch: 0, firstPerson: false }
   camera.resize(3840, 1080)
   camera.fov = 90
   physics.block(0, chest.y, 0.63, 2, 2, 0.1)
@@ -61,7 +62,7 @@ test('orbit, zoom and vertical follow settle consistently at 30 and 120 Hz', () 
   function move(hz: number) {
     const camera = new ChaseCamera()
     const feet = new Vector3(0, 8, 0)
-    const input = { yaw: 0, pitch: 0 }
+    const input = { yaw: 0, pitch: 0, firstPerson: false }
     const tick = () => camera.update(1 / hz, feet, 0, input, physics, 0)
     tick()
     const start = camera.camera.position.y
@@ -80,5 +81,43 @@ test('orbit, zoom and vertical follow settle consistently at 30 and 120 Hz', () 
     return camera.camera.position.clone()
   }
   assert.ok(move(30).distanceTo(move(120)) < 0.01)
+  physics.world.free()
+})
+
+test('switching to eye height and back retains heading and respects nearby cover', () => {
+  const physics = new Physics()
+  const camera = new ChaseCamera()
+  const feet = new Vector3(0, 8, 0)
+  const input = { yaw: 0, pitch: TUNE.camera.pitch as number, firstPerson: false }
+  physics.block(0, 10, 2.6, 2, 3, 0.25)
+  physics.world.step()
+
+  const tick = () => {
+    camera.update(1 / 60, feet, 0, input, physics, 0)
+    const check = camera.camera.position.clone()
+    assert.ok(physics.clearCameraAnchor(check, 0.22))
+    assert.ok(check.distanceTo(camera.camera.position) < 0.001)
+  }
+  tick()
+  const rear = camera.camera.position.clone()
+  const heading = camera.camera.getWorldDirection(new Vector3())
+
+  input.firstPerson = true
+  input.pitch -= TUNE.camera.framingTilt
+  tick()
+  assert.equal(camera.eyeView, false)
+  assert.ok(camera.camera.position.distanceTo(rear) < 0.3)
+  for (let i = 0; i < 40; i++) tick()
+  assert.equal(camera.eyeView, true)
+  const eye = feet.clone()
+  eye.y += TUNE.camera.firstPerson.eyeHeight
+  assert.ok(camera.camera.position.distanceTo(eye) < 0.005)
+  assert.ok(camera.camera.getWorldDirection(new Vector3()).angleTo(heading) < 1e-6)
+
+  input.firstPerson = false
+  input.pitch += TUNE.camera.framingTilt
+  for (let i = 0; i < 40; i++) tick()
+  assert.equal(camera.eyeView, false)
+  assert.ok(camera.camera.position.distanceTo(rear) < 0.06)
   physics.world.free()
 })

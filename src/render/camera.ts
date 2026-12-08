@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Vector3 } from 'three'
-import { TUNE, clamp, damp, deltaAngle } from '../core/config'
+import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
 
@@ -11,13 +11,18 @@ export class ChaseCamera {
   private zoom = this.distance
   private compression = 0
   private yaw = 0
-  private pitch: number = TUNE.camera.pitch
+  private pitch = TUNE.camera.pitch - TUNE.camera.framingTilt
+  private viewProgress = 0
   private center = new Vector3()
   private anchor = new Vector3()
   private follow = new Vector3()
   private lag = new Vector3()
   private boom = new Vector3()
   private ready = false
+
+  get eyeView() {
+    return this.viewProgress >= 0.72
+  }
 
   reset() {
     this.ready = false
@@ -28,17 +33,26 @@ export class ChaseCamera {
     dt: number,
     position: Vector3,
     speed: number,
-    input: Pick<Input, 'yaw' | 'pitch'>,
+    input: Pick<Input, 'yaw' | 'pitch' | 'firstPerson'>,
     physics: Physics,
     cinema: number,
   ) {
     this.center.copy(position)
     this.center.y += 1.23
     const starting = !this.ready || this.follow.distanceToSquared(this.center) > 9
+    const view = input.firstPerson ? 1 : 0,
+      pitch = input.pitch - (input.firstPerson ? 0 : TUNE.camera.framingTilt)
+    this.viewProgress = starting
+      ? view
+      : approach(this.viewProgress, view, dt * 4.6)
+    const eye = this.viewProgress ** 2 * (3 - 2 * this.viewProgress),
+      chase = 1 - eye
+    this.center.y += (TUNE.camera.firstPerson.eyeHeight - 1.23) * eye
+
     if (starting) {
       this.follow.copy(this.center)
       this.yaw = input.yaw
-      this.pitch = input.pitch
+      this.pitch = pitch
       this.zoom = this.distance
     } else {
       this.follow.x = damp(this.follow.x, this.center.x, 25, dt)
@@ -50,37 +64,39 @@ export class ChaseCamera {
       const turn = deltaAngle(this.yaw, input.yaw)
       this.yaw += turn - clamp(turn * Math.exp(-36 * dt), -0.13, 0.13)
       this.pitch =
-        input.pitch -
-        clamp((input.pitch - this.pitch) * Math.exp(-32 * dt), -0.09, 0.09)
+        pitch - clamp((pitch - this.pitch) * Math.exp(-32 * dt), -0.09, 0.09)
     }
 
     this.impact *= Math.exp(-20 * dt)
     this.lag.subVectors(this.follow, this.center)
     const vertical = clamp(this.lag.y, -0.31, 0.31)
     this.lag.y = 0
-    this.lag.clampLength(0, 0.24)
-    this.lag.y = vertical + this.impact * 0.062
+    this.lag.clampLength(0, 0.24).multiplyScalar(chase)
+    this.lag.y = vertical * (1 - eye * 0.8) + this.impact * (0.062 - 0.04 * eye)
 
     const yawSin = Math.sin(this.yaw),
       yawCos = Math.cos(this.yaw),
-      pitchCos = Math.cos(this.pitch),
+      armPitch = this.pitch + TUNE.camera.framingTilt * chase,
+      pitchCos = Math.cos(armPitch),
       shoulder = 0.67 + cinema * TUNE.combat.cameraShoulder,
       distance = this.zoom - TUNE.combat.cameraPush * cinema
-    this.boom.set(
-      yawSin * pitchCos * distance + yawCos * shoulder,
-      Math.sin(this.pitch) * distance,
-      yawCos * pitchCos * distance - yawSin * shoulder,
-    )
-    this.boom.add(this.lag)
+    this.boom
+      .set(
+        yawSin * pitchCos * distance + yawCos * shoulder,
+        Math.sin(armPitch) * distance,
+        yawCos * pitchCos * distance - yawSin * shoulder,
+      )
+      .multiplyScalar(chase)
+      .add(this.lag)
 
     const targetFov = clamp(
-      this.fov + speed * 0.42 - cinema * TUNE.combat.cameraFovPulse,
+      this.fov + speed * (0.42 - eye * 0.24) - cinema * TUNE.combat.cameraFovPulse,
       72,
       90,
     )
     this.camera.fov = starting ? targetFov : damp(this.camera.fov, targetFov, 8, dt)
     this.camera.updateProjectionMatrix()
-    this.camera.rotation.set(0.105 - this.pitch, this.yaw, 0, 'YXZ')
+    this.camera.rotation.set(-this.pitch, this.yaw, 0, 'YXZ')
 
     // The entire near plane needs clearance, including the corners in wide viewports.
     const halfHeight = Math.tan(this.camera.fov * Math.PI / 360),
@@ -94,9 +110,12 @@ export class ChaseCamera {
       if (!physics.clearCameraAnchor(this.anchor, radius)) continue
 
       const length = this.boom.length()
-      this.boom.multiplyScalar(1 / length)
-      const hit = physics.cameraDistance(this.anchor, this.boom, length, radius),
-        clearance = hit < length ? Math.max(0, hit - 0.028) : length,
+      this.boom.normalize()
+      const hit =
+        length > 1e-6
+          ? physics.cameraDistance(this.anchor, this.boom, length, radius)
+          : length
+      const clearance = hit < length ? Math.max(0, hit - 0.028) : length,
         required = length - clearance
       this.compression = starting
         ? required

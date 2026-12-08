@@ -15,6 +15,7 @@ export type ContactPlane = {
 type Vertex = { p: T.Vector3; n: T.Vector3; uv: T.Vector2; c: T.Color }
 type Stream = { p: number[]; n: number[]; uv: number[]; c: number[] }
 type Half = { materials: Map<T.Material, Stream>; hulls: Map<string, number[]> }
+type Section = { halves: [Half, Half]; edges: Edge[] }
 export type CutMesh = {
   geometry: T.BufferGeometry
   materials: T.Material[]
@@ -22,6 +23,7 @@ export type CutMesh = {
   hulls: Map<string, number[]>
   capTriangles: number
 }
+export type BodyPart = CutMesh & { bone: T.Object3D }
 const EPS = 1e-5,
   v = () => new T.Vector3()
 const capMaterial = new T.MeshStandardMaterial({
@@ -62,12 +64,20 @@ function intersectEdges(
 function partOf(mesh: T.Object3D) {
   for (let n: T.Object3D | null = mesh; n; n = n.parent)
     if (
-      /^(Weapon|Sheath|Chest|Pelvis|Head|Cape|Scarf|Tail|Thigh[LR]|Shin[LR]|Arm[LR]|Fore[LR]|Leg\w*|Paw\w*)$/.test(
+      /^(Weapon|Sheath|Chest|Pelvis|Head|Cape|Scarf|Tail|Thigh[LR]|Shin[LR]|Arm[LR]|Fore[LR]|Leg\w*|Knee\w*|Paw\w*)$/.test(
         n.name,
       )
     )
       return n.name
   return 'body'
+}
+function jointBone(mesh: T.Object3D, root: T.Object3D) {
+  for (let node: T.Object3D | null = mesh; node && node !== root; node = node.parent)
+    if (
+      /^(Pelvis|Chest|Head|Tail|(Arm|Fore|Thigh|Shin)[LR]|(Leg|Knee)[FB][LR])$/.test(node.name)
+    )
+      return node
+  return root
 }
 const vecs = [v(), v(), v()],
   dist = [0, 0, 0],
@@ -77,6 +87,26 @@ const vecs = [v(), v(), v()],
   normal = v()
 const box = new T.Box3(),
   sphere = new T.Sphere()
+function sweepDirection(sw: Sweep) {
+  return sw.b1.clone().sub(sw.b0).add(delta.subVectors(sw.a1, sw.a0)).normalize()
+}
+// The capsule has more reach than a single mesh triangle. Keep the angle of
+// its accepted swing when placing a visual cut through the target's core.
+export function sweepPlane(
+  sw: Sweep,
+  point: T.Vector3,
+  forward: T.Vector3,
+): ContactPlane {
+  const direction = sweepDirection(sw)
+  if (direction.lengthSq() < 0.5) direction.copy(forward)
+  const normal = v()
+    .subVectors(sw.b0, sw.a0)
+    .add(delta.subVectors(sw.b1, sw.a1))
+    .cross(direction)
+    .normalize()
+  if (normal.lengthSq() < 0.5) normal.set(0, 1, 0)
+  return { point, normal, direction }
+}
 export function findCut(
   root: T.Object3D,
   sw: Sweep,
@@ -86,11 +116,7 @@ export function findCut(
   box.setFromPoints([sw.a0, sw.b0, sw.a1, sw.b1]).expandByScalar(0.001)
   let best: ContactPlane | null = null,
     error = Infinity
-  const motion = sw.b1
-    .clone()
-    .sub(sw.b0)
-    .add(delta.subVectors(sw.a1, sw.a0))
-    .normalize()
+  const motion = sweepDirection(sw)
   for (const triangle of [
     new T.Triangle(sw.a0, sw.b0, sw.b1),
     new T.Triangle(sw.a0, sw.b1, sw.a1),
@@ -252,12 +278,28 @@ function cap(halves: Half[], edges: Edge[], cut: ContactPlane) {
   return tris
 }
 export function bisect(root: T.Object3D, cut: ContactPlane): CutMesh[] {
-  const halves = [makeHalf(), makeHalf()],
-    edges: Edge[] = [],
-    plane = new T.Plane().setFromNormalAndCoplanarPoint(cut.normal, cut.point)
+  const sides = bakeBody(root, cut, false)
+  if (sides.every((parts) => parts.length)) return sides.map(([part]) => part)
+  for (const parts of sides) for (const part of parts) part.geometry.dispose()
+  return []
+}
+export function bakeBody(
+  root: T.Object3D,
+  cut: ContactPlane | null,
+  articulate = true,
+): BodyPart[][] {
+  const sections = new Map<T.Object3D, Section>()
+  const plane = cut && new T.Plane().setFromNormalAndCoplanarPoint(cut.normal, cut.point)
   root.updateWorldMatrix(true, true)
   root.traverseVisible((obj) => {
     if (!(obj instanceof T.Mesh) || obj.name === 'DistantSilhouette') return
+    const bone = articulate ? jointBone(obj, root) : root
+    let section = sections.get(bone)
+    if (!section) {
+      section = { halves: [makeHalf(), makeHalf()], edges: [] }
+      sections.set(bone, section)
+    }
+    const { halves, edges } = section
     const g = obj.geometry,
       pos = g.attributes.position,
       uv = g.attributes.uv,
@@ -283,15 +325,19 @@ export function bisect(root: T.Object3D, cut: ContactPlane): CutMesh[] {
           ? new T.Color(col.getX(i), col.getY(i), col.getZ(i))
           : new T.Color(1, 1, 1),
       })
-      ds.push(plane.distanceToPoint(p))
+      if (plane) ds.push(plane.distanceToPoint(p))
     }
     for (const group of groups)
       for (let j = group.start; j < group.start + group.count; j += 3) {
         const ids = [j, j + 1, j + 2].map((i) => (idx ? idx.getX(i) : i)),
           tri = ids.map((i) => vertices[i]),
-          d = ids.map((i) => ds[i]),
           m = mats[group.materialIndex ?? 0]
         if (!m?.visible) continue
+        if (!plane) {
+          append(halves[0], m, tri, part)
+          continue
+        }
+        const d = ids.map((i) => ds[i])
         const onPlane = d
           .map((distance, k) => (Math.abs(distance) <= EPS ? k : -1))
           .filter((k) => k >= 0)
@@ -325,46 +371,48 @@ export function bisect(root: T.Object3D, cut: ContactPlane): CutMesh[] {
         append(halves[1], m, negative, part)
       }
   })
-  if (halves.some((h) => h.materials.size === 0)) return []
-  const capTriangles = cap(halves, edges, cut)
-  return halves.map((h) => {
-    const geometry = new T.BufferGeometry(),
-      materials: T.Material[] = [],
-      bounds = new T.Box3()
-    const p: number[] = [],
-      n: number[] = [],
-      uv: number[] = [],
-      c: number[] = []
-    for (const [m, s] of h.materials) {
-      geometry.addGroup(p.length / 3, s.p.length / 3, materials.length)
-      materials.push(m)
-      for (let i = 0; i < s.p.length; i += 3)
-        bounds.expandByPoint(delta.fromArray(s.p, i))
-      for (const [to, from] of [
-        [p, s.p],
-        [n, s.n],
-        [uv, s.uv],
-        [c, s.c],
-      ])
-        for (const x of from) to.push(x)
+  const sides: BodyPart[][] = cut ? [[], []] : [[]]
+  for (const [bone, { halves, edges }] of sections) {
+    const capTriangles = cut ? cap(halves, edges, cut) : 0
+    for (const [side, parts] of sides.entries()) {
+      const half = halves[side]
+      if (half.materials.size) parts.push({ ...bakeHalf(half, capTriangles), bone })
     }
-    const center = bounds.getCenter(v())
-    for (let i = 0; i < p.length; i += 3) {
-      p[i] -= center.x
-      p[i + 1] -= center.y
-      p[i + 2] -= center.z
+  }
+  return sides
+}
+function bakeHalf(h: Half, capTriangles: number): CutMesh {
+  const geometry = new T.BufferGeometry(),
+    materials: T.Material[] = [],
+    bounds = new T.Box3()
+  const p: number[] = [],
+    n: number[] = [],
+    uv: number[] = [],
+    c: number[] = []
+  for (const [m, s] of h.materials) {
+    geometry.addGroup(p.length / 3, s.p.length / 3, materials.length)
+    materials.push(m)
+    for (let i = 0; i < s.p.length; i += 3)
+      bounds.expandByPoint(delta.fromArray(s.p, i))
+    for (const [to, from] of [
+      [p, s.p],
+      [n, s.n],
+      [uv, s.uv],
+      [c, s.c],
+    ])
+      for (const x of from) to.push(x)
+  }
+  const center = bounds.getCenter(v())
+  for (const points of [p, ...h.hulls.values()])
+    for (let i = 0; i < points.length; i += 3) {
+      points[i] -= center.x
+      points[i + 1] -= center.y
+      points[i + 2] -= center.z
     }
-    for (const points of h.hulls.values())
-      for (let i = 0; i < points.length; i += 3) {
-        points[i] -= center.x
-        points[i + 1] -= center.y
-        points[i + 2] -= center.z
-      }
-    geometry.setAttribute('position', new T.Float32BufferAttribute(p, 3))
-    geometry.setAttribute('normal', new T.Float32BufferAttribute(n, 3))
-    geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    geometry.setAttribute('color', new T.Float32BufferAttribute(c, 3))
-    geometry.computeBoundingSphere()
-    return { geometry, materials, center, hulls: h.hulls, capTriangles }
-  })
+  geometry.setAttribute('position', new T.Float32BufferAttribute(p, 3))
+  geometry.setAttribute('normal', new T.Float32BufferAttribute(n, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(c, 3))
+  geometry.computeBoundingSphere()
+  return { geometry, materials, center, hulls: h.hulls, capTriangles }
 }

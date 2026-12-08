@@ -282,3 +282,83 @@ test('Two CCD fragments carry momentum, tumble and come to rest on a slope and a
     phys.world.free()
   }
 })
+
+test('Severed limbs flex, keep their joint anchors and settle against a visible stone hull', async (t) => {
+  await initPhysics()
+  const physics = new Physics(), scene = new Scene()
+  const fragments = new Fragments(scene, physics), root = new Group()
+  const x = 19, z = 14, floor = height(x, z) + 1.1, wall = x + 0.85
+  const add = (parent: Group, name: string, joint: Vector3, size: Vector3, offset = v()) => {
+    const node = new Group()
+    node.position.copy(joint)
+    node.name = name
+    const mesh = new Mesh(new BoxGeometry(size.x, size.y, size.z), exterior)
+    mesh.position.copy(offset)
+    node.add(mesh)
+    parent.add(node)
+    return node
+  }
+  physics.block(x, floor - 0.3, z, 4, 0.3, 4)
+  physics.cameraHull([wall, wall + 0.4].flatMap((xx) =>
+    [floor, floor + 2.2].flatMap((y) => [z - 3, z + 3].map((zz) => [xx, y, zz] as const)),
+  ))
+  physics.world.step()
+  root.position.set(x, floor - 0.025, z)
+  const hips = add(root, 'Pelvis', v(0, 0.72), v(0.4, 0.22, 0.32))
+  const chest = add(hips, 'Chest', v(0, 0.09), v(0.46, 0.54, 0.33), v(0, 0.22))
+  for (const [suffix, sign] of [['R', -1], ['L', 1]] as const) {
+    const leg = add(hips, 'Thigh' + suffix, v(0.13 * sign, -0.08), v(0.17, 0.34, 0.18), v(0, -0.14))
+    add(leg, 'Shin' + suffix, v(0, -0.3), v(0.15, 0.37, 0.16), v(0, -0.16))
+    const arm = add(chest, 'Arm' + suffix, v(0.27 * sign, 0.39), v(0.15, 0.28, 0.18), v(0, -0.1))
+    add(arm, 'Fore' + suffix, v(0, -0.24), v(0.14, 0.28, 0.15), v(0, -0.12))
+  }
+  const cut = {
+    point: v(x, floor + 0.85, z),
+    normal: v(-0.21, 1, 0).normalize(),
+    direction: v(1, 0.21, 0).normalize(),
+  }
+  const baseline = physics.world.bodies.len(), local = v()
+  try {
+    assert.ok(fragments.sever(root, cut, v(1, 0, 0), false, 7))
+    const segments = fragments.pieces.flatMap((p) => p.segments)
+    assert.ok(segments.length >= 9)
+    assert.equal(physics.world.impulseJoints.len(), segments.length - 2)
+    let stretch = 0, flex = 0, penetration = 0, hitStone = false
+    for (let frame = 0; frame < 445; frame++) {
+      fragments.beforeStep()
+      physics.world.step()
+      fragments.step(TUNE.step)
+      fragments.render(1)
+      physics.world.impulseJoints.forEach((joint) => {
+        const a = joint.body1(), b = joint.body2()
+        const qa = new Quaternion().copy(a.rotation()), qb = new Quaternion().copy(b.rotation())
+        const pa = v().copy(joint.anchor1()).applyQuaternion(qa).add(a.translation() as Vector3)
+        const pb = v().copy(joint.anchor2()).applyQuaternion(qb).add(b.translation() as Vector3)
+        stretch = Math.max(stretch, pa.distanceTo(pb))
+        flex = Math.max(flex, qa.angleTo(qb))
+      })
+      for (const { body, mesh } of segments) {
+        const vertices = mesh.geometry.attributes.position
+        for (let j = 0; j < vertices.count; j++) {
+          local.fromBufferAttribute(vertices, j).applyQuaternion(mesh.quaternion).add(mesh.position)
+          penetration = Math.max(penetration, floor - local.y, local.x - wall)
+        }
+        for (let j = 0; j < body.numColliders(); j++)
+          physics.world.contactPairsWith(body.collider(j), (other) => {
+            if (other.collisionGroups() === 0x00080002) hitStone = true
+          })
+      }
+    }
+    const speed = Math.max(...segments.map(({ body }) => v().copy(body.linvel()).length()))
+    t.diagnostic(JSON.stringify({ stretch, flex, penetration, speed, hitStone }))
+    assert.ok(hitStone && flex > 0.45)
+    assert.ok(stretch < 0.045 && penetration < 0.06 && speed < 0.13)
+    fragments.clear()
+    assert.equal(physics.world.bodies.len(), baseline)
+    assert.equal(physics.world.impulseJoints.len(), 0)
+    assert.equal(scene.children.length, 0)
+  } finally {
+    fragments.clear()
+    physics.world.free()
+  }
+})

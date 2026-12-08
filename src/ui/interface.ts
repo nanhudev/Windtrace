@@ -354,7 +354,9 @@ export class Interface {
           : '') +
         '<div class="hint">' +
         msg +
-        '</div><span class="pausehint">ESC　暂停</span>'
+        '</div><span class="pausehint">V　' +
+        (g.input.firstPerson ? '切至第三人称' : '切至第一人称') +
+        '　　ESC　暂停</span>'
       if (html !== this.hudState) {
         this.hud.innerHTML = html
         this.hudState = html

@@ -143,6 +143,18 @@ export async function mechanics(g: Run) {
       other.hp === 200 - expected,
       { neighborDamage: 200 - other.hp, offset: x },
     )
+    begin(bonus)
+    place(0, 3.47)
+    const lethal = place(x, 3.49, 10)
+    g.sword.parry()
+    strike()
+    tick(63)
+    record(
+      bonus === 'ring' ? '断浪终结时切开目标' : '连星终结时切开目标',
+      g.kills === 1 && g.growth.earned === 30 &&
+        g.events.some((e) => e.name === 'sever' && e.id === lethal.id),
+      { kills: g.kills, xp: g.growth.earned, hp: lethal.hp },
+    )
   }
   begin('heal')
   g.hp = 52
@@ -152,6 +164,7 @@ export async function mechanics(g: Run) {
   record('归息在击杀时回血', g.hp === 60, { hp: g.hp, kills: g.kills })
   begin('wave')
   const far = place(0, -2)
+  const lethalWave = place(0.65, -2.3, 25)
   strike()
   tick(144, () => {
     if (g.sword.stage >= 0 && g.sword.stage < 2 && g.sword.phase > 0.5) strike()
@@ -160,6 +173,12 @@ export async function mechanics(g: Run) {
     damage: 200 - far.hp,
     metersFromStart: 7,
   })
+  record(
+    '飞白终结时也会沿刀气方向切开',
+    g.kills === 1 && g.growth.earned === 25 &&
+      g.events.some((e) => e.name === 'sever' && e.id === lethalWave.id),
+    { hp: lethalWave.hp, cuts: g.events.filter((e) => e.name === 'sever').length },
+  )
   begin('spirit')
   const sturdy = place(0, 3.4, 250)
   g.streak = 2
