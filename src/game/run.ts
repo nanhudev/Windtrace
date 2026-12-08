@@ -1650,7 +1650,7 @@ export class Run {
     for (const e of this.enemies) {
       e.rig.setHitFlash(e.materialFlash)
       e.materialFlash = Math.max(0, e.materialFlash - h)
-      e.tick(world, p.pos, this.enemies, this.director.order(e), this.physics, frozen ? 0 : h)
+      e.tick(world, p.pos, this.enemies, this.director.order(e), this.physics, h)
       if (e.state === 'dead') {
         const pending = this.defeats.get(e.id)
         if (e.kind === 'roamer' && pending && e.phase >= .52) {

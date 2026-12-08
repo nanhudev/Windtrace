@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
-import { verifyDuel } from './duel.browser.mjs'
+import { sampleCombatPerformance, verifyDuel } from './duel.browser.mjs'
 
 const { browser, page } = await launch()
 page.setDefaultTimeout(35_000)
@@ -257,6 +257,7 @@ try {
     console.error(error)
     failures.push(error)
   }
+  await sampleCombatPerformance(page, url)
   await page.setViewportSize({ width: 480, height: 270 })
   page.on('request', (request) => {
     if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return

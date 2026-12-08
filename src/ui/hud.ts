@@ -212,7 +212,7 @@ export class HUD {
     const name = g.practice ? g.trial.lesson.name : g.area
     if (this.nextZone !== name) {
       this.nextZone = name
-      this.zoneWait = this.lastZone ? .39 : 0
+      this.zoneWait = this.lastZone && !g.practice ? .39 : 0
     }
     this.zoneWait -= dt
     if (this.zoneWait <= 0 && this.lastZone !== this.nextZone) {

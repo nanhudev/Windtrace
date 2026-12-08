@@ -78,6 +78,32 @@ export async function verifyDuel(page, url) {
     return g.mode
   }), 'won')
 
+  const timing = await page.evaluate(() => {
+    const { g, step } = window.travelerReview
+    g.start(571, true)
+    step(160)
+    const foe = g.trialEnemy
+    g.physics.reset(foe.pos.x, foe.pos.z + 1.61)
+    foe.face = 0
+    foe.wind()
+    const key = () => {
+      for (const type of ['keydown', 'keyup']) {
+        document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyQ' }))
+      }
+      step(1)
+      return g.timingText
+    }
+    for (let i = 0; i < 100 && foe.secondsToCue > .075; i++) step(1)
+    const early = key()
+    for (let i = 0; i < 140 && g.hp === 100; i++) step(1)
+    step(10)
+    return { early, late: key(), hp: g.hp }
+  })
+  assert.match(timing.early, /^早了 \d+ ms$/)
+  assert.match(timing.late, /^晚了 \d+ ms$/)
+  assert.ok(timing.hp < 100)
+  console.log('Trial timing', JSON.stringify(timing))
+
   await page.evaluate(() => {
     const { g, step } = window.travelerReview
     g.start(571)
@@ -242,4 +268,39 @@ export async function verifyDuel(page, url) {
   assert.deepEqual(check.opening, { window: 1.8, posture: 1, broken: 0 })
   assert.ok(check.finisher.hp >= 89 && check.finisher.wind >= 52 && check.finisher.foeHP < 20)
   await writeFile('QA/attack-warning-danger.png', Buffer.from(dangerFrame.split(',')[1], 'base64'))
+}
+
+export async function sampleCombatPerformance(page, url) {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto(url)
+  await page.getByRole('button', { name: /防反试炼/ }).click()
+  await page.keyboard.press('F3')
+  await page.keyboard.down('w')
+  await page.waitForTimeout(550)
+  await page.keyboard.up('w')
+  const result = await page.evaluate(() => new Promise(resolve => {
+    const canvas = document.querySelector('#game')
+    const gl = canvas.getContext('webgl2')
+    const info = gl?.getExtension('WEBGL_debug_renderer_info')
+    const intervals = []
+    let first, last
+    const sample = (time) => {
+      first ??= time
+      if (last !== undefined) intervals.push(time - last)
+      last = time
+      if (time - first < 3500) return requestAnimationFrame(sample)
+      const sorted = intervals.sort((a, b) => a - b)
+      resolve({
+        frames: intervals.length, fps: intervals.length * 1000 / (time - first),
+        p95: sorted[Math.max(0, Math.ceil(sorted.length * .95) - 1)],
+        resolution: [canvas.width, canvas.height],
+        renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
+        f3: document.querySelector('#debug').textContent,
+      })
+    }
+    requestAnimationFrame(sample)
+  }))
+  assert.ok(result.frames >= 3)
+  assert.match(result.f3, /FPS/)
+  console.log('Full-render trial performance', JSON.stringify(result))
 }
