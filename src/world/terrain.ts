@@ -1,6 +1,6 @@
 import { TUNE, clamp } from '../core/config'
 import { archSites, campSites, overlookSite, spawnSite, towerSite } from './chapter'
-export { towerSite } from './chapter'
+export { spawnSite as meadowSpawn, overlookSite as northOverlook, towerSite } from './chapter'
 
 const ease = (from: number, to: number, value: number) => {
   const t = clamp((value - from) / (to - from), 0, 1)

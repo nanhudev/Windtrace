@@ -23,14 +23,14 @@ test('every saber fitting keeps one finish across its UV range, even when minifi
   const swatch = (u: number) => Math.floor(u * dye.image.width)
   const roughness: number[] = [], metalness: number[] = []
   const slots = new Set<number>()
-  for (const finish of ['gold', 'lacquer', 'lining', 'braid'] as const) {
+  for (const finish of ['iron', 'bronze', 'lacquer', 'lining', 'braid'] as const) {
     const slot = swatch(tailorUV(finish, 0, 0)[0])
     assert.equal(swatch(tailorUV(finish, 1, 1)[0]), slot)
     slots.add(slot)
     roughness.push(orm.image.data[slot * 4 + 1])
     metalness.push(orm.image.data[slot * 4 + 2])
   }
-  assert.equal(slots.size, 4)
-  assert.ok(roughness[1] < roughness[2] && roughness[2] < roughness[3])
-  assert.ok(metalness[0] > 200 && metalness.slice(1).every(n => n < 25))
+  assert.equal(slots.size, 5)
+  assert.ok(roughness[2] < roughness[3] && roughness[3] < roughness[4])
+  assert.ok(metalness.slice(0, 2).every(n => n > 200) && metalness.slice(2).every(n => n < 25))
 })

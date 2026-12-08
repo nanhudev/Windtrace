@@ -3,53 +3,77 @@ import * as T from 'three'
 const lifetimes = [.108, .119, .158, .137, .155, .129, .142] as const
 const capacity = 768
 const radial = [0, 1, 1, 0, 1, 0]
-const current = [false, false, true, false, true, true]
+const row = [0, 0, 1, 0, 1, 1]
 type Sample = {root:T.Vector3; tip:T.Vector3; time:number; length:number}
-type Head = { id: number; used: number; samples: Sample[]; start: number; spans: number }
+type Head = { slot: number; id: number; used: number; samples: Sample[]; start: number; spans: number }
 const rootCurve=new T.CatmullRomCurve3([],false,'centripetal')
 const tipCurve=new T.CatmullRomCurve3([],false,'centripetal')
 const rowRoot=[new T.Vector3(),new T.Vector3()],rowTip=[new T.Vector3(),new T.Vector3()]
 const preRoot=new T.Vector3(),preTip=new T.Vector3(),postRoot=new T.Vector3(),postTip=new T.Vector3()
+const before = new T.Vector3(), after = new T.Vector3()
+
+function segment(curve: T.CatmullRomCurve3, key: 'root' | 'tip', a: Sample | undefined,
+  b: Sample, c: Sample, d: Sample | undefined, pre: T.Vector3, post: T.Vector3) {
+  curve.points[0] = a?.[key] ?? pre.copy(b[key]).multiplyScalar(2).sub(c[key])
+  curve.points[1] = b[key]
+  curve.points[2] = c[key]
+  curve.points[3] = d?.[key] ?? post.copy(c[key]).multiplyScalar(2).sub(b[key])
+}
 const vertex = `
 attribute vec4 trace;
 attribute float style;
+uniform float tipTravel[32];
+varying float behind;
 varying vec4 blade;
 varying float strokeStyle;
 void main() {
   blade = trace;
-  strokeStyle = style;
+  strokeStyle = mod(style, 16.0);
+  behind = max(0.0, tipTravel[int(floor(style/16.0))] - trace.w);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`
 const fragment = `
-uniform float now;
+uniform float now, strength;
+varying float behind;
 varying vec4 blade;
 varying float strokeStyle;
-float line(float r, float center, float width) {
-  float aa = max(fwidth(r)*0.8, 0.0014);
-  return 1.0 - smoothstep(width, width+aa, abs(r-center));
+float filament(float offset, float width) {
+  float aa = max(.001, fwidth(offset) * .55);
+  return (1.0 - smoothstep(max(0.0, width-aa), width+aa, abs(offset))) * min(1.0, width/aa);
 }
 void main() {
   float age = clamp((now-blade.y)/blade.z, 0.0, 1.0);
-  if(age >= 1.0) discard;
+  if (age >= 1.0) discard;
   float r = blade.x, travel = blade.w;
   float stage = mod(strokeStyle, 8.0);
-  float burn = step(7.9, strokeStyle) * smoothstep(.58, .91, r);
-  float heavy = 1.0 - step(.45, min(abs(stage - 2.0), abs(stage - 4.0)));
-  // The outer edge is the measured tip path. Broken inner strands follow the sweep.
-  float grain = fract(sin(floor(r * 109.0) * 19.7 + floor(travel * 28.0) * 31.5) * 43758.5453);
-  float edge = .985 - .048 * age * age;
-  float rim = line(r, edge - .012, .007 + .004 * heavy);
-  float ink = smoothstep(edge - .19 - .05 * heavy + grain * .03, edge - .036, r)
-    * (1.0 - smoothstep(edge - .037, edge, r));
-  float strand = line(r, edge - .078 - .012 * sin(travel * 13.0), .003)
-    * smoothstep(.42, .74, grain);
-  float fade = (1.0 - age * age) * smoothstep(0.0, .40, travel);
-  vec3 wash = vec3(.34, .38, .41);
-  vec3 silver = mix(vec3(.80, .85, .91), vec3(1.0, .89, .72), burn * (1.0 - age));
-  vec3 color = mix(wash, silver, max(rim, strand * .7));
-  float alpha = max(rim * (.63 + .08 * heavy), max(ink * (.08 + grain * .09), strand * .19)) * fade;
-  if (alpha < .009) discard;
-  gl_FragColor = vec4(color, alpha);
+  float weight = 1.0 - step(.45, min(abs(stage-2.0), abs(stage-4.0)));
+  float edge = .986 - .038 * age * age;
+  float depth = edge-r;
+  // Distances are blade-relative. The wet edge stays true to the measured tip.
+  // Fine dry gaps drift along the stroke instead of stepping across a noise grid.
+  // A very fast cut can travel several metres before an old sample ages a single frame.
+  // Spend the polished edge on the blade itself; distance since passage dries the rest.
+  float wet = 1.0-smoothstep(.08,.76+.12*weight,behind);
+  float reserve = 1.0-smoothstep(.46,1.68+.16*weight,behind);
+  float gaps = smoothstep(-.28,.61,sin(travel*14.6+.74*sin(travel*28.0)));
+  float rim = filament(depth-.010, mix(.003,.0064+.0008*weight,wet));
+  float fiber = sin(travel*15.0 + r*20.0) * .005;
+  float thread = filament(depth-.047-fiber, .005) * smoothstep(-.7,.4,sin(travel*12.0+age*1.4));
+  float inner = .135 + .046*weight + .017*sin(travel*11.0);
+  float ink = smoothstep(.012,.044,depth) * (1.0-smoothstep(.048,inner,depth));
+  float dry = .4 + .6*smoothstep(-.6,.7,sin(depth*365.0 + 1.3*sin(travel*11.0)));
+  float fade = smoothstep(0.0,.13,travel) * exp(-3.2*age) * (1.0-smoothstep(.65,1.0,age));
+  float edgeInk = wet + (1.0-wet) * reserve * gaps * .24;
+  float airInk = reserve * (.40+.60*wet);
+  float heat = step(8.0,strokeStyle) * (1.0-smoothstep(.10,.62,age));
+  vec3 smoke = vec3(.15,.18,.19);
+  vec3 silver = mix(vec3(.74,.79,.80), vec3(.90,.86,.79), heat);
+  vec3 color = mix(smoke,silver,max(rim,thread*.49));
+  color = mix(color,vec3(.73,.62,.45), heat*filament(depth-.021,.003)*.64);
+  float alpha = max(rim*(.62+.04*weight)*edgeInk,
+    max(thread*.19, ink*dry*.11)*airInk)*fade*strength;
+  if (alpha < .005) discard;
+  gl_FragColor = vec4(color,alpha);
   #include <colorspace_fragment>
 }`
 
@@ -61,8 +85,9 @@ export class BladeTrails {
   private positions = new Float32Array(capacity * 6 * 3)
   private traces = new Float32Array(capacity * 6 * 4)
   private styles = new Float32Array(capacity * 6)
-  private readonly heads: Head[] = Array.from({ length: 32 }, () => ({
-    id: 0, used: 0, start: 0, spans: 0,
+  private readonly tipTravel = new Float32Array(32)
+  private readonly heads: Head[] = Array.from({ length: this.tipTravel.length }, (_, slot) => ({
+    slot, id: 0, used: 0, start: 0, spans: 0,
     samples: Array.from({ length: 4 }, () => ({ root: new T.Vector3(), tip: new T.Vector3(), time: 0, length: 0 })),
   }))
   private cursor = 0
@@ -86,7 +111,7 @@ export class BladeTrails {
     this.material = new T.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
-      uniforms: { now: { value: 0 } },
+      uniforms: { now: { value: 0 }, strength: { value: 1 }, tipTravel: { value: this.tipTravel } },
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
@@ -99,35 +124,38 @@ export class BladeTrails {
   }
   // Draw the newest socket immediately. On the next tick its real next neighbour replaces
   // the extrapolated tangent on the previous segment; both endpoints remain exact.
-  private strip(a:Sample|undefined,b:Sample,c:Sample,d:Sample|undefined,start:number,spans:number,stage:number,burn:boolean){
-    const configure=(curve:T.CatmullRomCurve3,key:'root'|'tip',pre:T.Vector3,post:T.Vector3)=>{
-      curve.points[0]=a?.[key]??pre.copy(b[key]).multiplyScalar(2).sub(c[key])
-      curve.points[1]=b[key];curve.points[2]=c[key]
-      curve.points[3]=d?.[key]??post.copy(c[key]).multiplyScalar(2).sub(b[key])
-    }
-    configure(rootCurve,'root',preRoot,postRoot);configure(tipCurve,'tip',preTip,postTip)
+  private strip(a:Sample|undefined,b:Sample,c:Sample,d:Sample|undefined,start:number,spans:number,stage:number,style:number){
+    segment(rootCurve, 'root', a, b, c, d, preRoot, postRoot)
+    segment(tipCurve, 'tip', a, b, c, d, preTip, postTip)
     rowRoot[0].copy(b.root);rowTip[0].copy(b.tip)
     for(let j=0;j<spans;j++){
       const u=(j+1)/spans
       rootCurve.getPoint((1+u)/3,rowRoot[1]);tipCurve.getPoint((1+u)/3,rowTip[1])
       for(let k=0;k<6;k++){
-        const head=Number(current[k]),t=(j+head)/spans,i=((start+j)%capacity)*6+k
+        const head=row[k],t=(j+head)/spans,i=((start+j)%capacity)*6+k
         ;(radial[k]===1?rowTip:rowRoot)[head].toArray(this.positions,3*i)
         this.traces[4*i]=radial[k]
         this.traces[4*i+1]=b.time+(c.time-b.time)*t
         this.traces[4*i+2]=lifetimes[stage]
         this.traces[4*i+3]=b.length+(c.length-b.length)*t
-        this.styles[i]=stage + (burn ? 8 : 0)
+        this.styles[i]=style
       }
       rowRoot[0].copy(rowRoot[1]);rowTip[0].copy(rowTip[1])
     }
   }
   add(root: T.Vector3, tip: T.Vector3, id: number, stage: number, burn = false) {
-    let head = this.heads.find(entry => entry.used && entry.id === id)
+    let head: Head | undefined
+    let free: Head | undefined
+    for (let i = 0; i < this.heads.length; i++) {
+      const entry = this.heads[i]
+      if (entry.used && entry.id === id) { head = entry; break }
+      if (!free && !entry.used) free = entry
+    }
     if (!head) {
-      head = this.heads.find(entry => !entry.used)
-      if (!head) return false
+      if (!free) return false
+      head = free
       head.id = id
+      this.tipTravel[head.slot] = 0
       head.used = 1
       const sample = head.samples[0]
       sample.root.copy(root)
@@ -144,15 +172,20 @@ export class BladeTrails {
     c.tip.copy(tip)
     c.time = this.time
     c.length = b.length + distance
+    this.tipTravel[head.slot] = c.length
+    const style = head.slot * 16 + stage + (burn ? 8 : 0)
     if (a && this.cursor - head.start < capacity - head.spans)
-      this.strip(h[count - 3], a, b, c, head.start, head.spans, stage, burn)
+      this.strip(h[count - 3], a, b, c, head.start, head.spans, stage, style)
     head.start = this.cursor
-    head.spans = Math.min(10, Math.max(4, Math.ceil(distance / .065)))
-    this.strip(a, b, c, undefined, head.start, head.spans, stage, burn)
+    const turn = a ? before.subVectors(b.tip, a.tip).angleTo(after.subVectors(tip, b.tip)) : 0
+    head.spans = Math.min(18, Math.max(4, Math.ceil(distance / .052), Math.ceil(turn / .095)))
+    this.strip(a, b, c, undefined, head.start, head.spans, stage, style)
     this.cursor += head.spans
     this.count = Math.min(capacity, this.count + head.spans)
-    if (count === 3) h.push(h.shift()!)
-    else head.used++
+    if (count === 3) {
+      const oldest = h[0]
+      h[0] = h[1]; h[1] = h[2]; h[2] = c; h[3] = oldest
+    } else head.used++
     this.expires=Math.max(this.expires,this.time+lifetimes[stage])
     this.geo.setDrawRange(0,this.count*6)
     this.geo.attributes.position.needsUpdate=this.geo.attributes.trace.needsUpdate=this.geo.attributes.style.needsUpdate=true
@@ -170,6 +203,7 @@ export class BladeTrails {
       this.geo.setDrawRange(0, 0)
     }
   }
+  setReduced(reduced: boolean) { this.material.uniforms.strength.value = reduced ? .62 : 1 }
   clear() {
     for (const head of this.heads) head.used = 0
     this.time = this.expires = this.cursor = this.count = 0

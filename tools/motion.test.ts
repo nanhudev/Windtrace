@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildTraveler } from '../src/actors/traveler-procedural'
-import { Mesh, Vector3, type Object3D } from 'three'
+import { Line3, Mesh, Vector3, type Object3D } from 'three'
+import { Rig, loadActors } from '../src/actors/rig'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
 import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
@@ -23,6 +24,8 @@ test('each strike loads, accelerates through contact, overshoots and returns', (
     if (stage < 3) {
       assert.ok(fastest >= 0.25 && fastest <= 0.40)
       assert.ok(peak > 0.40 && peak < 0.65)
+      assert.ok(Math.max(...speed) > .09, 'the edge snaps through the active interval')
+      assert.ok(Math.abs(sample[100] - sample[80]) < .002, 'the wrist must finish quietly')
     }
   }
 })
@@ -48,6 +51,59 @@ test('recoil conserves velocity through hitstop and settles consistently across 
       Math.abs(m.wrist.value) < 0.0001 &&
       m.reach < 0.0001,
   )
+})
+
+test('precise deflection holds the wrist during hitstop and returns to guard without a second beat', () => {
+  const motion = new SwordMotion()
+  motion.deflect()
+  const atContact = motion.parryLift.value
+  motion.step(-1, 0, 0, 0, 0, 0)
+  assert.equal(motion.parryLift.value, atContact)
+  motion.step(-1, 0, 0, 0, 0, TUNE.step)
+  assert.ok(motion.parryLift.value > atContact)
+  for (let tick = 0; tick < 32; tick++)
+    motion.step(-1, 0, 0, 0, 0, TUNE.step)
+  assert.ok(Math.abs(motion.parryLift.value) < .01)
+  motion.reset()
+  assert.equal(motion.parryLift.velocity, 0)
+})
+
+test('a raised guard crosses incoming steel on either side with two hands and a bounded approach', async () => {
+  await loadActors()
+  const hero = new Rig('traveler'), pos = new Vector3(0, .65, 5)
+  try {
+    hero.scabbard!.setGround(() => .65)
+    hero.carry.draw('manual')
+    const h = TUNE.step
+    for (let i = 0; i < 80; i++) hero.update(h, pos, Math.PI, 0, true, 0, 'guard', 1)
+    const enemy = new Line3(), guard = new Line3(), hand = new Vector3(), rear = new Vector3()
+    for (const side of [-1, 1]) {
+      enemy.start.set(side * .54, 1.79, 3.37)
+      enemy.end.set(side * 1.09, 1.89, 4.17)
+      hero.trackGuard(enemy.start, enemy.end)
+      for (let i = 0; i < 27; i++) {
+        const before = hero.tip.clone().sub(hero.base)
+        hero.update(h, pos, Math.PI, 0, true, 0, 'guard', 1)
+        assert.ok(before.angleTo(hero.tip.clone().sub(hero.base)) < .18)
+      }
+      const beforeContact = hero.tip.clone(), previous = hero.prevTip.clone()
+      hero.meetGuard(enemy.start, enemy.end)
+      assert.equal(hero.prevTip.distanceTo(previous), 0)
+      hero.poseHistory.display(0)
+      assert.ok(hero.nodes.BladeTip.getWorldPosition(hand).distanceTo(previous) < .0001)
+      hero.poseHistory.restore()
+      assert.ok(hero.nodes.BladeTip.getWorldPosition(hand).distanceTo(hero.tip) < .0001)
+      guard.set(hero.base, hero.tip)
+      assert.ok(Math.sqrt(guard.distanceSqToLine3(enemy)) < .005)
+      assert.ok(hero.tip.distanceTo(beforeContact) < .015)
+      hero.nodes.HandL.getWorldPosition(hand)
+      hero.nodes.TsukaRear.getWorldPosition(rear)
+      assert.ok(hand.distanceTo(rear) < .006)
+      assert.equal(hero.root.position.distanceTo(pos), 0)
+    }
+  } finally {
+    hero.dispose()
+  }
 })
 
 test('interleaved blade and echo trails use their own physical sockets and expire after hitstop', () => {

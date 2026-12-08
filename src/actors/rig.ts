@@ -7,7 +7,7 @@ import { TravelerBatch } from './traveler-batch'
 import { buildTraveler, travelerBladeTip } from './traveler-procedural' 
 import { daylight } from '../render/daylight'
 import { clamp } from '../core/config'
-import { Spring, SwordMotion } from './sword-motion'
+import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
 import { TravelerPose } from './traveler-pose'
 import { PoseHistory } from './pose-history'
 import { EnemyMotion, type EnemyFrame } from './enemy-motion'
@@ -34,40 +34,9 @@ export async function loadActors() {
 }
 const V = () => new T.Vector3()
 const still = V()
-const smoother = (t: number) => {
-  t = clamp(t, 0, 1)
-  return t * t * (3 - 2 * t)
-}
-// Normalized phases define silhouettes. The same evaluated weapon sockets feed combat and trails.
-export function bladePose(stage: number, t: number) {
-  const open = stage === 3 ? 0.1 : 0.16,
-    close = stage === 3 ? 0.75 : stage === 2 ? 0.77 : 0.72,
-    travel = clamp((t - open) / (close - open), 0, 1),
-    u = smoother(travel ** 0.79),
-    rev = stage === 1
-  const a =
-    stage === 2
-      ? -2.65 + 5.46 * u
-      : rev
-        ? 1.69 - 3.35 * u
-        : stage === 3
-          ? -1.08 + 2.44 * u
-          : -1.69 + 3.38 * u
-  const elevation = rev
-    ? 0.61 - 1.07 * u
-    : stage === 2
-      ? -0.24 + 0.46 * u
-      : stage === 3
-        ? -0.55 + 1.03 * u
-        : 0.16 - 0.22 * u
-  const settle = smoother((t - close) / (1 - close))
-  return {
-    a:
-      a +
-      (rev ? -1 : 1) * (0.135 * Math.sin(Math.PI * settle) - 0.23 * settle) -
-      (rev ? -1 : 1) * 0.1 * Math.sin(Math.PI * clamp(t / open, 0, 1)),
-    elevation: elevation + 0.12 * settle,
-  }
+// Inspection tools evaluate the same Hermite clip used by the posed traveler.
+export function bladePose(stage: number, phase: number) {
+  return strikePose(stage, strikeTravel(stage, phase))
 }
 export class Rig {
   root = new T.Group()
@@ -259,6 +228,12 @@ export class Rig {
     )
     this.sampleBlade()
   }
+  trackGuard(base?: T.Vector3, tip?: T.Vector3) {
+    this.traveler?.trackGuard(base, tip)
+  }
+  meetGuard(base: T.Vector3, tip: T.Vector3) {
+    if (this.traveler?.meetGuard(base, tip)) this.captureBlade('BladeBase', 'BladeTip', false)
+  }
   setHitFlash(remaining: number) {
     this.enemyHit.value = clamp(remaining / .08, 0, 1)
   }
@@ -283,10 +258,12 @@ export class Rig {
     this.captureBlade(tail ? 'Tail' : stomp ? 'ShinR' : 'BladeBase',
       tail ? 'TailTip' : stomp ? 'FootR' : 'BladeTip')
   }
-  private captureBlade(base = 'BladeBase', tip = 'BladeTip') {
+  private captureBlade(base = 'BladeBase', tip = 'BladeTip', advance = true) {
     this.scabbard?.capture()
-    this.prevBase.copy(this.base)
-    this.prevTip.copy(this.tip)
+    if (advance) {
+      this.prevBase.copy(this.base)
+      this.prevTip.copy(this.tip)
+    }
     this.nodes[base].getWorldPosition(this.base)
     this.nodes[tip].getWorldPosition(this.tip)
     if (!this.initialized || this.weaponSocket !== tip) {
@@ -295,7 +272,7 @@ export class Rig {
       this.initialized = true
     }
     this.weaponSocket = tip
-    this.poseHistory?.capture()
+    this.poseHistory?.capture(advance)
   }
   private sampleBlade() { this.captureBlade() }
   dispose() {

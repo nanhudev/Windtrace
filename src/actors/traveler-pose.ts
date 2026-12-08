@@ -54,6 +54,14 @@ export class TravelerPose {
   private readonly stroke = { a: 0, elevation: 0, roll: 0 }
   private desiredGrip = v()
   private desiredAim = q()
+  private incomingBase = v()
+  private incomingTip = v()
+  private guardTarget = v()
+  private guardSegment = v()
+  private guardStation = v()
+  private guardCorrection = q()
+  private trackingGuard = false
+  private roofSide = 0
   private shoulders: [Vector3, Vector3]
   private previousPosition = v()
   private velocity = v()
@@ -79,6 +87,8 @@ export class TravelerPose {
 
   reset() {
     this.ready = false
+    this.trackingGuard = false
+    this.roofSide = 0
     this.height = .865
     this.cycle = this.blend = this.inAir = this.locomotion = this.time = this.speedBefore = 0
     this.balance = this.rightWeight = this.leftWeight = this.brake = this.launch = this.dodge = 0
@@ -126,6 +136,77 @@ export class TravelerPose {
     }
   }
 
+  trackGuard(base?: Vector3, tip?: Vector3) {
+    this.trackingGuard = !!base && !!tip
+    if (base && tip) {
+      this.incomingBase.copy(base)
+      this.incomingTip.copy(tip)
+    }
+  }
+
+  private aimGuard(hilt: Vector3, orientation: Quaternion, bank: number) {
+    const target = this.root.worldToLocal(this.guardTarget.copy(this.incomingBase))
+    const line = this.root.worldToLocal(this.guardSegment.copy(this.incomingTip)).sub(target)
+    // Pick the incoming steel nearest the forward crossing plane, away from its hilt.
+    const offset = ray.set(.04, 1.35, 1.16).sub(target)
+    let station = clamp(offset.dot(line) / Math.max(line.lengthSq(), 1e-8), .14, .97)
+    // For a shaft already sweeping past the hip, bind on its forward portion.
+    if (target.y < 1.66 && target.z > .30 && line.z < -.1) {
+      station = Math.min(station, Math.max(.075, (.30 - target.z) / line.z))
+    }
+    target.addScaledVector(line, station)
+    // A high hammer can run over the hood before its damaging beat. Present
+    // the hilt on the incoming side, so the returning edge clears the temple.
+    const high = ease((target.y - 1.66) / .30)
+    const besideShoulder = Math.abs(target.x) > .37 && target.z > .055
+    if (target.z < .21 && !besideShoulder && (high < .85 || target.z < -.56)) return false
+    const roof = high * ease((.56 - target.z) / .57)
+    const flank = ease((.59 - target.z) / .30) * ease((Math.abs(target.x) - .26) / .22)
+    hilt.x += ((target.x < 0 ? -.255 : .255) - hilt.x) * Math.max(flank, roof)
+    hilt.y += (1.34 - hilt.y) * roof
+    hilt.y += (1.08 - hilt.y) * flank * (1 - roof)
+    const distance = target.distanceTo(hilt)
+    // Reach only for the excess. The two shoulder spheres still limit both hands.
+    if (distance > 1.57) hilt.lerp(target, Math.min(.19, distance - 1.57) / distance)
+    for (let i = 0; i < 3; i++) {
+      direction.subVectors(target, hilt)
+      const length = direction.length()
+      if (length < .16) return false
+      direction.divideScalar(length)
+      const fraction = clamp((length - this.n.BladeBase.position.z) /
+        (this.n.BladeTip.position.z - this.n.BladeBase.position.z), 0, 1)
+      // The curved kissaki is offset from +Z. Aim the actual point on the socket segment.
+      this.guardStation.lerpVectors(this.n.BladeBase.position, this.n.BladeTip.position, fraction).normalize()
+      orientation.setFromUnitVectors(forward, direction)
+        .multiply(rollQ.setFromAxisAngle(forward, bank))
+        .multiply(this.guardCorrection.setFromUnitVectors(this.guardStation, forward))
+      this.fitGrip(hilt, orientation, true)
+    }
+    if (roof > .6) this.roofSide = target.x < 0 ? -1 : 1
+    return roof > .6
+  }
+
+  // The enemy's final fixed-step pose arrives after the player's pose. At a confirmed
+  // clash resample the two hands against that exact blade before freezing the frame.
+  meetGuard(base: Vector3, tip: Vector3) {
+    if (this.carry.state !== 'drawn' || this.n.Weapon.parent !== this.n.HandR) return false
+    this.trackGuard(base, tip)
+    this.root.worldToLocal(this.n.HandR.getWorldPosition(grip))
+    this.aimGuard(grip, this.desiredAim, .47)
+    this.desiredGrip.copy(grip)
+    const n = this.n, root = this.root
+    root.localToWorld(right.copy(grip))
+    root.localToWorld(pole.set(-.82, 1.015, -.06))
+    solveLimb(n.ArmR, n.ForeR, n.HandR, right, pole, 1, root.scale.x)
+    root.getWorldQuaternion(rootQ)
+    worldRotation(n.HandR, aim.copy(this.desiredAim).premultiply(rootQ))
+    n.TsukaRear.getWorldPosition(rear)
+    root.localToWorld(pole.set(.79, 1.02, -.055))
+    solveLimb(n.ArmL, n.ForeL, n.HandL, rear, pole, 1, root.scale.x)
+    worldRotation(n.HandL, n.Weapon.getWorldQuaternion(aim))
+    return true
+  }
+
   update(
     dt: number, speed: number, grounded: boolean, vertical: number, pose: Pose, phase: number,
     stage: number, turn: number, land: number, pitchKick: number, rollKick: number,
@@ -168,9 +249,9 @@ export class TravelerPose {
     const load = m.compression.value, lean = m.lean.value, hip = m.hip.value, shoulder = m.shoulder.value
     const brace = guard ? 1 : 0
     const guiding = c.state === 'sheathing' ? Math.sin(Math.PI * c.phase) ** 2
-      : c.state === 'drawing' ? .75 * Math.sin(Math.PI * c.phase) : 0
+      : c.state === 'drawing' ? Math.max(.75 * Math.sin(Math.PI * c.phase), .9 * this.scabbard.presented) : 0
     const extension = c.state === 'sheathing' ? Math.sin(Math.PI * c.phase) ** 2
-      : c.state === 'drawing' ? ease(c.phase / .36) * (1 - ease((c.phase - .43) / .56)) : 0
+      : c.state === 'drawing' ? Math.max(this.scabbard.presented, ease(c.phase / .36) * (1 - ease((c.phase - .43) / .56))) : 0
     const settle = sheathFocus(c)
     const accel = dt > 0 ? clamp((speed - this.speedBefore) / dt, -70, 70) : 0
     this.speedBefore = speed
@@ -199,8 +280,8 @@ export class TravelerPose {
       -.36 * (hip + shoulder) + .07 * brace, .062 * this.balance - .26 * rollKick)
     n.ClavR.position.copy(this.shoulders[0])
     n.ClavL.position.copy(this.shoulders[1])
-    n.ClavR.position.x -= .068 * extension
-    n.ClavL.position.x += .068 * extension
+    n.ClavR.position.x -= .082 * extension
+    n.ClavL.position.x += .082 * extension
     n.ClavR.position.z += .025 * extension
     n.ClavL.position.z += .025 * extension
     this.add('ClavR', 0, -.14 * shoulder - .13 * brace, -.1 * load)
@@ -237,7 +318,7 @@ export class TravelerPose {
     let angle = -1.08, elevation = -.50, bankAngle = -.31
     grip.set(-.23, .988 - .11 * dash - .2 * fall, .31)
     if (attacking) {
-      const u = strikeTravel(stage, phase - .020 / strikeDuration(stage))
+      const u = strikeTravel(stage, phase - .012 / strikeDuration(stage))
       const stroke = strikePose(stage, u, this.stroke)
       angle = stroke.a + m.wrist.value
       elevation = stroke.elevation + .29 * m.wrist.value
@@ -247,10 +328,12 @@ export class TravelerPose {
         .31 + .13 * Math.cos(angle) + extension)
       if (stage === CHARGED_STAGE) grip.y += .095 * Math.cos(phase * Math.PI)
     } else if (guard) {
-      grip.set(-.078, 1.192 + .012 * Math.sin(this.time * 4), .375)
-      angle = -1.48 + .61 * m.wrist.value
-      elevation = .36 - .66 * m.wrist.value
-      bankAngle = .45
+      const raise = ease(phase), beat = m.parryLift.value
+      grip.set(-.12 + .042 * raise + .044 * beat,
+        1.08 + .114 * raise + .046 * beat + .006 * Math.sin(this.time * 4), .356 + .023 * raise)
+      angle = -1.09 - .37 * raise + .57 * beat
+      elevation = .035 + .345 * raise + .43 * beat
+      bankAngle = .12 + .36 * raise - .42 * beat
     } else if(dash>.10) {
       grip.set(-.35,.86-.13*dash,.17)
       angle=-2.10
@@ -259,13 +342,37 @@ export class TravelerPose {
     }
     direction.set(Math.sin(angle) * Math.cos(elevation), Math.sin(elevation), Math.cos(angle) * Math.cos(elevation))
     aim.setFromUnitVectors(forward, direction).multiply(rollQ.setFromAxisAngle(forward, bankAngle))
+    const overhead = guard && this.trackingGuard && armed && this.aimGuard(grip, aim, bankAngle)
+    if (this.roofSide && !overhead) {
+      direction.copy(forward).applyQuaternion(this.desiredAim)
+      if (armed && direction.z < .43 && direction.y > .24) {
+        // Carry the point forward of the hood before lowering the hands across
+        // the body. Dropping the hilt first drags the bound edge through silk.
+        grip.x = this.roofSide * .255
+        grip.y = 1.34
+        direction.set(this.roofSide * .28, .68, .69).normalize()
+        aim.setFromUnitVectors(forward, direction).multiply(rollQ.setFromAxisAngle(forward, .47))
+      } else this.roofSide = 0
+    }
     if (!this.ready) {
       this.desiredAim.copy(aim)
       this.desiredGrip.copy(grip)
     }
     const bladeFollow = 1 - Math.exp(-(attacking ? 122 : guard ? 83 : 22) * dt)
     this.desiredGrip.lerp(grip, bladeFollow)
-    this.desiredAim.slerp(aim, bladeFollow)
+    if (guard) {
+      // Bound the travel into and out of the bind so a change of attacking side
+      // cannot turn the sword across half the screen in one 120 Hz pose.
+      direction.copy(forward).applyQuaternion(this.desiredAim)
+      ray.copy(forward).applyQuaternion(aim)
+      if (direction.x * ray.x < -.16 && (direction.z < .40 || ray.z < .25)) {
+        // Take the front arc when switching flanks; the shortest quaternion
+        // across the grip can otherwise sweep its long point behind the chest.
+        direction.set(0, .36, .93).normalize()
+        aim.setFromUnitVectors(forward, direction).multiply(rollQ.setFromAxisAngle(forward, .47))
+      }
+      this.desiredAim.rotateTowards(aim, Math.min(19 * dt, this.desiredAim.angleTo(aim) * bladeFollow))
+    } else this.desiredAim.slerp(aim, bladeFollow)
     const coupled = (guard || attacking) && !death && dash < .35
     if (this.rightWeight > .001) {
       grip.copy(this.desiredGrip)
@@ -298,7 +405,7 @@ export class TravelerPose {
       }
       const touch = Math.max(0, Math.cos(this.time * .68) - .76) / .24 * (1 - .68 * run) * .72
       root.localToWorld(pole.set(.69, 1, -.10))
-      solveLimb(n.ArmL, n.ForeL, n.HandL, this.scabbard.mouth, pole, touch * (1 - death), root.scale.x)
+      solveLimb(n.ArmL, n.ForeL, n.HandL, this.scabbard.sayaGrip, pole, touch * (1 - death), root.scale.x)
     }
     root.updateWorldMatrix(true, true)
     this.fabric.update(dt, speed, this.balance, vertical, land,

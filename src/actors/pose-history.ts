@@ -34,9 +34,9 @@ export class PoseHistory {
     this.ready = false
   }
 
-  capture() {
+  capture(advance = true) {
     for (const { node, previous, current } of this.samples) {
-      previous.copy(current)
+      if (advance) previous.copy(current)
       current.read(node)
       // Parenting the blade to the hand or saya changes its local frame of reference.
       if (!this.ready || previous.parent !== current.parent) previous.copy(current)

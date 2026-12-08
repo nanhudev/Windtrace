@@ -34,14 +34,20 @@ export class ContactFeedback {
 
   tick(dt: number) { this.age = Math.min(1, this.age + dt) }
 
-  get flash() { return impactProfiles[this.kind].flash * Math.max(0, 1 - this.age / .13) ** 2 }
+  get flash() {
+    const p = impactProfiles[this.kind]
+    const specularTime = Math.min(.038, p.stop)
+    return p.flash * Math.max(0, 1 - this.age / specularTime) ** 2
+  }
   get shake() { return impactProfiles[this.kind].shake * Math.max(0, 1 - this.age / .18) ** 2 }
   get rim() {
     const t = clamp(this.age / .26, 0, 1)
     return impactProfiles[this.kind].rim * (1 - t) ** 2
   }
   get fov() {
-    const t = clamp(this.age / .29, 0, 1)
-    return -impactProfiles[this.kind].fov * Math.cos(t * Math.PI * 1.7) * (1 - t) ** 2
+    const p = impactProfiles[this.kind]
+    // Read the blade on contact, then let the lens overshoot as the stroke releases.
+    const t = clamp((this.age - p.stop * .42) / (.18 + p.stop * .66), 0, 1)
+    return -p.fov * Math.cos(t * Math.PI * 1.52) * (1 - t) ** 2
   }
 }

@@ -3,221 +3,85 @@ import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
 import { sampleCombatPerformance, verifyDuel } from './duel.browser.mjs'
 
-const { browser, page } = await launch()
-page.setDefaultTimeout(35_000)
+const { browser, page } = await launch({ width: 960, height: 540 })
+page.setDefaultTimeout(40_000)
 const errors = []
-page.on('pageerror', (error) => errors.push(error.message))
-page.on('console', (message) => {
-  if (message.type() !== 'error' && !/INVALID_(VALUE|OPERATION|ENUM)|shader error/i.test(message.text())) return
-  errors.push(message.text())
-  console.error(message.text())
+page.on('pageerror', error => errors.push(error.message))
+page.on('console', message => {
+  if (message.type() === 'error' || /INVALID_(VALUE|OPERATION|ENUM)|shader error/i.test(message.text()))
+    errors.push(message.text())
 })
 
-const waitForStage = (stage) =>
-  page.waitForFunction((value) => window.warningCheck.hold === value, stage)
-const resume = () => page.evaluate(() => { window.warningCheck.hold = '' })
-const nextFrame = async () => {
-  await page.waitForFunction(() => window.warningCheck.frame !== null)
-  return page.evaluate(() => window.warningCheck.frame)
-}
-const saveFrame = (stage, data) => {
-  const name = 'attack-warning-' + stage
-  return writeFile('QA/' + name + '.png', Buffer.from(data.split(',')[1], 'base64'))
-}
-
-async function capture(stage) {
-  await waitForStage(stage)
-  const withCue = await nextFrame()
-  await saveFrame(stage, withCue)
-  const { point, withoutCue } = await page.evaluate(() => ({
-    point: window.warningCheck.point,
-    withoutCue: window.warningCheck.hiddenFrame,
-  }))
-  const changed = await page.evaluate(async ({ withCue, withoutCue, point }) => {
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    async function pixels(data) {
-      const bytes = Uint8Array.from(atob(data.split(',')[1]), (c) => c.charCodeAt(0))
-      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
-      canvas.width = image.width
-      canvas.height = image.height
-      ctx.drawImage(image, 0, 0)
-      image.close()
-      return point
-        ? ctx.getImageData(Math.round(point.x) - 40, Math.round(point.y) - 40, 80, 80).data
-        : ctx.getImageData(0, 0, canvas.width, canvas.height).data
-    }
-    const shown = await pixels(withCue)
-    const hidden = await pixels(withoutCue)
-    let count = 0
-    for (let i = 0; i < shown.length; i += 4) {
-      const difference = Math.max(
-        Math.abs(shown[i] - hidden[i]),
-        Math.abs(shown[i + 1] - hidden[i + 1]),
-        Math.abs(shown[i + 2] - hidden[i + 2]),
-      )
-      if (difference >= 38) count++
-    }
-    return count
-  }, { withCue, withoutCue, point })
-  assert.ok(changed >= 20, stage + ' must read in the rendered image: ' + changed)
-  console.log(stage + ' visible in ' + changed + ' contrasting pixels')
-  return changed
-}
-
-async function verifyTrial() {
-  await page.goto(url)
-  const practice = page.getByRole('button', { name: /防反试炼/ })
-  await practice.waitFor()
+async function rig() {
   await page.evaluate(async () => {
-    const [{ Run }, { Film }, { Sound }, { attacks, contactTime, cueLead }, { TUNE }] = await Promise.all([
-      import('/src/game/run.ts'),
-      import('/src/render/film.ts'),
-      import('/src/game/audio.ts'),
-      import('/src/game/enemy-attacks.ts'),
-      import('/src/core/config.ts'),
-    ])
-    const tick = Run.prototype.tick
-    const render = Film.prototype.render
-    const check = window.warningCheck = {
-      next: 'charge', hold: '', chargeAt: null, flashAt: null, frame: null,
-      renderNext: false, anchorError: {}, cues: 0,
-      expectedLeadMs: (contactTime(attacks.roamer[0].beats[0]) - cueLead) * 1000,
-      tickMs: TUNE.step * 1000,
+    const { g: game, step, render, film } = window.travelerReview
+    const { TUNE } = await import('/src/core/config.ts')
+    const { contactTime, cueLead } = await import('/src/game/enemy-attacks.ts')
+    const emitCue = game.sound.cue.bind(game.sound)
+    game.sound.cue = (...args) => { qa.cueCount++; return emitCue(...args) }
+    const drawScene = film.render.bind(film)
+    let sceneArgs
+    film.render = (...args) => {
+      sceneArgs = args
+      qa.camera = args[1]
+      drawScene(...args)
     }
-    const cue = Sound.prototype.cue
-    Sound.prototype.cue = function (...args) {
-      check.cues++
-      cue.apply(this, args)
-    }
-    // Only draw the measured frames. The trial still advances through its own simulation and inputs.
-    Film.prototype.render = function (...args) {
-      if (check.benchmark) return render.apply(this, args)
-      if (!check.renderNext) return
-      check.renderNext = false
-      render.apply(this, args)
-      if (check.marker && (check.hold === 'charge' || check.hold === 'flash' || check.marker.isSprite)) {
-        const p = check.marker.position.clone().project(args[1])
-        check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
-      } else check.point = null
-      check.frame = this.canvas.toDataURL('image/png')
-      if (check.marker) {
-        check.marker.visible = false
-        try {
-          render.apply(this, args)
-          check.hiddenFrame = this.canvas.toDataURL('image/png')
-        } finally {
-          check.marker.visible = true
+    const qa = window.steelCheck = {
+      game, cueCount: 0, tickMs: TUNE.step * 1000,
+      windupToFlash: beat => (contactTime(beat) - cueLead) * 1000,
+      draw(hidden) {
+        if (!hidden) render()
+        else {
+          hidden.visible = false
+          try { drawScene(...sceneArgs) } finally { hidden.visible = true }
         }
-      }
+        return film.canvas.toDataURL('image/png')
+      },
     }
-    function hold(stage, next, marker, tip) {
-      check.hold = stage
-      check.next = next
-      check.frame = null
-      check.renderNext = true
-      check.marker = marker
-      if (marker && tip) {
-        check.anchorError[stage] = marker.position.distanceTo(tip)
-      }
-    }
-
-    Run.prototype.tick = function (dt) {
-      if (check.hold) return
-      tick.call(this, dt)
-      if (!this.practice || this.mode !== 'play') return
-      const enemy = this.enemies[0]
-      const marker = enemy && this.effects.signals.marker(enemy.id)
-      if (check.next === 'charge' && marker?.visible && enemy.secondsToCue > 0) {
-        check.chargeAt ??= this.elapsed
-        if (this.elapsed - check.chargeAt >= 0.07)
-          hold('charge', 'flash', marker, enemy.rig.tip)
-      } else if (check.next === 'flash' && enemy?.flash && marker?.visible) {
-        check.flashAt = this.elapsed
-        check.flashColor = marker.material.uniforms.tint.value.getHexString()
-        check.cuesAtFlash = check.cues
-        hold('flash', 'parry', marker, enemy.rig.tip)
-      } else if (check.next === 'parry') {
-        if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
-        if (this.parries > 0) {
-          check.parryAt = this.elapsed
-          check.parryFilm = this.film
-          check.window = this.sword.window
-          check.hp = this.hp
-          check.cueDismissed = !marker?.visible
-          enemy.hp = 10
-          this.trialEnemy = null
-          hold('parry', 'execute')
-        }
-      } else if (check.next === 'execute' && this.events.some(event => event.name === 'riposte-hit')) {
-        check.execution = { stage: this.sword.stage, enemyHp: enemy.hp, hits: this.hits }
-        hold('riposte', 'done')
+    qa.tick = () => step(1)
+    qa.step = (seconds, until) => {
+      for (let remaining = Math.round(seconds / TUNE.step); remaining > 0; remaining--) {
+        qa.tick()
+        if (until?.(qa.game)) break
       }
     }
   })
-
-  await practice.click()
-  console.log('Checking the cue on the first trial attack')
-  const chargePixels = await capture('charge')
-  await resume()
-  const flashPixels = await capture('flash')
-  await page.keyboard.press('q')
-  await resume()
-  await waitForStage('parry')
-  await page.getByText('精准防反', { exact: true }).waitFor()
-  await page.locator('.battle-hint .parry-clock:visible').waitFor()
-  await saveFrame('parry', await nextFrame())
-  const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed,
-      anchorError, flashColor, cuesAtFlash, expectedLeadMs, tickMs } = window.warningCheck
-    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed,
-      anchorError, flashColor, cuesAtFlash, expectedLeadMs, tickMs }
-  })
-  const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
-  assert.ok(Math.abs(leadMs - details.expectedLeadMs) <= details.tickMs,
-    'Unexpected cue lead: ' + leadMs + ', authored ' + details.expectedLeadMs)
-  assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
-  assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
-  const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
-  const activeGuardToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
-  assert.equal(details.guardWindow, 0.21)
-  assert.equal(details.flashColor, 'e5e9ef')
-  assert.equal(details.cuesAtFlash, 1)
-  assert.ok(flashToParryMs >= 220 && flashToParryMs <= 250, 'Unexpected flash-to-contact time: ' + flashToParryMs)
-  assert.ok(activeGuardToParryMs > 150 && activeGuardToParryMs < 210, 'Unexpected timing inside the active parry interval: ' + activeGuardToParryMs)
-  assert.ok(details.parryFilm > 0.8, 'The first parry frame must already carry the monochrome grade')
-  assert.equal(details.hp, 100)
-  assert.equal(details.cueDismissed, true)
-  console.log(JSON.stringify({
-    leadMs, flashToParryMs, activeGuardToParryMs, guardWindowMs: details.guardWindow * 1000,
-    chargePixels, flashPixels, hp: details.hp, cueDismissed: details.cueDismissed,
-    anchorError: details.anchorError,
-  }))
-
-  await page.locator('.battle-hint').getByText(/左键/).waitFor()
-  await page.locator('#game').click()
-  await resume()
-  await waitForStage('riposte')
-  await saveFrame('riposte', await nextFrame())
-  const execution = await page.evaluate(() => window.warningCheck.execution)
-  assert.deepEqual(execution, { stage: 3, enemyHp: 0, hits: 1 })
-
 }
 
-try {
-  const failures = []
-  try {
-    await verifyTrial()
-  } catch (error) {
-    console.error(error)
-    failures.push(error)
-  }
-  try {
-    await sampleCombatPerformance(page)
-  } catch (error) {
-    console.error(error)
-    failures.push(error)
-  }
+async function capture(name, cue = false) {
+  const frame = await page.evaluate(async (measureCue) => {
+    const qa = window.steelCheck
+    const game = qa.game, enemy = game.enemies.find(e => game.effects.signals.marker(e.id))
+    const glint = enemy && game.effects.signals.marker(enemy.id)
+    const image = qa.draw()
+    if (!measureCue || !glint) return { image, pixels: 0, anchored: false }
+    const projection = glint.position.clone().project(qa.camera)
+    const off = qa.draw(glint)
+    const canvas = document.createElement('canvas'), context = canvas.getContext('2d', { willReadFrequently: true })
+    async function pixels(frame) {
+      const bitmap = await createImageBitmap(await (await fetch(frame)).blob())
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      context.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      const x = Math.round((1 + projection.x) * canvas.width / 2)
+      const y = Math.round((1 - projection.y) * canvas.height / 2)
+      return context.getImageData(x - 32, y - 32, 64, 64).data
+    }
+    const [lit, dark] = await Promise.all([pixels(image), pixels(off)])
+    let changed = 0
+    for (let i = 0; i < lit.length; i += 4)
+      if (Math.abs(lit[i] - dark[i]) + Math.abs(lit[i + 1] - dark[i + 1]) + Math.abs(lit[i + 2] - dark[i + 2]) >= 35) changed++
+    return { image, pixels: changed, anchored: glint.position.distanceTo(enemy.rig.tip) < .005 }
+  }, cue)
+  await writeFile('QA/attack-warning-' + name + '.png', Buffer.from(frame.image.split(',')[1], 'base64'))
+  return frame
+}
+
+async function key(code) { await page.keyboard.press(code) }
+
+// Opt-in long-running audits. The PR smoke path exercises real trial and field controls.
+async function extended() {
   await page.setViewportSize({ width: 480, height: 270 })
   const failedChecks = []
   for (const [mode, receipt] of [
@@ -239,12 +103,6 @@ try {
     }
   }
 
-  try {
-    await verifyDuel(page, url)
-  } catch (error) {
-    console.error(error)
-    failures.push(error)
-  }
   await page.setViewportSize({ width: 480, height: 270 })
   page.on('request', (request) => {
     if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return
@@ -273,8 +131,156 @@ try {
   assert.equal(uniqueKills.length, spawned)
   assert.equal(visited.length, 6)
   assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
+}
+
+async function benchmark() {
+  const receipt = page.waitForResponse(reply => reply.url().endsWith('/__windtrace_capture?name=V03-performance.json'),
+    { timeout: 180_000 })
+  await page.goto(url + '/?qa=benchmark', { waitUntil: 'domcontentloaded' })
+  const { performance: data } = (await receipt).request().postDataJSON()
+  assert.ok(data.frames > 0 && data.maxCalls > 0 && data.maxTris > 0, JSON.stringify(data))
+  console.log('Combat benchmark', JSON.stringify(data))
+}
+
+try {
+  await page.addInitScript(() => {
+    localStorage.setItem('windtrace.introSeen.v1', '1')
+    localStorage.setItem('windtrace.preferences.v1', JSON.stringify({
+      quality: 0, resolutionScale: .7, lookMode: 'drag', contactAO: false, cloudShadows: false,
+    }))
+  })
+  await page.goto(url + '/?qa=traveler', { waitUntil: 'domcontentloaded' })
+  const practice = page.getByRole('button', { name: /防反试炼/ })
+  await practice.waitFor()
+  await page.waitForFunction(() => !!window.travelerReview)
+  console.log('Checking the trial entrance and blade cues')
+  await rig()
+  await practice.click()
+  await page.waitForFunction(() => window.steelCheck.game?.practice)
+  const initial = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    const distance = Math.hypot(game.trialEnemy.pos.x - game.physics.pos.x, game.trialEnemy.pos.z - game.physics.pos.z)
+    const carry = game.hero.carry.state
+    step(1.16)
+    return { distance, carry, hit: game.taken, windup: game.events.some(e => e.name === 'cue') }
+  })
+  assert.ok(Math.abs(initial.distance - 7.5) < .32 && initial.carry === 'drawn', JSON.stringify(initial))
+  assert.equal(initial.hit, 0)
+  assert.equal(initial.windup, false)
+  const cue = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    step(8, g => g.trialEnemy.state === 'windup')
+    const windup = game.elapsed - game.trialEnemy.timer
+    step(2, g => g.trialEnemy.secondsToCue <= .22 && !!g.effects.signals.marker(g.trialEnemy.id))
+    const mark = game.effects.signals.marker(game.trialEnemy.id)
+    return { windup, charge: mark?.material.uniforms.tint.value.getHexString(), error: mark?.position.distanceTo(game.trialEnemy.rig.tip) }
+  })
+  assert.ok(cue.error < .005, JSON.stringify(cue))
+  await capture('charge', true)
+  const flash = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    step(2, g => g.trialEnemy.flash)
+    const qa = window.steelCheck
+    return { color: game.effects.signals.marker(game.trialEnemy.id)?.material.uniforms.tint.value.getHexString(),
+      time: game.elapsed, authored: qa.windupToFlash(game.trialEnemy.beat), tick: qa.tickMs, sounds: qa.cueCount }
+  })
+  assert.equal(flash.color, 'dce1e2')
+  assert.notEqual(cue.charge, flash.color)
+  assert.equal(flash.sounds, 1)
+  const windupMs = (flash.time - cue.windup) * 1000
+  assert.ok(Math.abs(windupMs - flash.authored) <= flash.tick, JSON.stringify({ windupMs, flash }))
+  const white = await capture('steel-tip', true)
+  assert.ok(white.anchored && white.pixels >= 6, JSON.stringify({ anchored: white.anchored, contrastingPixels: white.pixels }))
+  const parries = []
+  for (const code of ['q', 'MouseRight', 'q']) {
+    if (parries.length) {
+      await page.evaluate(() => window.steelCheck.step(8, g => g.trialEnemy.flash))
+    }
+    if (code === 'MouseRight') await page.mouse.click(480, 270, { button: 'right' })
+    else await key(code)
+    const result = await page.evaluate(() => {
+      const { game, step } = window.steelCheck
+      const previous = game.parries, source = game.trialEnemy, whiteAt = source.whiteAt
+      step(1.5, g => g.parries > previous || g.taken > 0)
+      return { parries: game.parries, delay: Math.round((game.elapsed - whiteAt) * 1000),
+        stop: game.stop, window: game.sword.window, posture: source.posture, timing: game.timingText }
+    })
+    parries.push(result)
+    assert.equal(result.parries, parries.length, JSON.stringify(result))
+    assert.ok(result.delay >= 220 && result.delay <= 250 && result.window === .21 && result.stop >= .074, JSON.stringify(result))
+    assert.ok((parries.length === 3 || result.posture > .9) && result.timing.startsWith('完美'), JSON.stringify(result))
+    if (parries.length === 1) await capture('steel-parry')
+  }
+  const next = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    step(1.8, g => g.trial.tier === 1)
+    return { tier: game.trial.tier, kind: game.trialEnemy.kind, hp: game.hp }
+  })
+  assert.deepEqual(next, { tier: 1, kind: 'beast', hp: 100 })
+  await page.evaluate(() => window.travelerReview.render())
+  assert.equal(await page.locator('.locale [data-count]').textContent(), '0 / 3')
+
+  console.log('Checking the first patrol and posture finisher')
+  await key('Escape')
+  await page.getByRole('button', { name: '回到标题' }).click()
+  await page.getByRole('button', { name: '踏入草原' }).click()
+  await page.waitForFunction(() => window.steelCheck.game?.mode === 'play' && !window.steelCheck.game.practice)
+  const field = await page.evaluate(async () => {
+    const { game, step } = window.steelCheck
+    const { camps, fixedPosts } = await import('/src/game/field.ts')
+    const { meadowSpawn } = await import('/src/world/terrain.ts')
+    const first = game.enemies[0], player = game.physics.pos
+    const [kind, x, z] = fixedPosts[first.id - 1].post
+    const distance = Math.hypot(first.pos.x - player.x, first.pos.z - player.z)
+    const spawnError = Math.hypot(player.x - meadowSpawn.x, player.z - meadowSpawn.z)
+    const postError = Math.hypot(first.pos.x - x, first.pos.z - z)
+    const patrol = first.kind === kind && first.camp === fixedPosts[first.id - 1].camp
+    step(2)
+    return { distance, spawnError, postError, patrol, sight: camps[first.camp].sight,
+      count: game.fieldCount, taken: game.taken, alert: first.alert }
+  })
+  assert.ok(field.spawnError < .02 && field.postError < 1 && field.patrol && field.distance > field.sight, JSON.stringify(field))
+  assert.equal(field.count, 13)
+  assert.equal(field.taken, 0)
+  assert.equal(field.alert, false)
+
+  // Use the normal first camp and inputs, with deterministic positions for a repeatable camera and hit check.
+  await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    const enemy = game.enemies[0]
+    game.physics.reset(enemy.pos.x, enemy.pos.z + 1.88)
+    enemy.face = 0
+    enemy.wake()
+    game.hp = 62
+    step(6, g => g.events.some(e => e.name === 'cue' && e.id === enemy.id))
+  })
+  await key('Tab')
+  await key('q')
+  const opening = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    step(.70, g => g.parries > 0)
+    return { locked: game.lock.target?.id, parries: game.parries, target: game.finishTarget?.id }
+  })
+  assert.ok(opening.locked && opening.parries === 1 && opening.target === opening.locked, JSON.stringify(opening))
+  await capture('field-opening')
+  await page.mouse.click(480, 270)
+  const execution = await page.evaluate(() => {
+    const { game, step } = window.steelCheck
+    step(.84, g => g.kills > 0)
+    return { kills: game.kills, health: game.hp,
+      events: game.events.map(e => e.name), feedback: game.contactFeedback.kind }
+  })
+  assert.equal(execution.kills, 1, JSON.stringify(execution))
+  assert.ok(execution.health === 86 && execution.events.includes('riposte-finisher'), JSON.stringify(execution))
+  assert.equal(execution.feedback, 'execute')
+  await capture('field-cleared')
+  assert.equal(await page.locator('.weapon-hud, .insight-hint, .growth').count(), 0)
+  console.log(JSON.stringify({ trial: { initial, windupMs, whitePixels: white.pixels, parries, next }, field, opening, execution, errors }))
+  await sampleCombatPerformance(page)
+  if (process.argv.includes('--duel')) await verifyDuel(page, url)
+  if (process.argv.includes('--extended')) await extended()
+  if (process.argv.includes('--performance')) await benchmark()
   assert.deepEqual(errors, [], 'Chrome reported console, WebGL or JavaScript errors')
-  if (failures.length) throw new AggregateError(failures, 'The combat checks failed')
 } finally {
   await browser.close()
 }

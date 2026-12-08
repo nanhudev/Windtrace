@@ -1,12 +1,19 @@
+import { sayaMouthRim } from '../actors/weapon-model'
 import { BladeTrails } from './blade-trails'
 import { CombatSignals } from './combat-signals'
 import { GroundContacts } from './ground-contacts'
 import * as T from 'three'
 const V = () => new T.Vector3(),
   direction = V(),
+  lipPoint = V(),
   metalDirection = new T.Vector3(.94, .32, 0),
   tint = new T.Color()
 const maxContacts = 32
+const { x: lipX, rx: lipRadiusX, rz: lipRadiusZ } = sayaMouthRim
+const lipFacets = [
+  [lipX, lipRadiusZ, 1, 0], [lipX, -lipRadiusZ, 1, 0],
+  [lipX + lipRadiusX, 0, 0, 1], [lipX - lipRadiusX, 0, 0, 1],
+] as const
 export class Effects {
   readonly signals: CombatSignals
   readonly trails = new BladeTrails()
@@ -22,7 +29,7 @@ export class Effects {
     this.debugGeo.setAttribute('position', this.debugPositions)
     this.debug = new T.LineSegments(
       this.debugGeo,
-      new T.LineBasicMaterial({ color: 0x38ffff, depthTest: false }),
+      new T.LineBasicMaterial({ color: 0xb9c1c2, depthTest: false }),
     )
     this.debug.frustumCulled = false
     this.debug.renderOrder = 8
@@ -59,8 +66,24 @@ export class Effects {
     if (this.trails.add(root, tip, id, stage, burn)) this.signals.airCut(tip, direction.subVectors(tip, prevTip))
   }
   glint(at: T.Vector3, seat: boolean) { this.signals.glint(at, metalDirection, seat) }
+  sheathGlint(mouth: T.Object3D, seat: boolean) {
+    mouth.updateWorldMatrix(true, false)
+    for (let i = 0; i < lipFacets.length; i++) {
+      const facet = lipFacets[i]
+      // The cap sits against the guard. Reflect from the metal immediately below it.
+      lipPoint.set(facet[0], -.010, facet[1]).applyMatrix4(mouth.matrixWorld)
+      direction.set(facet[2], 0, facet[3]).transformDirection(mouth.matrixWorld)
+      const span = i < 2 ? .045 : .021
+      this.signals.glint(lipPoint, direction, false, seat ? span : span * .66)
+    }
+  }
+  setReduced(reduced: boolean) {
+    this.signals.setReduced(reduced)
+    this.trails.setReduced(reduced)
+  }
   resetField() {
     this.signals.reset()
+    this.trails.clear()
     this.contacts.clear()
     this.update(0)
   }
