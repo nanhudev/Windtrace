@@ -4,6 +4,7 @@ import { Vector3 } from 'three'
 import { Growth } from '../src/game/field'
 import { WindGauge, decodeWind } from '../src/game/wind-arts'
 import { WindMoves, inReleaseFan } from '../src/game/wind-moves'
+import { techniqueChoices, techniqueLink, techniques, type Technique } from '../src/game/techniques'
 import { height } from '../src/world/terrain'
 
 test('wind marks unlock arts at their levels and spend whole marks without accumulating a rounding debt', () => {
@@ -80,5 +81,44 @@ test('piercing travels ten metres along either slope and the ultimate fan reject
     assert.ok(inReleaseFan(origin, facing, foot, .34))
     assert.ok(!inReleaseFan(origin, facing, new Vector3(x + 3, foot.y, foot.z), .34))
     assert.ok(!inReleaseFan(origin, facing, new Vector3(x, foot.y, start - sign), .34))
+  }
+})
+
+test('all sixteen cards can enter a first draw with distinct schools and learned partners are offered next', () => {
+  const drawn = new Set<Technique>()
+  for (let seed = 0; seed < 128; seed++) {
+    const choices = techniqueChoices(seed, 0, new Map())
+    assert.deepEqual(choices.map(id => techniques[id].style), ['iai', 'wind', 'wave'])
+    choices.forEach(id => drawn.add(id))
+  }
+  assert.deepEqual([...drawn].sort(), Object.keys(techniques).sort())
+  const pairings = [
+    ['resonance', 'stillwater'], ['afterimage', 'vortex'], ['whitewake', 'chainstar'],
+  ] as const
+  for (const pair of pairings) {
+    for (const [known, partner] of [pair, [pair[1], pair[0]]] as const) {
+      const ranks = new Map<Technique, number>([[known, 1]])
+      assert.ok(techniqueChoices(143, 1, ranks).includes(partner))
+      assert.ok(techniqueLink(partner, new Set([known])))
+    }
+  }
+})
+
+test('the enhanced diagonal sweep hits its widened flank and preserves its far boundary', () => {
+  const moves = new WindMoves()
+  const x = -29, z = -43
+  const origin = new Vector3(x, height(x, z), z)
+  const targets = [[.1, 2], [3.4, 4.6], [0, 6.1], [4.95, 4.2], [0, 7.1]].map(([dx, dz]) =>
+    new Vector3(x + dx, height(x + dx, z + dz), z + dz))
+  for (const enhanced of [false, true]) {
+    const arc = moves.front('slash', origin, 0, enhanced).arc
+    const contact = new Vector3(), hit = new Set<number>()
+    while (!arc.ended) {
+      arc.advance(1 / 120)
+      targets.forEach((foot, index) => {
+        if (arc.contact(foot, .28, 1.6, contact)) hit.add(index)
+      })
+    }
+    assert.deepEqual([...hit].sort(), enhanced ? [0, 1, 2] : [0])
   }
 })

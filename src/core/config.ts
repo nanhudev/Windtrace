@@ -1,5 +1,6 @@
 export const WIND_SLASH_STAGE = 4
 export const IAI_STAGE = 5
+export const AIR_IAI_STAGE = 6
 export const TUNE = {
   step: 1 / 120,
   maxFrame: 0.1,
@@ -98,6 +99,7 @@ export const TUNE = {
       },
     ],
     iai: { duration: 0.36, open: 0.30, close: 0.62, chain: 0.54, guardCancel: 0.50, hitCancel: 0.45, damage: 24 },
+    airIai: { duration: 0.33, open: 0.23, close: 0.75, guardCancel: 0.70, hitCancel: 0.59, damage: 24 },
     counter: { duration: 0.35, open: 0.11, close: 0.64, guardCancel: 0.69, hitCancel: 0.51, damage: 62 },
     windSlash: {
       duration: 0.53,

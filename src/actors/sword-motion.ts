@@ -1,4 +1,4 @@
-import { IAI_STAGE, WIND_SLASH_STAGE, clamp, TUNE } from '../core/config'
+import { AIR_IAI_STAGE, IAI_STAGE, WIND_SLASH_STAGE, clamp, TUNE } from '../core/config'
 import { strokes,strokeTravel } from './strokes'
 export { strokeTravel as strikeTravel } from './strokes'
 export function strikePose(stage:number,u:number) {
@@ -8,6 +8,7 @@ export function strikePose(stage:number,u:number) {
 }
 
 export function strikeDuration(stage: number) {
+  if (stage === AIR_IAI_STAGE) return TUNE.combat.airIai.duration
   return stage === IAI_STAGE
     ? TUNE.combat.iai.duration
     : stage === WIND_SLASH_STAGE

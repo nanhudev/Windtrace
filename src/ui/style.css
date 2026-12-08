@@ -758,6 +758,7 @@ svg.weapon-mark { width: 49%; height: 49%; fill: none; stroke: currentColor; str
 .insight-card-style { color: var(--school); font-size: 12px; }
 .insight-card strong { font-size: 21px; }
 .insight-card-detail { position: relative; color: #e3e8d9; font-size: 13px; line-height: 1.55; }
+.insight-card-link { position: relative; color: var(--school); font-size: 12px; line-height: 1.4; }
 .insight-card kbd { position: absolute; left: 17px; bottom: 13px; font-size: 12px; color: var(--school); }
 .insight-actions { margin-top: 15px; }
 .arsenal-panel { display: flex; flex-direction: column; max-height: 86dvh; overflow: hidden; }

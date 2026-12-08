@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { height } from '../src/world/terrain'
 import { GroundArc } from '../src/game/technique-combat'
-import { techniqueTune } from '../src/game/techniques'
+import { techniqueTune, techniques, type Technique } from '../src/game/techniques'
 import { camps, fixedPosts, totalFoes, Growth } from '../src/game/field'
 
 test('fixed posts award experience and level up at the authored thresholds', () => {
@@ -43,7 +43,8 @@ test('technical experience can cross two thresholds and choices spend exactly on
   const first = g.choices(seed)
   assert.equal(new Set(first).size, 3)
   assert.deepEqual(g.choices(seed), first)
-  assert.equal(g.learn(seed, 'listen'), false)
+  const absent = (Object.keys(techniques) as Technique[]).find(id => !first.includes(id))!
+  assert.equal(g.learn(seed, absent), false)
   assert.ok(g.learn(seed, first[0]))
   assert.equal(g.pending, 1)
   const remaining = g.choices(seed)

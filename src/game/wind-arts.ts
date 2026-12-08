@@ -3,11 +3,11 @@ import { clamp } from '../core/config'
 export const windArts = {
   slash: {
     name: '断风·大斜斩', keyLabel: 'E', iconKey: 'slash', unlockLevel: 1, costPips: 1, cooldownMax: 4,
-    detail: '蓄势 0.22 秒后放出 4.5 米斜刃。精准防反或抓住破势空当时，可零风息瞬发强化斜刃。',
+    detail: '蓄势 0.22 秒后放出 4.5 米斜刃。精准防反或抓住破势空当时，可零风息瞬发更宽的 6.3 米金白贯穿斩。',
   },
   pursuit: {
     name: '追风·疾步居合', keyLabel: 'F / 1', iconKey: 'pursuit', unlockLevel: 1, costPips: 1, cooldownMax: 5.5,
-    detail: '突进 8.5 米并斩过沿途敌人，前 0.18 秒无敌。收刀时按左键挑空，再按 Space + 左键接空中居合。',
+    detail: '突进 8.5 米穿阵，前 0.18 秒无敌。突进中可预按左键，转身定格后挑空，再用 Space + 左键下劈。',
   },
   repulse: {
     name: '回风·散阵波', keyLabel: 'C / 2', iconKey: 'repulse', unlockLevel: 2, costPips: 1, cooldownMax: 7,
@@ -30,14 +30,17 @@ export const windBindings: Readonly<Record<string, WindArt | undefined>> = {
 export const windTune = {
   floor: 34, twoPips: 67, max: 100, light: 8, finisher: 14, dodge: 28, parry: 35, kill: 20,
   quietDelay: 1.4, regeneration: 9, dodgeWindow: 0.2,
-  slash: { windup: 0.22, range: 4.5, width: 5.3, enhancedReach: 1.4, enhancedDamage: 1.65 },
-  pursuit: { distance: 8.5, duration: 0.25, invulnerable: 0.18, followup: 0.48, halfWidth: 0.95, damage: 24 },
+  slash: { windup: 0.22, range: 4.5, width: 5.3, enhancedReach: 1.4, enhancedWidth: 1.62, enhancedDamage: 1.65 },
+  pursuit: {
+    distance: 8.5, duration: 0.25, invulnerable: 0.18, followup: 0.64, halfWidth: 0.95, damage: 24,
+    turnStop: .05, turnRange: 4.8, linkBuffer: .46, riseAssist: .27,
+  },
   repulse: { radius: 5.5, damage: 18 },
   release: { charge: 0.35, aftershock: 0.25, range: 11, width: 4, damage: 39, detonation: 54, hitstop: 0.05 },
   piercing: { range: 10, damage: 21 },
   vortex: { duration: 2.5, radius: 2.45 },
   stillwater: { heal: 12 },
-  aerial: { radius: 2.45, damage: 18, expansion: 0.6, refund: 15 },
+  aerial: { radius: 2.45, damage: 18, expansion: 0.6, refund: 15, diveDelay: .16, diveSpeed: 8.4 },
   ward: { reduction: 0.2, speed: 0.12 },
 } as const
 
@@ -130,7 +133,7 @@ export class WindGauge {
     return true
   }
 
-  snapshot(level: number, canAct: boolean, parryWindowProgress: number): WindHUDState {
+  snapshot(level: number, canAct: boolean, parryWindowProgress: number, parryPursuit = false): WindHUDState {
     const parry = parryWindowProgress > 0
     const skills = windArtIds.map((id) => {
       const { name, keyLabel, iconKey, unlockLevel, costPips, cooldownMax } = windArts[id]
@@ -138,7 +141,7 @@ export class WindGauge {
         id, name, keyLabel, iconKey, unlockLevel, costPips, cooldownMax,
         unlocked: level >= unlockLevel, cooldownRemaining: this.cooldowns[id],
         isParryEnhanced: id === 'slash' && parry,
-        isReady: (canAct || id === 'slash' && parry) && this.ready(id, level, parry),
+        isReady: (canAct || id === 'slash' && parry || id === 'pursuit' && parryPursuit) && this.ready(id, level, parry),
       })
     })
     return Object.freeze({ windEnergy: this.charge, windPips: this.pips, parryWindowProgress, skills: Object.freeze(skills) })

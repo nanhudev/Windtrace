@@ -50,7 +50,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     world: mount.physics, height: (x, z) => mount.map.height(x, z),
     spawn: mount.map.getSpawn().at, size: mount.map.size ?? 256, movement: input => mount.map.movement?.(input) ?? ordinaryMotion,
   }) : new Physics()
-  const effects = new Effects(gameplay),
+  const effects = new Effects(gameplay, physics.height),
     game = new Run(gameplay, physics, input, effects, sound, map),
     session = new Session(game),
     world = map ? null : new World(scene, film.renderer, physics),
@@ -411,6 +411,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   status?.('正在预热场景光影…')
   game.hero.batch.sync()
   film.warmEffects(scene, titleCam, effects.wind.group)
+  film.warmEffects(scene, titleCam, effects.techniques.group)
   effects.warmTextures(film.renderer)
   await film.warm(scene, titleCam)
   prev = performance.now()

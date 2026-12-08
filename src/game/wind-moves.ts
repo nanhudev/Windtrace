@@ -7,7 +7,8 @@ const { slash, piercing, release } = windTune
 const slope = { height: 0.95, bend: 0.88 }
 const innerSlash = { ...slope, range: slash.range, width: slash.width, speed: 29, spread: 0.48 }
 const enhancedSlash = {
-  ...innerSlash, range: slash.range * slash.enhancedReach, width: slash.width * slash.enhancedReach, speed: 42,
+  ...innerSlash, range: slash.range * slash.enhancedReach, width: slash.width * slash.enhancedWidth,
+  speed: 45, spread: .42,
 }
 const piercingShapes = [
   { ...slope, range: piercing.range, width: 3.8, speed: 25, spread: 0.31 },
@@ -34,6 +35,7 @@ export class WindFront {
   rank = 1
   layer = 0
   serial = 0
+  combo?: TechniqueStroke
   constructor(readonly slot: number, ground = height) {
     const stroke: TechniqueStroke = {
       resonant: false, chargingStride: false, cloudbreak: false, landed: false, sentWave: false, chained: false,
@@ -49,6 +51,7 @@ export class WindFront {
     this.rank = rank
     this.layer = layer
     this.serial = serial
+    this.combo = undefined
     const index = rank > 1 ? 1 : 0
     const shape = kind === 'release' ? releaseShapes[layer] : kind === 'piercing' ? piercingShapes[index] :
       kind === 'vacuum' ? vacuumShapes[index] : enhanced ? enhancedSlash : innerSlash
@@ -93,7 +96,10 @@ export function inReleaseFan(origin: Vector3, facing: number, foot: Vector3, rad
   const sin = Math.sin(facing), cos = Math.cos(facing)
   const forward = x * sin + z * cos
   const across = x * cos - z * sin
-  const width = release.width * (0.45 + 0.55 * Math.max(0, forward) / release.range)
-  return forward >= -radius && forward <= release.range + radius && Math.abs(across) <= width / 2 + radius &&
+  return forward >= -radius && forward <= release.range + radius && Math.abs(across) <= releaseHalfWidth(forward) + radius &&
     foot.y - ground(foot.x, foot.z) <= 1.55
+}
+
+export function releaseHalfWidth(distance: number) {
+  return release.width * (0.45 + 0.55 * Math.max(0, distance) / release.range) / 2
 }

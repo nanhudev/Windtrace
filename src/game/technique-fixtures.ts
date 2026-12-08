@@ -37,7 +37,8 @@ export async function techniqueChecks(g: Run, film: Film) {
     return enemy
   }
   const events = (name: string) => g.events.filter((event) => event.name === name)
-  const shown = (name: string) => g.scene.children.some((mesh) => mesh.name.startsWith(name) && mesh.visible)
+  const shown = (name: string) =>
+    g.effects.techniques.group.children.some((mesh) => mesh.name.startsWith(name) && mesh.visible)
   const camera = new PerspectiveCamera(60, film.canvas.width / film.canvas.height, .1, 145)
   const capture = (name: string) => {
     const p = g.physics.pos
