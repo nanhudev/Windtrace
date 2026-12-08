@@ -1,0 +1,29 @@
+name: Check the published traveler game
+on:
+  push:
+    branches:
+      - qa/traveler-public-pages
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Use keyboard and mouse on the public game
+        run: node tools/traveler-pages.browser.mjs https://nanhudev.github.io/Windtrace/v0.3.0/
+      - name: Save the public frame and measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-traveler-chrome
+          path: QA/pages-traveler/
+          retention-days: 30
