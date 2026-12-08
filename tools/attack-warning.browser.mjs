@@ -190,22 +190,17 @@ try {
     console.error(error)
     failures.push(error)
   }
-  await freshPage()
-  await page.goto(url+'/?qa=traveler', {waitUntil:'domcontentloaded'})
-  await page.waitForFunction(() => !!window.travelerReview)
   const failedChecks = []
-  for (const [mode, receipt, path, entry] of [
-    ['mechanics', 'V03-combat', 'fixtures', 'mechanics'],
-    ['systems', 'V03-systems', 'field-fixtures', 'fieldChecks'],
+  for (const [mode, receipt] of [
+    ['mechanics', 'V03-combat'], ['systems', 'V03-systems'],
   ]) {
-    const [response] = await Promise.all([
-      page.waitForResponse(reply => reply.url().endsWith('/__windtrace_capture?name='+receipt+'.json'), { timeout: 90_000 }),
-      page.evaluate(async ({path,entry}) => {
-        const suite = await import('/src/game/'+path+'.ts')
-        await suite[entry](window.travelerReview.g)
-      }, {path,entry}),
-    ])
-    const report = response.request().postDataJSON()
+    await freshPage()
+    const response = page.waitForResponse(
+      reply => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
+      {timeout: 90_000},
+    )
+    await page.goto(url + '/?qa=' + mode, {waitUntil:'domcontentloaded'})
+    const report = (await response).request().postDataJSON()
     const failed = report.cases.filter((c) => !c.pass)
     failedChecks.push(...failed)
     if (failed.length) console.error(JSON.stringify(failed))
