@@ -35,7 +35,7 @@ export class TravelerPose {
   constructor(private root:Object3D,private n:Record<string,Object3D>,private mixer:AnimationMixer,
     private idle:AnimationAction,private run:AnimationAction,clips:AnimationClip[],
     private carry:Carry,private scabbard:Scabbard,private motion:SwordMotion) {
-    this.battle=mixer.clipAction(AnimationClip.findByName(clips,'BattleStep')).play()
+    this.battle=mixer.clipAction(AnimationClip.findByName(clips,'BattleStep')!).play()
     this.battle.weight=0
     for(const name of ['Pelvis','Spine','Chest','Head','ClavR','ClavL','ArmR','ArmL','ForeR','ForeL','HandR','HandL','ThighR','ThighL','ShinR','ShinL','FootR','FootL']){
       const bone=n[name]

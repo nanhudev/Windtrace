@@ -36,6 +36,25 @@ jobs:
           retention-days: 7
       - run: npm test
       - run: npm run build
+      - name: Start game for browser checks
+        run: |
+          npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
+          for i in {1..40}; do curl -fsS http://127.0.0.1:4187/ >/dev/null && break; sleep 1; done
+      - name: Test player inputs, poses and blade sockets in Chromium
+        run: node tools/traveler.browser.mjs
+      - name: Test the field and the parry loop
+        run: npm run test:browser
+      - name: Keep in-game captures and test measurements
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playable-review
+          path: |
+            QA/traveler/
+            QA/V02-systems.json
+            QA/V02-combat.json
+            QA/V02-journey.json
+          retention-days: 14
       - run: cp -R third-party dist/licenses
       - name: Package playable site
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -44,11 +44,18 @@ async function boot() {
   const position = new T.Vector3(),
     heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5)
   let qa: typeof import('./game/replay') | undefined
-  if (import.meta.env.DEV && new URL(location.href).searchParams.has('qa')) {
+  const query=new URL(location.href).searchParams
+  const inspectTraveler=import.meta.env.DEV && query.get('qa')==='traveler'
+  const fastReplay=import.meta.env.DEV && query.has('fast') && query.get('qa')==='acceptance'
+  if(inspectTraveler) {
+    const {installTravelerReview}=await import('./game/traveler-review')
+    installTravelerReview(game,world,ui,film,camera)
+  } else if (import.meta.env.DEV && query.has('qa')) {
     qa = await import('./game/replay')
     qa.initReplay(game, ui, film)
   }
   document.getElementById('loading')!.hidden = true
+  if(inspectTraveler)return
   film.renderer.setAnimationLoop((stamp) => {
     if (!qa && game.mode !== 'play' && stamp - prev < 15) return
     const raw = (stamp - prev) / 1000
@@ -104,7 +111,7 @@ async function boot() {
         }
       }
       if (game.mode === 'play') {
-        acc += dt
+        acc += fastReplay ? TUNE.step*12 : dt
         let count = 0
         while (
           acc + 1e-9 >= TUNE.step &&
