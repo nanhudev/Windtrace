@@ -16,6 +16,20 @@ test('sweep catches a target between successive blade poses and misses above it'
   f.y = 3
   assert.ok(!swordContact(a, b, c, d, f, 0.3, 1.8))
 })
+test('a press early in each attack survives until the next combo link', () => {
+  const s = new Sword()
+  s.tick(TUNE.step, TUNE.step, true, false, { sheathed: true })
+  assert.equal(s.stage, IAI_STAGE)
+  for (const stage of [0, 1, 2]) {
+    s.tick(TUNE.step, TUNE.step, true, false)
+    for (let i = 0; i < 120 && s.stage !== stage; i++) tick(s, 1)
+    assert.equal(s.stage, stage)
+  }
+  tick(s, 120)
+  assert.equal(s.stage, -1)
+  assert.equal(s.seq, 4)
+})
+
 test('guard has a 210 ms window and cannot be refreshed by mashing', () => {
   const s = new Sword()
   s.tick(0, 0, false, true)

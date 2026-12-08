@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CutsceneDirector, type Timeline } from '../src/cinematic/director'
 import { GameFlow } from '../src/flow/flow'
-import { SettingsManager } from '../src/flow/settings'
-import { decodeJourney, JourneyStore, normalizeSettings, type JourneySave } from '../src/flow/persistence'
-import { totalFoes } from '../src/game/field'
+import { decodeJourney, introKey, JourneyStore, saveKey, type JourneySave } from '../src/flow/persistence'
+import { normalizeSettings, preferencesKey, SettingsManager } from '../src/flow/settings'
+import { bossId, totalFoes } from '../src/game/field'
 
 const timeline: Timeline<string> = {
   duration: 2,
@@ -77,51 +77,78 @@ test('legacy settings keep their values and malformed preferences use sane defau
   assert.equal(o.volume, 0)
   assert.equal(o.autoOpening, true)
   assert.equal(o.effectsVolume, 1)
-  assert.equal(o.pointerMode, 'lock')
-  assert.equal(o.enemyHealth, 'auto')
-})
-
-test('settings preview, page defaults and cancel leave the stored snapshot intact', () => {
-  const values = new Map<string, string>()
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value) },
-  }
-  const preferences = new SettingsManager(storage)
-  preferences.begin()
-  preferences.update({ pointerMode: 'drag', quality: 2, cameraShake: 0.4 })
-  preferences.restore(['quality'])
-  assert.equal(preferences.value.quality, 1)
-  assert.equal(preferences.value.cameraShake, 0.4)
-  assert.equal(values.size, 0)
-  preferences.cancel()
-  assert.equal(preferences.value.pointerMode, 'lock')
-  assert.equal(preferences.value.cameraShake, 1)
-  preferences.begin()
-  preferences.update({ pointerMode: 'drag', enemyHealth: 'off' })
-  preferences.begin()
-  preferences.save()
-  const restored = new SettingsManager(storage)
-  assert.equal(restored.value.pointerMode, 'drag')
-  assert.equal(restored.value.enemyHealth, 'off')
+  const shippedUi = normalizeSettings({
+    pointerMode: 'drag', menuVolume: 0.4, cameraShake: 1.5, autoSheath: 10, enemyHealth: 'off',
+  })
+  assert.equal(shippedUi.lookMode, 'drag')
+  assert.equal(shippedUi.uiVolume, .4)
+  assert.equal(shippedUi.shake, 1)
+  assert.equal(shippedUi.sheathSeconds, 10)
+  assert.equal(shippedUi.enemyBars, 'hidden')
+  assert.equal(normalizeSettings({ autoSheath: 0 }).autoSheath, false)
 })
 
 const checkpoint: JourneySave = {
   seed: 15, position: [2.4, -16], yaw: 0.75, facing: 1.5, pitch: 0.29, firstPerson: false,
-  hp: 82, elapsed: 37, level: 2, xp: 5, earned: 55, parries: 1, counters: 1,
-  tutorialReleased: true, foes: Array(totalFoes).fill(12),
+  hp: 82, elapsed: 37, level: 2, xp: 5, totalXp: 55, pendingUpgrades: 1, owned: ['wind-slash'],
+  parries: 1, counters: 1, tutorialReleased: true, defeated: [1],
+  foes: Array.from({ length: totalFoes }, (_, i) => i === 0 ? 0 : 12), completed: false,
 }
 
-test('journey, results and seen marker survive reloads without overwriting a newer tab', () => {
+function memoryStorage() {
   const values = new Map<string, string>()
-  const storage = {
+  return {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value) },
+    removeItem: (key: string) => { values.delete(key) },
   }
+}
+
+test('settings preview and defaults roll back unless saved', () => {
+  const storage = memoryStorage()
+  const manager = new SettingsManager(storage)
+  const original = manager.snapshot()
+  const live: number[] = []
+  manager.subscribe((value) => live.push(value.resolutionScale))
+  assert.ok(Object.isFrozen(original))
+  manager.begin()
+  manager.preview({ quality: 3, lookMode: 'drag', uiVolume: 0, enemyBars: 'hidden' })
+  assert.equal(manager.value.resolutionScale, 1.35)
+  assert.equal(manager.value.shadowQuality, 2)
+  assert.equal(manager.value.lookMode, 'drag')
+  assert.equal(storage.getItem(preferencesKey), null)
+  manager.cancel()
+  assert.strictEqual(manager.snapshot(), original)
+
+  manager.begin()
+  manager.preview({ quality: 0, resolutionScale: 0.2, guardBinding: 'keyboard' })
+  assert.equal(manager.value.resolutionScale, 0.65)
+  assert.equal(manager.value.contactAO, false)
+  assert.ok(manager.save())
+  const restored = new SettingsManager(storage)
+  assert.equal(restored.value.guardBinding, 'keyboard')
+  assert.equal(restored.value.resolutionScale, 0.65)
+  restored.begin()
+  restored.restoreDefaults(['quality', 'resolutionScale', 'shadowQuality', 'contactAO'])
+  assert.equal(restored.value.quality, 1)
+  assert.equal(restored.value.guardBinding, 'keyboard')
+  restored.restoreDefaults()
+  assert.equal(restored.value.quality, 1)
+  assert.equal(restored.value.guardBinding, 'both')
+  assert.equal(restored.value.lookMode, 'pointerLock')
+  restored.cancel()
+  assert.equal(restored.value.quality, 0)
+  assert.deepEqual(live, [1.35, 1, 0.65, 0.65])
+})
+
+test('journey, results and seen marker survive reloads without overwriting a newer tab', () => {
+  const storage = memoryStorage()
   const first = new JourneyStore(storage)
   const other = new JourneyStore(storage)
   assert.ok(first.save(checkpoint))
+  const stale = new JourneyStore(storage)
   first.rememberOpening()
+  assert.equal(storage.getItem(introKey), '1')
   assert.equal(other.save({ ...checkpoint, elapsed: 1 }), false)
   assert.equal(other.status, 'conflict')
   assert.deepEqual(other.checkpoint, checkpoint)
@@ -130,13 +157,42 @@ test('journey, results and seen marker survive reloads without overwriting a new
   assert.deepEqual(next.checkpoint, checkpoint)
   assert.ok(next.settle({ outcome: 'lost', elapsed: 38, kills: 2, parries: 1 }))
   const settled = new JourneyStore(storage)
-  assert.equal(settled.checkpoint, null)
+  assert.deepEqual(settled.checkpoint, checkpoint)
   assert.equal(settled.result?.outcome, 'lost')
-  assert.ok(settled.clear())
-  assert.equal(new JourneyStore(storage).result, null)
-  assert.equal(new JourneyStore(storage).seenOpening, true)
   assert.equal(decodeJourney({ ...checkpoint, hp: NaN }), null)
   assert.equal(decodeJourney({ ...checkpoint, foes: [] }), null)
+  assert.equal(decodeJourney({ ...checkpoint, defeated: [13] }), null)
+  assert.equal(decodeJourney({ ...checkpoint, owned: ['bogus'] }), null)
+  assert.equal(decodeJourney({ ...checkpoint, xp: 80, totalXp: 140 }), null)
+  const foes = [...checkpoint.foes]
+  foes[bossId - 1] = 0
+  const victory = { ...checkpoint, foes, defeated: [1, bossId], completed: true }
+  assert.ok(settled.settle({ outcome: 'won', elapsed: 40, kills: 2, parries: 1 }, victory))
+  assert.deepEqual(new JourneyStore(storage).checkpoint, victory)
+  assert.equal(stale.clear(), false)
+  assert.equal(stale.status, 'conflict')
+  assert.ok(settled.clear())
+  assert.equal(storage.getItem(saveKey), null)
+  assert.equal(new JourneyStore(storage).checkpoint, null)
+  assert.equal(new JourneyStore(storage).seenOpening, true)
+})
+
+test('old saves migrate with fixed IDs and the parry skill, and bad envelopes are ignored', () => {
+  const storage = memoryStorage()
+  const legacy = { ...checkpoint, earned: checkpoint.totalXp, level: 2 }
+  storage.setItem('windtrace.journey.v1', JSON.stringify({ version: 1, checkpoint: legacy }))
+  storage.setItem('windtrace.opening.seen.v1', '1')
+  const store = new JourneyStore(storage)
+  assert.equal(store.checkpoint?.pendingUpgrades, 0)
+  assert.deepEqual(store.checkpoint?.defeated, [1])
+  assert.deepEqual(store.checkpoint?.owned, ['wind-slash'])
+  assert.equal(store.seenOpening, true)
+  assert.ok(store.save(checkpoint))
+  assert.equal(JSON.parse(storage.getItem(saveKey)!).version, 1)
+  storage.setItem(saveKey, '{"version":99}')
+  assert.equal(new JourneyStore(storage).checkpoint, null)
+  storage.setItem(saveKey, '{invalid')
+  assert.equal(new JourneyStore(storage).checkpoint, null)
 })
 
 test('blocked browser storage leaves a usable in-memory checkpoint', () => {

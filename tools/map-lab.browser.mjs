@@ -56,6 +56,11 @@ try {
   assert(![...requests].some(path => /map-lab-assets|map-preview/.test(path)))
   assert.equal(errors.length, 0, errors.join('\n'))
 
+  const preview = await page.goto(base + '/map-preview.html')
+  assert.equal(preview.status(), 200)
+  assert.equal(await page.evaluate(() => typeof window.__MAP_LAB__), 'undefined')
+  assert.equal(await page.locator('#inspection').isVisible(), false)
+
   await enter('shrine')
   assert(![...requests].some(path => /map-lab-assets\/(desert|snow)-/.test(path)), 'Other maps were requested before switching')
   const lit = (await state()).activity.lit
@@ -150,6 +155,10 @@ async function visit(map) {
   if (map === 'snow') assert(initial.size >= 320)
   assert(await page.evaluate(() => Object.isFrozen(window.__MAP_LAB__.state) &&
     Object.isFrozen(window.__MAP_LAB__.state.waypoints[0].at)))
+  assert.equal(await page.locator('#world').evaluate((canvas) => {
+    const gl = canvas.getContext('webgl2')
+    return gl && !gl.isContextLost() ? gl.getError() : -1
+  }), 0)
   for (const w of initial.waypoints) {
     await page.locator('[data-waypoint=' + w.id + ']').click()
     await elapsed(.36)

@@ -9,7 +9,7 @@ export class CinematicScreen {
   private ink: HTMLElement
   private subtitleShade: HTMLElement
   private skip: HTMLButtonElement
-  private progress: HTMLElement
+  private progress: SVGCircleElement
 
   constructor() {
     this.root.className = 'cinematic'
@@ -30,7 +30,7 @@ export class CinematicScreen {
     this.ink = this.root.querySelector('.cinematic-ink')!
     this.subtitleShade = this.root.querySelector('.cinematic-subtitle-shade')!
     this.skip = this.root.querySelector('button')!
-    this.progress = this.root.querySelector('.ring-fill')!
+    this.progress = this.root.querySelector<SVGCircleElement>('.ring-fill')!
   }
 
   get holding() {
@@ -86,6 +86,11 @@ export class CinematicScreen {
     this.abort?.abort()
     this.abort = undefined
     this.pressed.clear()
+    this.progress.style.removeProperty('stroke-dashoffset')
+    this.root.style.removeProperty('--letterbox')
+    this.subtitleShade.style.removeProperty('opacity')
+    this.caption.replaceChildren()
+    this.caption.hidden = true
     this.root.remove()
   }
 }

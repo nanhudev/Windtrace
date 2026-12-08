@@ -5,11 +5,13 @@ import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
 import { Session } from '../flow/session'
-import type { RangeSetting } from '../flow/persistence'
+import { settingRanges, type RangeSetting, type Settings } from '../flow/settings'
+import { cloudUniforms } from '../world/clouds'
+import type { World } from '../world/world'
 import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
-const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'menuVolume'])
+const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
 const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled)'
 
 export class Interface {
@@ -27,42 +29,50 @@ export class Interface {
     private session: Session,
     public camera: ChaseCamera,
     public film: Film,
+    private world: World,
   ) {
+    this.session.settingsManager.subscribe(() => this.apply())
     this.apply()
     const flow = this.game.flow
     this.host.addEventListener('click', (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>('[data-action]')
       if (!button || button.disabled) return
-      if (!['start', 'confirm-new', 'continue', 'practice', 'resume', 'retry', 'continue-field', 'replay-opening'].includes(button.dataset.action ?? ''))
+      if (!['start', 'confirm-new', 'continue', 'practice', 'resume', 'retry', 'continue-field', 'replay-opening', 'preview-combat', 'preview-ui'].includes(button.dataset.action ?? ''))
         this.game.sound.menuChime()
       switch (button.dataset.action) {
         case 'settings':
           this.tab = 'video'
-          flow.panel('settings')
+          this.session.openSettings()
           break
         case 'settings-tab':
           if (button.dataset.tab && Object.hasOwn(settingsTabs, button.dataset.tab))
             this.openTab(button.dataset.tab as SettingsTab)
           break
         case 'defaults':
-          this.session.preferences.restore(settingsTabs[this.tab].keys)
-          this.apply()
+          this.session.settingsManager.restoreDefaults(settingsTabs[this.tab].keys)
           this.render('[data-action="defaults"]')
           break
         case 'save-settings':
         case 'cancel-settings':
           this.session.closeSettings(button.dataset.action === 'save-settings')
           break
+        case 'preview-combat':
+          this.session.previewCombatSound()
+          break
+        case 'preview-ui':
+          this.session.previewUiSound()
+          break
         case 'clear-save':
           this.overlay = 'clear-save'
           this.render('[data-action="dismiss-overlay"]')
           break
         case 'confirm-clear':
-          if (this.session.clearJourney()) {
+          if (this.session.clearSave()) {
             this.dismissOverlay()
-            this.showStatus(this.session.saves.status === 'memory'
-              ? '已清除当前标签页的记录。' : '旅途记录已清空。')
-          } else this.showStatus('另一标签页更新了记录，请返回确认。')
+            this.showStatus('旅途记录已清空。')
+          } else this.showStatus(this.session.saves.status === 'conflict'
+            ? '另一标签页更新了存档，请返回确认。'
+            : '已清除当前标签页的记录。浏览器未能清除本地存档。')
           break
         case 'techniques':
           this.overlay = 'techniques'
@@ -90,7 +100,7 @@ export class Interface {
           this.session.newJourney(true)
           break
         case 'continue':
-          this.session.continueJourney()
+          this.session.continueGame()
           if (flow.state.mode === 'title') this.render()
           break
         case 'practice':
@@ -100,7 +110,7 @@ export class Interface {
           this.session.retry()
           break
         case 'continue-field':
-          this.session.continueField()
+          this.session.continueExploring()
           break
         case 'replay-opening':
           this.session.replayOpening()
@@ -116,18 +126,12 @@ export class Interface {
     this.host.addEventListener('input', (event) => {
       const input = event.target
       if (!(input instanceof HTMLInputElement || input instanceof HTMLSelectElement) || !input.dataset.key) return
-      const key = input.dataset.key
-      const value = input instanceof HTMLSelectElement ? input.value
+      const key = input.dataset.key as keyof Settings
+      if (!Object.hasOwn(this.session.settings, key)) return
+      const value = input instanceof HTMLSelectElement ? key === 'sheathSeconds' ? Number(input.value) : input.value
         : input.type === 'checkbox' ? input.checked : input.valueAsNumber
-      this.session.updateSettings({ [key]: value })
-      this.apply()
-      const output = input.parentElement?.querySelector('output')
-      if (output && typeof value === 'number') {
-        const label = formatSetting(key as RangeSetting, value)
-        output.textContent = label
-        input.setAttribute('aria-valuetext', label)
-        input.style.setProperty('--range-fill', rangeFill(key as RangeSetting, value))
-      }
+      this.session.settingsManager.preview({ [key]: value })
+      this.reflectControls()
     })
     this.host.addEventListener('change', event => {
       const key = (event.target as HTMLElement).dataset.key
@@ -142,7 +146,7 @@ export class Interface {
     document.addEventListener('fullscreenchange', () => this.reflectFullscreen())
     flow.subscribe((state, previous) => {
       this.overlay = undefined
-      this.apply()
+      if (state.mode === 'title' && previous.mode !== 'opening') this.display.clear()
       if (state.mode === 'opening') this.render()
       else if (state.panel === 'settings')
         this.render(previous.mode === 'opening' ? '[data-action="replay-opening"]' : '[aria-selected="true"]')
@@ -155,12 +159,11 @@ export class Interface {
     })
     this.game.input.onPause = () => this.game.pause()
     this.game.input.onZoom = (d) => {
-      this.session.updateSettings({ distance: this.session.settings.distance + d })
-      this.apply()
+      this.session.settingsManager.update({ distance: this.session.settings.distance + d })
     }
     this.game.input.onDebug = () => {
       this.game.debug = !this.game.debug
-      this.debugBox.hidden = !this.game.debug
+      this.syncDebug()
     }
     this.render()
   }
@@ -238,17 +241,52 @@ export class Interface {
     const o = this.session.settings
     this.game.input.sensitivity = o.sensitivity
     this.game.input.invertY = o.invertY
-    this.game.input.pointerMode = o.pointerMode
-    this.game.hero.carry.autoSheath = o.autoSheath
+    this.game.input.setControls(o.lookMode, o.guardBinding)
+    this.game.hero.carry.autoSheathAfter = o.autoSheath ? o.sheathSeconds : null
     this.camera.distance = o.distance
     this.camera.fov = o.fov
     this.film.vignette = o.vignette
+    this.film.contactAO = o.contactAO
+    this.film.setResolutionScale(o.resolutionScale)
+    this.world.setShadowQuality(o.shadowQuality)
+    cloudUniforms.cloudShadows.value = o.cloudShadows
     this.game.sound.volume = o.volume
     this.game.sound.effectsVolume = o.effectsVolume
     this.game.sound.ambienceVolume = o.ambienceVolume
-    this.game.sound.menuVolume = o.menuVolume
+    this.game.sound.uiVolume = o.uiVolume
+    this.game.sound.muted = o.muted
     this.game.sound.level()
-    if (this.film.quality !== o.quality) this.film.setQuality(o.quality)
+    this.syncDebug()
+  }
+
+  private reflectControls() {
+    const settings = this.session.settings
+    const seconds = this.host.querySelector<HTMLSelectElement>('[data-key="sheathSeconds"]')
+    if (seconds) seconds.disabled = !settings.autoSheath
+    for (const control of this.host.querySelectorAll<HTMLInputElement>('input[data-key]')) {
+      const key = control.dataset.key as keyof Settings
+      if (control.type === 'checkbox') {
+        control.checked = Boolean(settings[key])
+        continue
+      }
+      if (!Object.hasOwn(settingRanges, key)) continue
+      const name = key as RangeSetting
+      const value = settings[name]
+      control.valueAsNumber = value
+      const label = formatSetting(name, value)
+      const output = control.parentElement?.querySelector('output')
+      if (output) output.textContent = label
+      control.setAttribute('aria-valuetext', label)
+      control.style.setProperty('--range-fill', rangeFill(name, value))
+    }
+  }
+
+  private syncDebug() {
+    const mode = this.game.mode
+    this.debugBox.hidden = mode === 'opening' ||
+      (!this.session.settings.showFps && (!this.game.debug || mode !== 'play'))
+    this.hudTime = 0
+    this.debugBox.textContent = this.debugBox.hidden ? '' : this.fps.toFixed(0) + ' FPS'
   }
 
   private reflectFullscreen() {
@@ -272,7 +310,7 @@ export class Interface {
   render(focus?: string) {
     const mode = this.game.mode
     this.hud.hidden = mode !== 'play'
-    this.debugBox.hidden = !this.game.debug || mode !== 'play'
+    this.syncDebug()
     this.host.className = 'mode-' + mode
     this.host.hidden = mode === 'play' || mode === 'opening'
     this.host.innerHTML = menuMarkup(this.session, this.tab, this.overlay)
@@ -292,7 +330,8 @@ export class Interface {
     this.hudTime -= dt
     if (this.hudTime > 0) return
     this.hudTime = .07
-    if (g.debug) {
+    if (this.debugBox.hidden) return
+    if (g.debug && state.mode === 'play') {
       const s = g.sword
       this.debugBox.textContent =
         '帧率 ' +
@@ -307,7 +346,7 @@ export class Interface {
         g.hero.lastPose +
         '　' +
         g.hero.carry.state +
-        (g.hero.carry.state === 'drawn' ? '　脱战 ' + g.hero.carry.quiet.toFixed(2) + ' / ' + (g.hero.carry.autoSheath ? g.hero.carry.autoSheath.toFixed(2) + 's' : '关闭') : '') +
+        (g.hero.carry.state === 'drawn' ? '　脱战 ' + g.hero.carry.quiet.toFixed(2) + ' / ' + (g.hero.carry.autoSheathAfter === null ? '手动' : g.hero.carry.autoSheathAfter.toFixed(2) + 's') : '') +
         (s.iai && s.stage >= 0 ? '　居合' : '') +
         '　刀段 ' +
         (s.stage + 1) +
@@ -338,6 +377,6 @@ export class Interface {
               '%',
           )
           .join('\n')
-    }
+    } else this.debugBox.textContent = this.fps.toFixed(0) + ' FPS'
   }
 }

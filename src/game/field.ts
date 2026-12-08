@@ -74,6 +74,8 @@ export const camps: readonly Camp[] = [
   },
 ]
 export const totalFoes = camps.reduce((n, c) => n + c.posts.length, 0)
+export const bossId = 1 + camps.flatMap((camp) => camp.posts).findIndex(([kind]) => kind === 'duelist')
+export type SkillId = 'wind-slash'
 export const bounty: Record<EnemyKind, number> = {
   roamer: 25,
   beast: 30,
@@ -85,9 +87,12 @@ export class Growth {
   level = 1
   xp = 0
   earned = 0
+  pendingUpgrades = 0
+  readonly owned = new Set<SkillId>()
   reset() {
     this.level = 1
-    this.xp = this.earned = 0
+    this.xp = this.earned = this.pendingUpgrades = 0
+    this.owned.clear()
   }
   get next() {
     return thresholds[this.level - 1] ?? 0
@@ -102,6 +107,7 @@ export class Growth {
       this.level++
       levels++
     }
+    this.pendingUpgrades += levels
     return { value, levels }
   }
 }

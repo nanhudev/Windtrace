@@ -1,5 +1,9 @@
 import { clamp, TUNE } from './config'
 
+export type LookMode = 'pointerLock' | 'drag'
+export type GuardBinding = 'both' | 'mouse' | 'keyboard'
+const attackQueueLimit = 4
+
 const gameKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV', 'KeyE',
   'ShiftLeft', 'ShiftRight', 'Space', 'Escape',
@@ -13,7 +17,6 @@ export class Input {
   firstPerson = false
   sensitivity = 1
   invertY = false
-  pointerMode: 'lock' | 'drag' = 'lock'
   active = false
   locked = false
   strike = 0
@@ -26,8 +29,34 @@ export class Input {
   onDebug = () => {}
   onZoom = (n: number) => {}
   private mouseButtons = 0
+  private requestedLock = false
+  private ignoreUnlock = false
+  private look: LookMode = 'pointerLock'
+  private guardBinding: GuardBinding = 'both'
+
+  get dragged() { return this.mouseButtons !== 0 }
   get guardHeld() {
-    return this.keys.has('KeyQ') || (this.mouseButtons & 2) !== 0
+    return (this.guardBinding !== 'mouse' && this.keys.has('KeyQ')) ||
+      (this.guardBinding !== 'keyboard' && (this.mouseButtons & 2) !== 0)
+  }
+
+  setControls(mode: LookMode, binding: GuardBinding) {
+    if (mode !== this.look) {
+      this.look = mode
+      if (mode === 'drag') this.releaseLock()
+    }
+    if (binding !== this.guardBinding) {
+      this.guardBinding = binding
+      this.keys.delete('KeyQ')
+      this.mouseButtons &= ~2
+      this.guard = 0
+    }
+  }
+
+  takeStrike() {
+    if (this.strike <= 0) return false
+    this.strike--
+    return true
   }
   constructor(public canvas: HTMLCanvasElement) {
     const events = ['contextmenu', 'auxclick']
@@ -61,7 +90,7 @@ export class Input {
           this.windSlash = 1
           break
         case 'KeyQ':
-          if (!guarding) this.guard = 1
+          if (this.guardBinding !== 'mouse' && !guarding) this.guard = 1
           break
         case 'Space':
           this.jump++
@@ -78,27 +107,28 @@ export class Input {
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
     const mouseDown = (e: MouseEvent) => {
       const mask = mouseButtonMask(e.button)
-      if (!this.active || !mask || (this.mouseButtons & mask) !== 0) return
+      if (!this.active || !mask || (this.mouseButtons & mask) || e.target !== canvas) return
       const guarding = this.guardHeld
       this.mouseButtons |= mask
-      if (e.button === 0) this.strike++
-      if (e.button === 2 && !guarding) this.guard = 1
-      if (!this.locked && e.button !== 1) this.grab()
+      // Record the edge before the browser performs its asynchronous lock transition.
+      if (e.button === 0) this.strike = Math.min(this.strike + 1, attackQueueLimit)
+      if (e.button === 2 && this.guardBinding !== 'keyboard' && !guarding) this.guard = 1
+      if (e.button !== 1 && (!('pointerType' in e) || !e.pointerType || e.pointerType === 'mouse')) this.grab()
     }
     const mouseUp = (e: MouseEvent) => {
       this.mouseButtons &= ~mouseButtonMask(e.button)
     }
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!e.pointerType || e.pointerType === 'mouse') mouseDown(e)
-    })
+    canvas.addEventListener('pointerdown', mouseDown)
     // Pointerdown only fires for the first button in a chord.
-    canvas.addEventListener('mousedown', mouseDown)
+    canvas.addEventListener('mousedown', (e) => {
+      if (!window.PointerEvent || (e.buttons & ~mouseButtonMask(e.button))) mouseDown(e)
+    })
     window.addEventListener('pointerup', mouseUp)
     window.addEventListener('mouseup', mouseUp)
     window.addEventListener('pointercancel', () => (this.mouseButtons = 0))
     document.addEventListener('mousemove', (e) => {
       this.mouseButtons &= e.buttons
-      if (this.active && (this.locked || this.mouseButtons !== 0)) {
+      if (this.active && (this.locked || this.dragged)) {
         this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
         this.pitch = this.limitPitch(
           this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity * (this.invertY ? -1 : 1),
@@ -117,11 +147,16 @@ export class Input {
     )
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked
-      this.locked = document.pointerLockElement === canvas
-      if (was && !this.locked && this.active) {
-        this.clear()
-        this.onPause()
+      this.requestedLock = false
+      const acquired = document.pointerLockElement === canvas
+      this.locked = acquired && this.active && this.look === 'pointerLock'
+      if (acquired && !this.locked) {
+        this.releaseLock()
+        return
       }
+      const expected = this.ignoreUnlock
+      this.ignoreUnlock = false
+      if (was && !this.locked && this.active && !expected) this.onPause()
     })
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.active) {
@@ -139,18 +174,35 @@ export class Input {
     return clamp(pitch, view.minPitch, view.maxPitch)
   }
   grab() {
-    if (this.pointerMode === 'drag') return
+    if (!this.active || this.look !== 'pointerLock' || this.locked ||
+        this.requestedLock || !this.canvas.requestPointerLock) return
+    // Older browsers return void. Only a subsequent click retries a denied lock.
     try {
-      const q = this.canvas.requestPointerLock?.()
-      if (q && 'catch' in q) q.catch(() => {})
-    } catch {}
+      const request = this.canvas.requestPointerLock()
+      if (request) {
+        this.requestedLock = true
+        void request.then(
+          () => { this.requestedLock = false },
+          () => { this.requestedLock = false },
+        )
+      }
+    } catch {
+      this.requestedLock = false
+    }
   }
-  setActive(on: boolean) {
+
+  private releaseLock() {
+    this.locked = false
+    if (document.pointerLockElement !== this.canvas) return
+    this.ignoreUnlock = true
+    document.exitPointerLock()
+  }
+
+  setActive(on: boolean, grab = true) {
     this.clear()
     this.active = on
-    if (on) this.grab()
-    else if (document.pointerLockElement === this.canvas)
-      document.exitPointerLock()
+    if (on && grab) this.grab()
+    else this.releaseLock()
   }
   clear() {
     this.keys.clear()

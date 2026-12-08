@@ -42,6 +42,7 @@ export class World {
   private birds: T.InstancedMesh
   private bird = new T.Object3D()
   private env: T.WebGLRenderTarget
+  private shadowQuality = 1
   constructor(
     public scene: T.Scene,
     renderer: T.WebGLRenderer,
@@ -137,6 +138,17 @@ export class World {
           daylight(mat, style)
     })
   }
+  setShadowQuality(quality: number) {
+    if (quality === this.shadowQuality) return
+    this.shadowQuality = quality
+    const shadow = this.sun.shadow
+    const size = [1536, 3072, 4096][quality]
+    shadow.map?.dispose()
+    shadow.map = null
+    shadow.mapSize.set(size, size)
+    shadow.needsUpdate = true
+  }
+
   private flock() {
     const g = new T.BufferGeometry()
     g.setAttribute(

@@ -5,7 +5,7 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, quality, nearZ, farZ, impact, blur, slash;
+uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, blur, slash;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -45,7 +45,7 @@ void main() {
     color = focus * .10;
   }
   vec3 halo = vec3(0.);
-  if (quality > .5) {
+  if (contactAO > .5) {
     float z = depth(v);
     if (z < 37.) {
       float radius = clamp(48. / max(1., z), 2., 13.);
@@ -99,7 +99,7 @@ export class Film {
   private scene = new T.Scene()
   private camera = new T.Camera()
   private mat: T.ShaderMaterial
-  quality = 1
+  contactAO = true
   vignette = 0.23
   blur = 0
   scale = 1
@@ -140,7 +140,7 @@ export class Film {
         impact: { value: 0 },
         blur: { value: 0 },
         slash: { value: 0 },
-        quality: { value: 1 },
+        contactAO: { value: 1 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
       },
@@ -161,9 +161,9 @@ export class Film {
     this.mat.uniforms.pixel.value.set(1 / ww, 1 / hh)
     this.mat.uniforms.density.value = ratio
   }
-  setQuality(q: number) {
-    this.quality = q
-    this.scale = q === 0 ? 0.76 : q === 2 ? 1.12 : 1
+  setResolutionScale(scale: number) {
+    if (this.scale === scale) return
+    this.scale = scale
     this.resize(this.w, this.h)
   }
   render(
@@ -179,7 +179,7 @@ export class Film {
     u.time.value = time
     u.mono.value = clamp(mono, 0, 1)
     u.vignette.value = this.vignette
-    u.quality.value = this.quality
+    u.contactAO.value = this.contactAO ? 1 : 0
     u.impact.value = impact
     u.blur.value = this.blur
     u.slash.value = slash ? 1 : 0

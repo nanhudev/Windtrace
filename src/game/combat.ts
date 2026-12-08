@@ -195,7 +195,9 @@ export class Sword {
     const startWindSlash = intent.windSlash && this.canCounter
     this.started = false
     this.drive = 0
-    this.buffer = Math.max(0, this.buffer - real)
+    // Keep an early click through the committed part of a move with a combo link.
+    if (this.stage < 0 || this.stage >= 2 && !this.iai)
+      this.buffer = Math.max(0, this.buffer - real)
     this.guardBuffer = Math.max(0, this.guardBuffer - real)
     this.guardLeft = Math.max(0, this.guardLeft - real)
     if (this.guardDelay > 0) {

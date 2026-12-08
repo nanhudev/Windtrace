@@ -1,6 +1,6 @@
-import { closestCamp, camps, totalFoes } from '../game/field'
+import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
-import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/persistence'
+import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/settings'
 
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
@@ -9,10 +9,10 @@ const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = '<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span><kbd>Q</kbd> 或 <kbd>右键</kbd> 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收刀拔刀</span>'
 export const settingsTabs = {
-  video: { label: '画面与性能', keys: ['quality', 'vignette', 'reducedFlash'] },
-  input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'pointerMode', 'invertY', 'cameraShake'] },
-  audio: { label: '音频', keys: ['volume', 'effectsVolume', 'ambienceVolume', 'menuVolume'] },
-  story: { label: '游戏与存档', keys: ['autoOpening', 'autoSheath', 'enemyHealth'] },
+  video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'vignette', 'showFps', 'reducedFlash'] },
+  input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'lookMode', 'invertY', 'shake', 'guardBinding'] },
+  audio: { label: '音频', keys: ['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume', 'muted'] },
+  story: { label: '游戏与存档', keys: ['autoOpening', 'autoSheath', 'sheathSeconds', 'enemyBars'] },
 } as const satisfies Record<string, { label: string; keys: readonly (keyof Settings)[] }>
 export type SettingsTab = keyof typeof settingsTabs
 export type MenuOverlay = 'clear-save' | 'techniques' | undefined
@@ -28,11 +28,11 @@ const box = (body: string, className = '') =>
   `<div class="scrim" aria-hidden="true"></div><section class="box ${className}" role="dialog" aria-modal="true" aria-labelledby="panel-heading">${body}</section>`
 
 export function formatSetting(key: RangeSetting, v: number) {
-  if (key === 'quality') return ['流畅', '标准', '精细'][Math.round(v)]
+  if (key === 'quality') return ['流畅', '标准', '精细', '电影'][Math.round(v)]
+  if (key === 'shadowQuality') return ['低', '中', '高'][Math.round(v)]
   if (key === 'fov') return v + '°'
   if (key === 'distance') return v.toFixed(1) + ' m'
-  if (key === 'sensitivity' || key === 'cameraShake') return v.toFixed(2) + '×'
-  if (key === 'autoSheath') return v > 0 ? v + ' 秒' : '关闭'
+  if (key === 'sensitivity') return v.toFixed(2) + '×'
   return Math.round(v * 100) + '%'
 }
 
@@ -52,19 +52,25 @@ function preferences(session: Session, tab: SettingsTab) {
   const toggle = (key: SwitchSetting, label: string) =>
     `<label class="preference-toggle"><span>${label}</span><input type="checkbox" data-key="${key}" ${o[key] ? 'checked' : ''}></label>`
   const choice = (key: ChoiceSetting, label: string, options: readonly string[]) =>
-    `<label class="preference-toggle"><span>${label}</span><select data-key="${key}">${settingChoices[key].map((value, i) =>
+    `<label class="preference-toggle"><span>${label}</span><select data-key="${key}" ${key === 'sheathSeconds' && !o.autoSheath ? 'disabled' : ''}>${settingChoices[key].map((value, i) =>
       `<option value="${value}" ${o[key] === value ? 'selected' : ''}>${options[i]}</option>`).join('')}</select></label>`
   const content = {
-    video: () => slider('quality', '画面质量') + slider('vignette', '胶片暗角') +
-      toggle('reducedFlash', '减弱闪白与震动') +
+    video: () => slider('quality', '画面质量') + slider('resolutionScale', '分辨率缩放') +
+      slider('shadowQuality', '阴影等级') + toggle('cloudShadows', '流动云影') +
+      toggle('contactAO', '接触阴影 AO') + slider('vignette', '胶片暗角') +
+      toggle('showFps', '常驻帧率') + toggle('reducedFlash', '减弱闪白与震动') +
       '<button class="ghost" data-action="fullscreen"' + (document.fullscreenEnabled ? '' : ' disabled') + '>全屏</button>',
     input: () => slider('sensitivity', '鼠标灵敏度') + slider('distance', '第三人称镜头距离') +
-      slider('fov', '视野角度') + choice('pointerMode', '鼠标视角', ['指针锁定', '按住拖拽']) +
-      toggle('invertY', '反转鼠标 Y 轴') + slider('cameraShake', '镜头震动'),
+      slider('fov', '视野角度') + choice('lookMode', '鼠标视角', ['指针锁定', '按住拖拽']) +
+      toggle('invertY', '反转鼠标 Y 轴') + slider('shake', '镜头震动') +
+      choice('guardBinding', '防反键位', ['右键与 Q', '仅右键', '仅 Q']),
     audio: () => slider('volume', '总音量') + slider('effectsVolume', '战斗音效') +
-      slider('ambienceVolume', '环境风声') + slider('menuVolume', '界面与演出'),
+      slider('ambienceVolume', '环境风声') + slider('uiVolume', '界面与演出') +
+      toggle('muted', '静音') +
+      `<div class="preference-links">${ghost('preview-combat', '试听战斗')}${ghost('preview-ui', '试听界面')}</div>`,
     story: () => toggle('autoOpening', '首次旅程自动播放序章') +
-      slider('autoSheath', '脱战自动收刀') + choice('enemyHealth', '敌人血条', ['战斗时显示', '视野内显示', '隐藏']) +
+      toggle('autoSheath', '脱战自动收刀') + choice('sheathSeconds', '收刀等待', ['4 秒', '7 秒', '10 秒']) +
+      choice('enemyBars', '敌人血条', ['交战显示', '常显', '隐藏']) +
       `<div class="preference-links">${ghost('replay-opening', '重温序章')}${ghost('clear-save', '清空存档', !hasSave)}</div>`,
   }
   return box(`
@@ -74,7 +80,7 @@ function preferences(session: Session, tab: SettingsTab) {
         `<button id="settings-tab-${id}" role="tab" data-action="settings-tab" data-tab="${id}" aria-selected="${tab === id}" aria-controls="settings-content" tabindex="${tab === id ? '0' : '-1'}">${item.label}</button>`).join('')}
     </nav>
     <div class="preference-body" id="settings-content" role="tabpanel" aria-labelledby="settings-tab-${tab}">${content[tab]()}</div>
-    <p class="settings-status" role="status">${session.preferences.available ? '' : '设置在当前标签页生效。'}</p>
+    <p class="settings-status" role="status">${session.canSaveSettings ? '' : '设置在当前标签页生效。'}</p>
     <div class="preference-actions">
       ${ghost('defaults', '恢复本页默认')}${ghost('cancel-settings', '取消')}${backAction('save-settings', '保存并返回')}
     </div>`, 'preference-box')
@@ -105,10 +111,10 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <div class="menu-actions">${backAction('back', '返回')}${ghost('confirm-new', '确认开启新旅途')}</div>
   `, 'confirmation')
   if (state.mode === 'title') {
-    const saved = session.saves.checkpoint
+    const saved = session.getSaveSummary()
     const result = session.saves.result
     const detail = saved
-      ? `Lv.${saved.level} · 已清剿 ${saved.foes.filter(hp => hp === 0).length} / ${totalFoes} · ${camps[closestCamp(...saved.position)].name}`
+      ? `Lv.${saved.level} · 已清剿 ${saved.kills}/${saved.total} · ${saved.region}`
       : result ? `上次旅途 · ${result.outcome === 'won' ? '通关' : '止步'} · ${result.kills} / ${totalFoes}` : ''
     return `
       <div class="title-shade"></div>
@@ -157,7 +163,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
       ${stat('耗时', Math.floor(g.elapsed / 60) + '′ ' + String(Math.floor(g.elapsed % 60)).padStart(2, '0') + '″')}
     </dl>
     <div class="menu-actions">
-      ${canStay ? action('continue-field', '继续留图清剿') + ghost('retry', '再走一次') : action('retry', g.practice ? '再练一次' : '再走一次')}
+      ${canStay ? action('continue-field', '继续留图清剿') + ghost('retry', '再启新旅') : action('retry', g.practice ? '再练一次' : won ? '再启新旅' : '再走一次')}
       ${ghost('title', '回到标题')}
     </div>
   `, 'result-box' + (won ? ' won' : ' lost'))
