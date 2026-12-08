@@ -10,7 +10,7 @@ export class Input {
   strike = 0
   guard = 0
   sheath = 0
-  onLearn = () => {}
+  windSlash = 0
   jump = 0
   onPause = () => {}
   onDebug = () => {}
@@ -38,7 +38,6 @@ export class Input {
           'KeyR',
           'KeyV',
           'KeyE',
-          'Tab',
           'Space',
           'Escape',
           'ArrowUp',
@@ -56,8 +55,8 @@ export class Input {
           return
         }
         if (e.code === 'KeyR') this.sheath = 1
-        if (e.code === 'KeyE' || e.code === 'Tab') {
-          this.onLearn()
+        if (e.code === 'KeyE') {
+          this.windSlash = 1
           return
         }
         if (e.code === 'KeyQ') this.guard = 1
@@ -128,7 +127,7 @@ export class Input {
   }
   clear() {
     this.keys.clear()
-    this.jump = this.strike = this.guard = this.sheath = 0
+    this.jump = this.strike = this.guard = this.sheath = this.windSlash = 0
     this.dragged = false
   }
   direction() {

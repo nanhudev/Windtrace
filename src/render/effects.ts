@@ -1,7 +1,7 @@
 import { BladeTrails } from './blade-trails'
 import { groundSun } from './daylight'
 import * as T from 'three'
-import { clamp } from '../core/config'
+import { WIND_SLASH_STAGE, clamp } from '../core/config'
 const V = () => new T.Vector3(),
   scratch = V(),
   up = new T.Vector3(0, 1, 0),
@@ -11,6 +11,8 @@ const V = () => new T.Vector3(),
   fleck = V()
 const warningLead = 0.28
 const warningTail = 0.14
+const seamDuration = 0.22
+type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
   p: T.Vector3
@@ -37,6 +39,7 @@ export class Effects {
   private shadows = new Map<number, T.Mesh>()
   private shadowMat: T.MeshBasicMaterial
   private flare: T.CanvasTexture
+  private cutSeams: CutSeam[]
   private quad = new T.PlaneGeometry(1, 1)
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
@@ -188,6 +191,54 @@ export class Effects {
     this.highlight.visible = false
     this.highlight.renderOrder = 5
     scene.add(this.highlight)
+    const seamTexture = tex((c) => {
+      c.translate(64, 64)
+      c.save()
+      c.scale(1, 0.47)
+      const glow = c.createRadialGradient(0, 0, 0, 0, 0, 64)
+      glow.addColorStop(0, 'rgba(255,148,64,.64)')
+      glow.addColorStop(0.38, 'rgba(255,98,30,.34)')
+      glow.addColorStop(1, 'rgba(255,82,24,0)')
+      c.fillStyle = glow
+      c.fillRect(-64, -64, 128, 128)
+      c.restore()
+      const edge = c.createLinearGradient(-64, 0, 64, 0)
+      edge.addColorStop(0, 'rgba(217,98,28,0)')
+      edge.addColorStop(0.3, '#ffc780')
+      edge.addColorStop(0.5, 'white')
+      edge.addColorStop(0.7, '#ffc780')
+      edge.addColorStop(1, 'rgba(217,98,28,0)')
+      c.fillStyle = edge
+      c.beginPath()
+      c.moveTo(-64, 0)
+      c.quadraticCurveTo(-21, -2, 0, -6)
+      c.quadraticCurveTo(19, -2, 64, 0)
+      c.quadraticCurveTo(20, 2, 0, 5)
+      c.quadraticCurveTo(-20, 2, -64, 0)
+      c.fill()
+    })
+    seamTexture.colorSpace = T.SRGBColorSpace
+    this.cutSeams = Array.from({ length: 5 }, (_, index) => {
+      const axis = V()
+      const sprite = new T.Sprite(
+        new T.SpriteMaterial({
+          map: seamTexture,
+          color: new T.Color(2.8, 1.6, 0.82),
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      )
+      sprite.name = 'wind-slash-seam-' + index
+      sprite.visible = false
+      sprite.renderOrder = 6
+      sprite.onBeforeRender = (_, __, camera) => {
+        scratch.copy(axis).transformDirection(camera.matrixWorldInverse)
+        sprite.material.rotation = Math.atan2(scratch.y, scratch.x)
+      }
+      scene.add(sprite)
+      return { sprite, axis, time: 0 }
+    })
     this.halo = new T.LineLoop(
       new T.BufferGeometry().setFromPoints(
         Array.from({ length: 84 }, (_, i) => {
@@ -336,7 +387,7 @@ export class Effects {
         max: life,
         size: 0.034 + Math.random() * 0.025,
         color:
-          stage === 3 || (stage === 2 && i === 1)
+          stage >= 3 || (stage === 2 && i === 1)
             ? new T.Color(3.5, 1.7, 0.45)
             : new T.Color(0.84, 2.5, 2.65),
       })
@@ -348,6 +399,7 @@ export class Effects {
     after: T.Vector3,
     stage: number,
     lethal: boolean,
+    execute: boolean,
   ) {
     tangent.subVectors(after, before)
     if (tangent.lengthSq() < 1e-7) tangent.set(1, 0, 0)
@@ -355,28 +407,35 @@ export class Effects {
     lift.crossVectors(tangent, up)
     if (lift.lengthSq() < 0.001) lift.set(1, 0, 0)
     lift.normalize()
-    const count = lethal || stage >= 2 ? 22 : 13
+    const windSlash = stage === WIND_SLASH_STAGE
+    const count = execute ? 38 : lethal || stage >= 2 ? 22 : 13
     for (let i = 0; i < count; i++) {
-      const life = 0.12 + Math.random() * 0.2,
-        speed = 2.2 + Math.random() * 5.1
+      const life = 0.12 + Math.random() * (execute ? 0.34 : 0.2),
+        speed = (2.2 + Math.random() * 5.1) * (windSlash ? 1.42 : 1)
       const velocity = tangent
         .clone()
         .multiplyScalar(speed * (i % 5 === 0 ? -0.54 : 1))
-        .addScaledVector(lift, (Math.random() - 0.5) * 3.4)
-        .addScaledVector(up, 0.65 + Math.random() * 3)
+        .addScaledVector(lift, (Math.random() - 0.5) * (windSlash ? 2.05 : 3.4))
+        .addScaledVector(up, 0.65 + Math.random() * (windSlash ? 1.3 : 3))
       this.particles.push({
         p: point.clone(),
         v: velocity,
         t: life,
         max: life,
-        size: 0.043 + Math.random() * 0.069,
+        size: 0.043 + Math.random() * (execute ? 0.083 : 0.069),
         color:
-          stage === 3 || i % 4 === 0
+          stage >= 3 || i % 4 === 0
             ? new T.Color(3.6, 1.64, 0.38)
             : new T.Color(1.78, 2.15 + Math.random(), 2.85),
       })
     }
-    this.glint(point, stage === 3)
+    this.glint(point, stage >= 3)
+    if (execute) {
+      const seam = this.cutSeams.reduce((a, b) => a.time <= b.time ? a : b)
+      seam.time = seamDuration
+      seam.axis.copy(tangent)
+      seam.sprite.position.copy(point).lerp(this.player, 0.06)
+    }
   }
   clash(p: T.Vector3, yaw: number) {
     this.ringTime = 0.3
@@ -413,9 +472,18 @@ export class Effects {
   }
   resetField() {
     this.haloTime = this.shineTime = this.ringTime = 0
+    for (const seam of this.cutSeams) seam.time = 0
     this.update(0)
   }
   update(dt: number) {
+    for (const seam of this.cutSeams) {
+      seam.time = Math.max(0, seam.time - dt)
+      seam.sprite.visible = seam.time > 0
+      if (!seam.sprite.visible) continue
+      const fade = seam.time / seamDuration
+      seam.sprite.scale.set(2.2 + (1 - fade) * 0.29, 0.65 * fade, 1)
+      seam.sprite.material.opacity = fade * 0.83
+    }
     this.shineTime = Math.max(0, this.shineTime - dt)
     this.highlight.visible = this.shineTime > 0
     if (this.highlight.visible) {

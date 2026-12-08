@@ -3,7 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { Carry } from './carry'
 import { Scabbard, sheathPhases } from './scabbard'
 import { daylight } from '../render/daylight'
-import { clamp, damp, deltaAngle } from '../core/config'
+import { WIND_SLASH_STAGE, clamp, damp, deltaAngle } from '../core/config'
 import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
 export type Pose =
@@ -407,6 +407,13 @@ export class Rig {
           n.ArmL.rotation.x -= m.reach * 0.83
           n.ArmL.rotation.z += m.reach * (-0.4 - 0.35 * m.shoulder.value)
           n.ForeL.rotation.x -= m.reach * (0.63 + 0.32 * m.hip.value)
+        }
+        if (fighting && stage === WIND_SLASH_STAGE) {
+          const drop = smoother((phase - 0.17) / 0.33)
+          const weight = Math.sin(Math.PI * phase)
+          n.Chest.rotation.x += (-0.19 + 0.6 * drop) * weight
+          n.Chest.rotation.z += (-0.28 + 0.62 * drop) * weight
+          n.ArmL.rotation.x -= 0.65 * weight * (1 - drop)
         }
       }
       if (

@@ -11,8 +11,7 @@ let mode = '',
   clock = 0,
   guardAt = -1,
   strikeAt = -1,
-  nextCut = 0,
-  nextLearn = 0
+  nextCut = 0
 let frames = 0,
   shot = 0,
   lastReport = 0,
@@ -34,7 +33,6 @@ const held = new Set<string>(),
   visited = new Set<number>(),
   kills: unknown[] = [],
   cuts: unknown[] = [],
-  claimed: unknown[] = [],
   timings: number[] = []
 const saved = new Set<string>(),
   lastPos = new Vector3(),
@@ -328,15 +326,6 @@ export function beforeTick(g: Run) {
     tap(g, 0)
     nextCut = g.elapsed + 0.115
   }
-  if (
-    g.growth.pending > 0 &&
-    !warning &&
-    g.elapsed >= nextLearn &&
-    !g.sword.active
-  ) {
-    nextLearn = g.elapsed + 1
-    press('KeyE')
-  }
 }
 function capture(f: Film, name: string) {
   if (saved.has(name)) return
@@ -446,22 +435,6 @@ export function afterFrame(
     g.start(77331)
     return
   }
-  if (g.mode === 'reward') {
-    if (
-      !claimed.some(
-        (x: any) =>
-          x.level === g.growth.level && x.pending === g.growth.pending,
-      )
-    )
-      claimed.push({
-        level: g.growth.level,
-        pending: g.growth.pending,
-        cards: g.choices.map((c) => c.id),
-      })
-    release()
-    press('Digit1')
-    return
-  }
   if (g.mode === 'play') {
     if (raw > 0 && g.elapsed > 1) {
       timings.push(raw * 1000)
@@ -535,7 +508,7 @@ export function afterFrame(
     release()
     g.start(g.seed + 1)
     routeId = -1
-    lastMove = nextLearn = nextCut = sideUntil = 0
+    lastMove = nextCut = sideUntil = 0
     guardAt = strikeAt = -1
     return
   }
@@ -559,7 +532,6 @@ export function afterFrame(
       uniqueKills: [...g.defeated],
       kills,
       cuts,
-      claimed,
       visited: [...visited],
       level: g.growth.level,
       xp: g.growth.earned,

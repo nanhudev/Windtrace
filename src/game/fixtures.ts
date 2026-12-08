@@ -1,7 +1,6 @@
 import { Vector3 } from 'three'
 import { Run } from './run'
-import { TUNE } from '../core/config'
-import { upgrades, type Upgrade } from './upgrades'
+import { TUNE, WIND_SLASH_STAGE } from '../core/config'
 import { height } from '../world/terrain'
 import { report } from '../core/capture'
 import { Sound } from './audio'
@@ -18,14 +17,8 @@ export async function mechanics(g: Run) {
     }
     g.enemies.splice(0)
   }
-  const begin = (bonus?: Upgrade) => {
+  const begin = () => {
     g.start(12013)
-    if (bonus) {
-      g.growth.pending = 1
-      g.choices = [upgrades.find((u) => u.id === bonus)!]
-      g.setMode('reward')
-      g.select(bonus)
-    }
     clean()
     g.hero.carry.draw('alert')
     g.hero.carry.advance(1)
@@ -58,6 +51,10 @@ export async function mechanics(g: Run) {
   const rightClick = () => {
     g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 2 }))
     window.dispatchEvent(new PointerEvent('pointerup', { button: 2 }))
+  }
+  const pressE = (repeat = false) => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', repeat }))
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE' }))
   }
   begin()
   sendQ(true)
@@ -102,107 +99,66 @@ export async function mechanics(g: Run) {
       pausedInput,
     },
   )
-  begin('haste')
-  const baseDuration = TUNE.combat.attacks[0].duration
-  strike()
-  let attackTicks = 0
-  do {
-    tick(1)
-    attackTicks++
-  } while (g.sword.stage >= 0 && attackTicks < 80)
-  record('燕返加快实际第一刀', attackTicks / 120 < baseDuration - 0.025, {
-    ticks: attackTicks,
-    baseline: baseDuration,
-  })
-  begin('timing')
-  g.input.guard++
-  tick(1)
-  const upgradedWindow = TUNE.combat.guardWindow + 0.04
-  tick(Math.ceil(upgradedWindow / TUNE.step) - 1)
-  const lastOpenStep = g.sword.guardLeft
-  tick(2)
-  record(
-    '听风延长并关闭防反窗口',
-    g.sword.window === upgradedWindow && lastOpenStep > 0 && g.sword.guardLeft === 0,
-    { window: g.sword.window, lastOpenStep, expired: g.sword.guardLeft },
-  )
-  for (const [bonus, x, expected] of [
-    ['ring', 2.98, 38],
-    ['chain', 4.82, 43],
+  for (const [kind, fraction, shouldExecute] of [
+    ['roamer', 0.19, true],
+    ['roamer', 0.2, false],
+    ['beast', 0.19, true],
+    ['guardian', 0.09, true],
+    ['guardian', 0.1, false],
+    ['duelist', 0.07, false],
   ] as const) {
-    begin(bonus)
-    place(0, 3.47)
-    const other = place(x, 3.49)
+    begin()
+    const enemy = g.spawn(kind, 0, 3.42)
+    enemy.hp = enemy.spec.hp * fraction
+    enemy.enter('broken', 30)
+    const rear = place(0, 7.2)
+    const far = place(0, -2)
     g.sword.parry()
-    strike()
-    tick(63)
+    g.slow = TUNE.combat.slowDuration
+    pressE(true)
+    tick(1)
+    const heldDidNothing = g.sword.stage < 0
+    pressE()
+    tick(1)
+    const started = g.sword.stage === WIND_SLASH_STAGE
+    pressE()
+    tick(110)
+    const executed = g.events.some((event) => event.name === 'execute' && event.id === enemy.id)
+    const severed = g.events.some((event) => event.name === 'sever' && event.id === enemy.id)
+    const hits = g.events.filter((event) => event.name === 'hit' && event.id === enemy.id).length
+    const activations = g.events.filter((event) => event.name === 'wind-slash').length
     record(
-      bonus === 'ring'
-        ? '断浪命中刀路以外的邻敌'
-        : '连星跳向超出近战范围的敌人',
-      other.hp === 200 - expected,
-      { neighborDamage: 200 - other.hp, offset: x },
-    )
-    begin(bonus)
-    place(0, 3.47)
-    const lethal = place(x, 3.49, 10)
-    g.sword.parry()
-    strike()
-    tick(63)
-    record(
-      bonus === 'ring' ? '断浪终结时切开目标' : '连星终结时切开目标',
-      g.kills === 1 && g.growth.earned === 30 &&
-        g.events.some((e) => e.name === 'sever' && e.id === lethal.id),
-      { kills: g.kills, xp: g.growth.earned, hp: lethal.hp },
+      '斜斩命中与斩杀边界 ' + kind + ' ' + Math.round(fraction * 100) + '%',
+      heldDidNothing && started && hits === 1 && activations === 1 &&
+        executed === shouldExecute && (!shouldExecute || (enemy.hp === 0 && severed)) &&
+        rear.hp === 200 && far.hp === 200,
+      { hp: enemy.hp, executed, severed, hits, activations, heldDidNothing, started, rear: rear.hp, far: far.hp },
     )
   }
-  begin('heal')
-  g.hp = 52
-  place(0, 3.42, 5)
-  strike()
-  tick(67)
-  record('归息在击杀时回血', g.hp === 60, { hp: g.hp, kills: g.kills })
-  begin('wave')
-  const far = place(0, -2)
-  const lethalWave = place(0.65, -2.3, 25)
-  strike()
-  tick(144, () => {
-    if (g.sword.stage >= 0 && g.sword.stage < 2 && g.sword.phase > 0.5) strike()
-  })
-  record('飞白第三刀剑气击中远敌', far.hp === 175, {
-    damage: 200 - far.hp,
-    metersFromStart: 7,
-  })
-  record(
-    '飞白终结时也会沿刀气方向切开',
-    g.kills === 1 && g.growth.earned === 25 &&
-      g.events.some((e) => e.name === 'sever' && e.id === lethalWave.id),
-    { hp: lethalWave.hp, cuts: g.events.filter((e) => e.name === 'sever').length },
-  )
-  begin('spirit')
-  const sturdy = place(0, 3.4, 250)
-  g.streak = 2
+  begin()
+  const left = place(-0.86, 3.45, 5)
+  const right = place(0.86, 3.45, 5)
   g.sword.parry()
-  strike()
-  tick(68)
-  record('鸣鞘消耗两层剑意并加倍反击', sturdy.hp === 126 && g.streak === 0, {
-    damage: 250 - sturdy.hp,
-    streak: g.streak,
-  })
-  begin('stride')
-  g.input.keys.add('KeyW')
-  tick(123)
-  g.input.keys.delete('KeyW')
-  const charged = g.strideReady
-  const at = g.physics.pos.clone()
-  const target = place(at.x, at.z - 1.65)
-  strike()
-  tick(67)
-  record('逐风在七米高速移动后强化首刀', charged && target.hp === 162, {
-    charged,
-    damage: 200 - target.hp,
-    distance: 5 - at.z,
-  })
+  g.slow = TUNE.combat.slowDuration
+  pressE()
+  tick(110)
+  record(
+    '同一记斜斩沿刀路处决两个低血量目标',
+    left.hp === 0 && right.hp === 0 && g.hits === 2 && g.kills === 2,
+    { left: left.hp, right: right.hp, hits: g.hits, kills: g.kills },
+  )
+  begin()
+  pressE()
+  tick(1)
+  const idle = g.sword.stage < 0
+  g.sword.parry()
+  g.slow = TUNE.combat.filmSlowThreshold
+  pressE()
+  tick(1)
+  record('褪色结束或未弹反时按 E 不出刀',
+    idle && g.sword.canCounter && g.sword.stage < 0,
+    { idle, canCounter: g.sword.canCounter, stage: g.sword.stage },
+  )
   begin()
   const behind = place(0, 7.2)
   strike()

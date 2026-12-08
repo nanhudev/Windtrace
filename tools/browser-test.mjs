@@ -37,7 +37,7 @@ try {
   assert.equal(run.result, 'won')
   assert.equal(new Set(run.uniqueKills).size, run.spawned)
   assert.equal(run.visited.length, 6)
-  assert.equal(run.claimed.length, 4)
+  assert.equal(run.level, 5)
   assert.ok(run.parries > 0 && run.counters > 0 && run.cuts.length > 0)
   assert.ok(run.cuts.every((c) => c.caps > 0 && c.shapes.every((n) => n > 0)))
   console.log(

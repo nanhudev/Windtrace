@@ -1,3 +1,4 @@
+export const WIND_SLASH_STAGE = 4
 export const TUNE = {
   step: 1 / 120,
   maxFrame: 0.1,
@@ -27,7 +28,7 @@ export const TUNE = {
     guardWindow: 0.21,
     cueAdvance: 0.06,
     guardRecovery: 0.48,
-    hitstop: [0.03, 0.036, 0.048, 0.054],
+    hitstop: [0.03, 0.036, 0.048, 0.054, 0.065],
     parryStop: 0.075,
     slow: 0.27,
     slowDuration: 0.78,
@@ -40,6 +41,7 @@ export const TUNE = {
     riposteEndRelease: 0.12,
     filmFadeIn: 31,
     filmFadeOut: 12,
+    filmSlowThreshold: 0.02,
     cameraPush: 0.24,
     cameraShoulder: 0.12,
     cameraFovPulse: 2,
@@ -73,6 +75,15 @@ export const TUNE = {
       },
     ],
     counter: { duration: 0.35, open: 0.1, close: 0.76, damage: 62 },
+    windSlash: {
+      duration: 0.53,
+      open: 0.18,
+      close: 0.70,
+      reach: 1.38,
+      hitDamageRatio: { normal: 0.18, elite: 0.08, boss: 0.08 },
+      executeRatio: { normal: 0.2, elite: 0.1, boss: 0 },
+      executeStop: 0.092,
+    },
   },
   carry: {
     attackDraw: 0.09,

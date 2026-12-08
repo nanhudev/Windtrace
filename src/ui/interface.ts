@@ -9,7 +9,7 @@ const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 领悟</span>`
+const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 弹反斜斩</span>`
 type Settings = {
   sensitivity: number
   distance: number
@@ -73,9 +73,6 @@ export class Interface {
         this.game.title()
         this.settings = false
         this.render()
-      } else if (op === 'pick') {
-        const card = this.game.choices[Number(el.dataset.n)]
-        if (card) this.game.select(card.id)
       }
     })
     this.host.addEventListener('input', (ev) => {
@@ -92,8 +89,6 @@ export class Interface {
       if (e.code === 'Escape' && this.settings) {
         this.settings = false
         this.render()
-      } else if (e.code === 'Escape' && this.game.mode === 'reward') {
-        this.game.setMode('play')
       } else if (
         e.code === 'Escape' &&
         this.game.mode === 'pause' &&
@@ -101,13 +96,6 @@ export class Interface {
         !e.defaultPrevented
       )
         this.game.resume()
-      if (
-        this.game.mode === 'reward' &&
-        ['Digit1', 'Digit2', 'Digit3'].includes(e.code)
-      ) {
-        const c = this.game.choices[+e.code.slice(-1) - 1]
-        if (c) this.game.select(c.id)
-      }
     })
     this.game.changed = () => this.render()
     this.game.input.onPause = () => this.game.pause()
@@ -222,32 +210,6 @@ export class Interface {
         '<p class="overline">PAUSED</p><h2>风声暂歇</h2><div class="stack"><button class="action" data-action="resume">继续挑战 ' +
         arrow +
         '</button><button class="ghost" data-action="settings">设置</button><button class="ghost" data-action="title">回到标题</button></div>'
-    if (m === 'reward') {
-      const cards = g.choices
-        .map(
-          (c, j) =>
-            '<button class="card" data-action="pick" data-n="' +
-            j +
-            '"><span class="glyph">' +
-            c.sign +
-            '</span><small>' +
-            c.en +
-            '</small><strong>' +
-            c.name +
-            '</strong><p>' +
-            c.text +
-            '</p><span class="pick">选择 <kbd>' +
-            (j + 1) +
-            '</kbd></span></button>',
-        )
-        .join('')
-      body =
-        '<p class="overline">WAYFARER’S GIFT</p><h2>择一式，继续前行</h2><p class="caption">风息等级 ' +
-        g.growth.level +
-        '　·　按 Esc 可稍后领悟。</p><div class="cards">' +
-        cards +
-        '</div>'
-    }
     if (m === 'won' || m === 'lost') {
       const won = m === 'won',
         heading = g.practice
@@ -293,11 +255,7 @@ export class Interface {
         '</button><button class="ghost" data-action="title">回到标题</button></div>'
     }
     this.host.innerHTML =
-      '<div class="scrim"></div><section class="box ' +
-      (m === 'reward' ? 'wide' : '') +
-      '">' +
-      body +
-      '</section>'
+      '<div class="scrim"></div><section class="box">' + body + '</section>'
   }
   update(dt: number) {
     const g = this.game
@@ -307,19 +265,18 @@ export class Interface {
     this.hudTime = 0.07
     if (g.mode === 'play') {
       const alive = g.enemies.filter((e) => e.state !== 'dead'),
-        elite = alive.find((e) => e.kind === 'duelist' && e.alert),
+        boss = alive.find((e) => e.spec.rank === 'boss' && e.alert),
         msg =
-          g.guardFX > 0.05
-            ? '<strong class="counter-text">精准防反</strong><span>左键反击</span>'
-            : g.practice
-              ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
-              : g.growth.pending
-                ? '<span>风息圆满　<kbd>E</kbd> / <kbd>Tab</kbd> 领悟一式</span>'
+          g.sword.canCounter
+            ? '<strong class="counter-text">精准防反</strong><span><kbd>左键</kbd> 反击</span>' +
+              (g.canWindSlash ? '<span><kbd>E</kbd> 大斜斩</span>' : '')
+            : g.executeNotice > 0
+              ? '<strong class="counter-text execution-text">斩杀</strong>'
+              : g.practice
+                ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
                 : g.kills === 0 && g.elapsed < 8
                   ? `<span><kbd>左键</kbd> 连斩　 ${guardKeys} 精准防反</span>`
-                  : g.strideReady
-                    ? '<span>逐风已就绪</span>'
-                    : ''
+                  : ''
       const html =
         '<div class="health"><div class="crest">' +
         sigil +
@@ -347,9 +304,9 @@ export class Interface {
         '</strong><span>残敌 ' +
         g.remaining +
         '</span></div>' +
-        (elite
+        (boss
           ? '<div class="elite"><span>草原剑士</span><div class="bar"><i style="width:' +
-            (100 * elite.hp) / elite.spec.hp +
+            (100 * boss.hp) / boss.spec.hp +
             '%"></i></div></div>'
           : '') +
         '<div class="hint">' +

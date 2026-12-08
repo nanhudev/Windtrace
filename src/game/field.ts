@@ -78,10 +78,9 @@ export class Growth {
   level = 1
   xp = 0
   earned = 0
-  pending = 0
   reset() {
     this.level = 1
-    this.xp = this.earned = this.pending = 0
+    this.xp = this.earned = 0
   }
   get next() {
     return thresholds[this.level - 1] ?? 0
@@ -94,7 +93,6 @@ export class Growth {
     while (this.next && this.xp >= this.next) {
       this.xp -= this.next
       this.level++
-      this.pending++
       levels++
     }
     return { value, levels }

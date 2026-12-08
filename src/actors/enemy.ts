@@ -9,6 +9,7 @@ export type EnemyKind = Exclude<Kind, 'traveler'>
 export const foes = {
   roamer: {
     name: '草原游荡者',
+    rank: 'normal',
     hp: 52,
     speed: 3.7,
     reach: 1.65,
@@ -21,6 +22,7 @@ export const foes = {
   },
   beast: {
     name: '疾风兽',
+    rank: 'normal',
     hp: 44,
     speed: 5.6,
     reach: 4.1,
@@ -33,6 +35,7 @@ export const foes = {
   },
   guardian: {
     name: '石甲守卫',
+    rank: 'elite',
     hp: 121,
     speed: 2.85,
     reach: 2.55,
@@ -45,6 +48,7 @@ export const foes = {
   },
   duelist: {
     name: '草原剑士',
+    rank: 'boss',
     hp: 212,
     speed: 4.55,
     reach: 1.95,
@@ -56,6 +60,7 @@ export const foes = {
     damage: 18,
   },
 } as const
+export type EnemyRank = (typeof foes)[EnemyKind]['rank']
 export type State =
   | 'idle'
   | 'patrol'

@@ -1,5 +1,15 @@
 import { Triangle, Vector3 } from 'three'
-import { TUNE, clamp } from '../core/config'
+import type { EnemyRank } from '../actors/enemy'
+import { TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
+
+export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
+  const spec = TUNE.combat.windSlash
+  const execute = hp > 0 && hp < maxHp * spec.executeRatio[rank]
+  return {
+    execute,
+    damage: execute ? Math.ceil(hp) : maxHp * spec.hitDamageRatio[rank],
+  }
+}
 const tri = new Triangle(),
   nearest = new Vector3(),
   probe = new Vector3(),
@@ -60,8 +70,7 @@ export class Sword {
   lastStage = -1
   seq = 0
   seen = new Set<number>()
-  speed = 1
-  window: number = TUNE.combat.guardWindow
+  readonly window = TUNE.combat.guardWindow
   started = false
   reset() {
     Object.assign(this, {
@@ -75,12 +84,12 @@ export class Sword {
       comboGrace: 0,
       lastStage: -1,
       seq: 0,
-      speed: 1,
-      window: TUNE.combat.guardWindow,
+      started: false,
     })
     this.seen.clear()
   }
   get spec() {
+    if (this.stage === WIND_SLASH_STAGE) return TUNE.combat.windSlash
     return this.stage === 3
       ? TUNE.combat.counter
       : TUNE.combat.attacks[Math.max(0, this.stage) as 0 | 1 | 2]
@@ -95,14 +104,18 @@ export class Sword {
       this.phase <= this.spec.close
     )
   }
-  get damage() {
-    return this.spec.damage
+  get canCounter() {
+    return this.stage < 0 && this.counterLeft > 0 && this.stun === 0
   }
   get drive() {
-    return this.stage < 0
-      ? 0
-      : Math.sin(Math.PI * clamp(this.phase, 0, 1)) *
-          (this.stage === 3 ? 9 : this.stage === 2 ? 3.5 : 3.9)
+    if (this.stage < 0) return 0
+    const phase = clamp(this.phase, 0, 1)
+    if (this.stage === WIND_SLASH_STAGE) {
+      // Plant during the lift, then drive through the downward stroke.
+      return Math.sin(Math.PI * clamp((phase - 0.12) / 0.62, 0, 1)) * 6.5
+    }
+    return Math.sin(Math.PI * phase) *
+      (this.stage === 3 ? 9 : this.stage === 2 ? 3.5 : 3.9)
   }
   cut(s: number) {
     this.stage = s
@@ -113,7 +126,8 @@ export class Sword {
     this.started = true
     this.guardLeft = 0
   }
-  tick(real: number, actorDt: number, strike: boolean, guard: boolean) {
+  tick(real: number, actorDt: number, strike: boolean, guard: boolean, windSlash = false) {
+    const startWindSlash = windSlash && this.canCounter
     this.started = false
     this.buffer = Math.max(0, this.buffer - real)
     this.guardLeft = Math.max(0, this.guardLeft - real)
@@ -121,6 +135,11 @@ export class Sword {
     this.stun = Math.max(0, this.stun - actorDt)
     this.counterLeft = Math.max(0, this.counterLeft - real)
     this.comboGrace = Math.max(0, this.comboGrace - real)
+    if (startWindSlash) {
+      this.counterLeft = 0
+      this.cut(WIND_SLASH_STAGE)
+      return
+    }
     if (strike) this.buffer = TUNE.combat.inputBuffer
     if (
       guard &&
@@ -137,7 +156,7 @@ export class Sword {
       this.buffer = 0
     }
     if (this.stage >= 0) {
-      this.time += actorDt * this.speed
+      this.time += actorDt
       const p = this.phase
       if (
         this.stage < 2 &&

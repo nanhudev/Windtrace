@@ -118,6 +118,17 @@ export class Sound {
     )
     this.tone(235 + stage * 21, 58, 0.09, 0.14, 'triangle')
   }
+  windSlash() {
+    this.air(820, 4600, 0.16, 0.52, 0.72)
+    this.air(2200, 690, 0.23, 0.24, 1.1)
+    this.tone(186, 50, 0.17, 0.27, 'triangle')
+  }
+  windSlashExecute() {
+    this.air(3300, 460, 0.13, 0.47)
+    this.tone(115, 38, 0.24, 0.58)
+    this.tone(1470, 1430, 0.26, 0.21, 'sine', 0.015)
+    this.tone(2180, 2090, 0.18, 0.12, 'sine', 0.026)
+  }
   metal(beat: 'draw' | 'slide' | 'seat' | 'flick') {
     if (beat === 'draw') {
       this.air(2400, 6700, 0.13, 0.18, 1.8)
@@ -192,11 +203,6 @@ export class Sound {
   hurt() {
     this.tone(141, 45, 0.25, 0.5, 'triangle')
     this.air(1100, 250, 0.16, 0.33)
-  }
-  choose() {
-    ;[440, 660, 880].forEach((f, i) =>
-      this.tone(f, f * 0.997, 0.4, 0.12, 'sine', i * 0.055),
-    )
   }
   cinema(amount: number) {
     if (this.ctx && this.bus) {

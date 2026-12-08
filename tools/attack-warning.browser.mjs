@@ -15,21 +15,19 @@ const nextFrame = async () => {
   await page.waitForFunction(() => window.warningCheck.frame !== null)
   return page.evaluate(() => window.warningCheck.frame)
 }
-const saveFrame = (stage, data) =>
-  writeFile('QA/attack-warning-' + stage + '.png', Buffer.from(data.split(',')[1], 'base64'))
+const saveFrame = (stage, data) => {
+  const name = stage.startsWith('wind-slash-') ? stage : 'attack-warning-' + stage
+  return writeFile('QA/' + name + '.png', Buffer.from(data.split(',')[1], 'base64'))
+}
 
 async function capture(stage) {
   await waitForStage(stage)
   const withCue = await nextFrame()
   await saveFrame(stage, withCue)
-  const point = await page.evaluate(() => {
-    const check = window.warningCheck
-    check.marker.visible = false
-    check.frame = null
-    check.renderNext = true
-    return check.point
-  })
-  const withoutCue = await nextFrame()
+  const { point, withoutCue } = await page.evaluate(() => ({
+    point: window.warningCheck.point,
+    withoutCue: window.warningCheck.hiddenFrame,
+  }))
   const changed = await page.evaluate(async ({ withCue, withoutCue, point }) => {
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
@@ -40,7 +38,9 @@ async function capture(stage) {
       canvas.height = image.height
       ctx.drawImage(image, 0, 0)
       image.close()
-      return ctx.getImageData(Math.round(point.x) - 40, Math.round(point.y) - 40, 80, 80).data
+      return point
+        ? ctx.getImageData(Math.round(point.x) - 40, Math.round(point.y) - 40, 80, 80).data
+        : ctx.getImageData(0, 0, canvas.width, canvas.height).data
     }
     const shown = await pixels(withCue)
     const hidden = await pixels(withoutCue)
@@ -65,9 +65,10 @@ try {
   const practice = page.getByRole('button', { name: /防反试炼/ })
   await practice.waitFor()
   await page.evaluate(async () => {
-    const [{ Run }, { Film }] = await Promise.all([
+    const [{ Run }, { Film }, { WIND_SLASH_STAGE }] = await Promise.all([
       import('/src/game/run.ts'),
       import('/src/render/film.ts'),
+      import('/src/core/config.ts'),
     ])
     const tick = Run.prototype.tick
     const render = Film.prototype.render
@@ -80,19 +81,28 @@ try {
       if (!check.renderNext) return
       check.renderNext = false
       render.apply(this, args)
-      if (check.marker?.visible && check.hold !== 'parry') {
+      if (check.marker?.isSprite && check.hold !== 'parry') {
         const p = check.marker.position.clone().project(args[1])
         check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
-      }
+      } else check.point = null
       check.frame = this.canvas.toDataURL('image/png')
+      if (check.marker) {
+        check.marker.visible = false
+        try {
+          render.apply(this, args)
+          check.hiddenFrame = this.canvas.toDataURL('image/png')
+        } finally {
+          check.marker.visible = true
+        }
+      }
     }
     function hold(stage, next, marker, tip) {
       check.hold = stage
       check.next = next
       check.frame = null
       check.renderNext = stage !== 'press'
-      if (marker) {
-        check.marker = marker
+      check.marker = marker
+      if (marker && tip) {
         check.anchorError[stage] = marker.position.distanceTo(tip)
       }
     }
@@ -119,8 +129,25 @@ try {
           check.window = this.sword.window
           check.hp = this.hp
           check.cueDismissed = !marker?.visible
-          hold('parry', 'done')
+          // Set the target below the execution threshold while exercising the real input path.
+          enemy.hp = 10
+          hold('parry', 'execute')
         }
+      } else if (check.next === 'execute' && this.executeNotice > 0) {
+        const seam = this.scene.children.find((node) => node.visible && node.name.startsWith('wind-slash-seam-'))
+        check.execution = {
+          stage: this.sword.stage,
+          expectedStage: WIND_SLASH_STAGE,
+          enemyHp: enemy.hp,
+          elapsed: this.elapsed,
+          slow: this.slow,
+          film: this.film,
+        }
+        if (seam) hold('wind-slash-seam', 'trail', seam)
+      } else if (check.next === 'trail' &&
+        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.54
+      ) {
+        hold('wind-slash-trail', 'done', this.effects.trails.mesh)
       }
     }
   })
@@ -157,6 +184,20 @@ try {
     chargePixels, flashPixels, hp: details.hp, cueDismissed: details.cueDismissed,
     anchorError: details.anchorError,
   }))
+
+  await page.getByText('大斜斩').waitFor()
+  await page.keyboard.press('e')
+  await resume()
+  const seamPixels = await capture('wind-slash-seam')
+  await page.getByText('斩杀', { exact: true }).waitFor()
+  await resume()
+  const trailPixels = await capture('wind-slash-trail')
+  assert.ok(trailPixels >= 250, 'The diagonal ribbon must read against desaturated scenery')
+  const execution = await page.evaluate(() => window.warningCheck.execution)
+  assert.equal(execution.stage, execution.expectedStage)
+  assert.equal(execution.enemyHp, 0)
+  assert.ok(execution.slow > 0 && execution.film > 0.7)
+  console.log(JSON.stringify({ seamPixels, trailPixels, execution }))
 
   for (const [mode, receipt] of [['mechanics', 'V02-combat'], ['systems', 'V02-systems']]) {
     const response = page.waitForResponse(

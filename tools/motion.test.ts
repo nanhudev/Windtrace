@@ -2,13 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Vector3 } from 'three'
-import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
+import { Spring, SwordMotion, strikePose, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
-import { TUNE } from '../src/core/config'
+import { TUNE, WIND_SLASH_STAGE } from '../src/core/config'
 
 test('each strike loads, accelerates through contact, overshoots and returns', () => {
-  for (let stage = 0; stage < 4; stage++) {
-    const clip = stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
+  const clips = [...TUNE.combat.attacks, TUNE.combat.counter, TUNE.combat.windSlash]
+  for (const [stage, clip] of clips.entries()) {
     const sample = Array.from({ length: 101 }, (_, i) =>
       strikeTravel(stage, i / 100),
     )
@@ -19,6 +19,14 @@ test('each strike loads, accelerates through contact, overshoots and returns', (
     assert.ok(Math.max(...sample) > 1.035 && sample[100] < 1)
     assert.ok(sample.indexOf(Math.max(...sample)) >= clip.close * 100 - 1)
   }
+})
+
+test('wind slash crosses the body from above the shoulder to below the hip', () => {
+  const stage = WIND_SLASH_STAGE
+  const high = strikePose(stage, strikeTravel(stage, TUNE.combat.windSlash.open))
+  const low = strikePose(stage, strikeTravel(stage, TUNE.combat.windSlash.close))
+  assert.ok(high.a < -1 && high.elevation > 0.8)
+  assert.ok(low.a > 1 && low.elevation < -0.85)
 })
 
 test('recoil conserves velocity through hitstop and settles consistently across frame rates', () => {

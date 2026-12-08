@@ -79,6 +79,23 @@ const strikes: {
       [1, 0.951, 0],
     ],
   },
+  {
+    start: -1.36,
+    arc: 2.92,
+    low: 0.98,
+    lift: -2.12,
+    bow: 0.08,
+    keys: [
+      [0, 0, -0.32],
+      [0.12, -0.048, 0],
+      [0.215, 0.018, 1.68],
+      [0.4, 0.63, 2.95],
+      [0.62, 1.018, 0.54],
+      [0.775, 1.074, 0],
+      [0.935, 0.963, -0.6],
+      [1, 0.941, 0],
+    ],
+  },
 ]
 export function strikeTravel(stage: number, phase: number) {
   const keys = strikes[stage].keys

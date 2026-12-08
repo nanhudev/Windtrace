@@ -44,7 +44,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: attack-warning-frames
-          path: QA/attack-warning-*.png
+          path: |
+            QA/attack-warning-*.png
+            QA/wind-slash-*.png
           retention-days: 7
       - run: cp -R third-party dist/licenses
       - name: Package playable site

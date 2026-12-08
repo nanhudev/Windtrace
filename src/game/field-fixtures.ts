@@ -321,24 +321,15 @@ export async function fieldChecks(g: Run) {
   other.camp = -1
   other.enter('broken', 10)
   g.physics.reset(0, 5)
+  g.hp = 52
   tap(0)
   tick(70)
-  const stayed = g.mode === 'play' && g.growth.pending === 1
-  key('Tab')
-  const options = g.choices.map((c) => c.id)
-  key('Escape')
   key('KeyE')
-  const same =
-    JSON.stringify(options) === JSON.stringify(g.choices.map((c) => c.id))
-  key('Digit1')
+  tick(1)
   expect(
-    '升级在战斗中排队，重新开启保留原牌',
-    stayed &&
-      same &&
-      g.mode === 'play' &&
-      g.owned.size === 1 &&
-      g.growth.pending === 0,
-    { level: g.growth.level, options, same },
+    '升级直接回血，战斗继续',
+    g.mode === 'play' && g.growth.level === 2 && g.hp === 64 && g.sword.stage < 0,
+    { level: g.growth.level, hp: g.hp, mode: g.mode, stage: g.sword.stage },
   )
   const combos = []
   for (const stage of [1, 2]) {
@@ -383,8 +374,7 @@ export async function fieldChecks(g: Run) {
     '新挑战恢复固定名册并归零成长',
     g.remaining === 13 &&
       g.growth.level === 1 &&
-      g.growth.pending === 0 &&
-      g.owned.size === 0 &&
+      g.growth.earned === 0 &&
       g.fragments.pieces.length === 0,
     { remaining: g.remaining, level: g.growth.level },
   )

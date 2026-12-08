@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
-import { Sword, swordContact } from '../src/game/combat'
-import { TUNE } from '../src/core/config'
+import { Sword, swordContact, windSlashHit } from '../src/game/combat'
+import { TUNE, WIND_SLASH_STAGE } from '../src/core/config'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
 }
@@ -36,6 +36,32 @@ test('counter consumes its opening, even during a frozen actor frame', () => {
   s.tick(0.008, 0, true, false)
   assert.equal(s.stage, 3)
   assert.equal(s.counterLeft, 0)
+})
+test('wind slash spends the parry opening once and can start during hitstop', () => {
+  const s = new Sword()
+  s.tick(TUNE.step, TUNE.step, false, false, true)
+  assert.equal(s.stage, -1)
+  s.parry()
+  s.tick(TUNE.step, 0, true, false, true)
+  assert.equal(s.stage, WIND_SLASH_STAGE)
+  assert.equal(s.time, 0)
+  assert.equal(s.counterLeft, 0)
+  assert.equal(s.buffer, 0)
+  tick(s, 100)
+  s.tick(TUNE.step, TUNE.step, false, false, true)
+  assert.equal(s.stage, -1)
+  assert.equal(s.seq, 1)
+})
+test('execution uses strict pre-hit thresholds and ignores boss health', () => {
+  const maxHp = 100
+  for (const [rank, threshold] of [['normal', 20], ['elite', 10]] as const) {
+    const below = windSlashHit(threshold - 0.1, maxHp, rank)
+    assert.ok(below.execute && below.damage >= threshold - 0.1)
+    const at = windSlashHit(threshold, maxHp, rank)
+    assert.ok(!at.execute && at.damage < threshold)
+    assert.equal(windSlashHit(0, maxHp, rank).execute, false)
+  }
+  assert.equal(windSlashHit(1, maxHp, 'boss').execute, false)
 })
 test('same attack retains per-target hit history, chaining clears it', () => {
   const s = new Sword()

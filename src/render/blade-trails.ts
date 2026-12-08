@@ -1,6 +1,7 @@
 import * as T from 'three'
+import { WIND_SLASH_STAGE } from '../core/config'
 
-const lifetimes = [0.143, 0.167, 0.225, 0.192] as const
+const lifetimes = [0.143, 0.167, 0.225, 0.192, 0.31] as const
 const capacity = 160
 const radial = [0, 1, 1, 0, 1, 0]
 const current = [false, false, true, false, true, true]
@@ -23,10 +24,31 @@ float line(float r, float center, float width) {
   float aa = max(fwidth(r)*0.8, 0.0014);
   return 1.0 - smoothstep(width, width+aa, abs(r-center));
 }
+vec4 windSlash(float r, float flow, float age) {
+  float end = 0.972 - 0.063*age;
+  float fade = (1.0-smoothstep(0.14,1.0,age)) * smoothstep(0.025,0.65,flow);
+  float wave = sin(flow*5.1-12.0*r);
+  float body = smoothstep(0.25+0.08*wave,0.71,r) * (1.0-smoothstep(end-0.022,end+0.006,r));
+  float rim = line(r,end-0.017,0.012);
+  float halo = line(r,end-0.040,0.039);
+  float ember = line(r,end-0.102-0.018*sin(5.0*flow),0.009);
+  float thread = line(r,end-0.242-0.065*sin(2.7*flow),0.007) * smoothstep(-0.5,0.7,wave);
+  float shear = smoothstep(-0.6,0.75,sin(flow*14.0+42.0*r+wave));
+  vec3 color = mix(vec3(0.07,0.065,0.08),vec3(1.75,0.72,0.24),body*(0.46+0.30*shear));
+  color = mix(color,vec3(3.8,1.55,0.36),max(halo*0.72,ember));
+  color = mix(color,vec3(3.7,3.35,2.6),max(rim,thread*0.72));
+  float alpha = max(body*(0.23+0.13*shear),max(halo*0.37,max(rim,thread*0.82)));
+  return vec4(color,alpha*fade);
+}
 void main() {
   float age = clamp((now-blade.y)/blade.z, 0.0, 1.0);
   if(age >= 1.0) discard;
   float r=blade.x, flow=blade.w, style=strokeStyle;
+  if(style > ${(WIND_SLASH_STAGE - 0.5).toFixed(1)}) {
+    gl_FragColor = windSlash(r,flow,age);
+    if(gl_FragColor.a < 0.012) discard;
+    return;
+  }
   float spin = 1.0-step(0.45, abs(style-2.0));
   float gold = step(2.5, style);
   float diagonal = 1.0-step(0.45, abs(style-1.0));
