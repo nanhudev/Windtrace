@@ -217,6 +217,7 @@ test('the skinned strips clear the posed body, real saya geometry and each other
   assert.ok(capeGap >= -.00001 && scarfGap >= -.00001 && maxSeamDistance < .00001 &&
     sayaGap > .010 && freeCapeGap > .010 && freeSilkGap > .010,
     JSON.stringify({ body:capeGap, saya:sayaGap, scarf:scarfGap, maxSeamDistance, freeCapeGap, freeSilkGap }))
+  assert.ok(maxYokeDepth < .06, 'the shoulder gusset may not inflate into a shelf')
   assert.ok(Number.isFinite(sayaGap))
   assert.ok(displacement > .10)
   t.diagnostic(JSON.stringify({ checkedOverlaps:overlaps, body:capeGap, saya:sayaGap, scarf:scarfGap, displacement, maxSeamDistance, maxYokeDepth, freeCapeGap, freeSilkGap }))
@@ -268,6 +269,7 @@ test('the diagonal back carry keeps the shoulder yoke attached on the map explor
   }
   fabric.dispose()
   assert.ok(clearance > .014 && Number.isFinite(clearance) && distance < .00001)
+  assert.ok(maxYokeDepth < .115, 'keep the upper yoke compact over the diagonal back carry')
   assert.ok(signedBody >= -.00001 && signedSilk >= -.00001, JSON.stringify({signedBody,signedSilk}))
   t.diagnostic(JSON.stringify({backCarrySheath:clearance,maxSeamDistance:distance,maxYokeDepth,signedBody,signedSilk}))
 })
