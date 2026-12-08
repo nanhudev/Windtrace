@@ -224,7 +224,7 @@ export class Run {
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)
-    if (camp >= 0) e.station(camp, patrol)
+    if (camp >= 0) e.station(camp, patrol, this.physics.pos)
     else e.rig.carry.draw('alert')
     return e
   }
@@ -464,6 +464,7 @@ export class Run {
       this.parries++
       this.stop = TUNE.combat.parryStop
       this.slow = TUNE.combat.slowDuration
+      this.film = Math.max(this.film, .92)
       this.pulse = 1
       this.guardFX = TUNE.combat.counterGrace
       mid.copy(contact)

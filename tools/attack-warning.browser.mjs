@@ -126,6 +126,7 @@ try {
         if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
         if (this.parries > 0) {
           check.parryAt = this.elapsed
+          check.parryFilm = this.film
           check.window = this.sword.window
           check.hp = this.hp
           check.cueDismissed = !marker?.visible
@@ -169,8 +170,8 @@ try {
   await page.getByText('精准防反', { exact: true }).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, guardAt, parryAt, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
-    return { chargeAt, flashAt, guardAt, parryAt, guardWindow, hp, cueDismissed, anchorError }
+    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
   assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
@@ -181,6 +182,7 @@ try {
   assert.equal(details.guardWindow, 0.21)
   assert.ok(flashToParryMs >= 250 && flashToParryMs <= 290, 'Unexpected flash-to-contact time: ' + flashToParryMs)
   assert.ok(inputToParryMs > 150 && inputToParryMs < 210, 'The parry must exercise the extended interval: ' + inputToParryMs)
+  assert.ok(details.parryFilm > 0.8, 'The first parry frame must already carry the monochrome grade')
   assert.equal(details.hp, 100)
   assert.equal(details.cueDismissed, true)
   console.log(JSON.stringify({
