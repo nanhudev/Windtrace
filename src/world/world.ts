@@ -8,40 +8,16 @@ import {
   sunOffset,
 } from '../render/daylight'
 import { Air } from './air'
-import { cloudShader, cloudUniforms, moveClouds } from './clouds'
-import { distantRidges } from './ridges'
+import { moveClouds } from './clouds'
+import { landscapeShadowLayer, WorldVisibility } from './visibility'
 import { Physics } from '../core/physics'
-const skyFrag = `
-varying vec3 dir;
-uniform vec3 key;
-
-${cloudShader}
-void main() {
-  vec3 d = normalize(dir);
-  float h = clamp(d.y, 0., 1.);
-  vec3 sky = mix(vec3(.39, .50, .54), vec3(.051, .161, .265), pow(h, .48));
-  float facing = max(0., dot(d, key));
-  sky += vec3(.43, .215, .075) * pow(facing, 15.);
-  float cloudHeight = 47.;
-  vec2 cloudPoint = cameraPosition.xz + d.xz * (cloudHeight - cameraPosition.y) / max(d.y,.10);
-  float field = cloudCover(cloudPoint - cloudHeight * key.xz / key.y);
-  float cloud = smoothstep(.41,.70,field) * smoothstep(.035,.16,h);
-  vec3 vapor = mix(vec3(.43,.49,.53), vec3(.92,.88,.76), smoothstep(.44,.74,field));
-  sky = mix(sky, vapor, cloud * .64);
-  sky += vec3(1.45, .95, .49) * smoothstep(.9991, .9997, facing) * (1. - cloud * .55);
-  gl_FragColor = vec4(sky, 1.);
-}`
-
-const flockSize = 10
 export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffd9ad, 3.25)
-  sky: T.Mesh
-  private birds: T.InstancedMesh
-  private bird = new T.Object3D()
+  sun = new T.DirectionalLight(0xffcc97, 3.62)
   private env: T.WebGLRenderTarget
+  private readonly visible = new WorldVisibility()
   private shadowQuality = 1
   constructor(
     public scene: T.Scene,
@@ -49,19 +25,6 @@ export class World {
     physics: Physics,
   ) {
     scene.fog = null
-    const skyMat = new T.ShaderMaterial({
-      uniforms: { ...cloudUniforms, key: { value: sunDirection } },
-      vertexShader:
-        'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w*.99999;}',
-      fragmentShader: skyFrag,
-      side: T.BackSide,
-      depthWrite: false,
-      fog: false,
-    })
-    this.sky = new T.Mesh(new T.SphereGeometry(220, 28, 16), skyMat)
-    this.sky.frustumCulled = false
-    this.sky.renderOrder = -10
-    scene.add(this.sky)
     // A procedural high-dynamic-range panorama provides directional sky irradiance, a warm ground bounce and metallic reflections.
     const w = 128,
       h = 64,
@@ -96,7 +59,7 @@ export class World {
     const gen = new T.PMREMGenerator(renderer)
     this.env = gen.fromEquirectangular(t)
     scene.environment = this.env.texture
-    scene.environmentIntensity = 0.32
+    scene.environmentIntensity = 0.29
     t.dispose()
     gen.dispose()
     // Static geometry keeps a real sun shadow for the entire route. Moving
@@ -109,6 +72,7 @@ export class World {
     sun.position.copy(sun.target.position).addScaledVector(sunOffset, 2.5)
     sun.castShadow = true
     sun.shadow.mapSize.set(3072, 3072)
+    sun.shadow.camera.layers.enable(landscapeShadowLayer)
     sun.shadow.camera.left = -69
     sun.shadow.camera.right = 69
     sun.shadow.camera.top = 47
@@ -121,22 +85,24 @@ export class World {
     sun.shadow.autoUpdate = false
     sun.shadow.needsUpdate = true
     scene.add(sun, sun.target)
-    scene.add(new T.HemisphereLight(0xb9d2eb, 0x807050, 0.30))
+    scene.add(new T.HemisphereLight(0xa9cfec, 0x857252, 0.32))
     this.scenery = new Sculpt(scene, physics)
-    scene.add(distantRidges())
     this.scenery.build()
-    scene.add(painterlyGround(this.scenery.contacts))
+    scene.add(painterlyGround(this.scenery.contacts, this.scenery.solids))
     this.grass = new Meadow(scene, this.scenery.contacts)
     this.air = new Air(scene, this.grass.sources)
-    this.birds = this.flock()
     scene.traverse((o) => {
       if (!(o instanceof T.Mesh)) return
-      const style = o.name === 'distant' ? 'distant' :
-        o.name === 'stone' ? 'stone' : ['bark', 'leaves', 'Windbanners'].includes(o.name) ? 'scenery' : 'surface'
+      const style = o.name === 'PaintedGround' ? 'terrain' : o.name === 'AncientCanopies' ? 'canopy' :
+        o.name === 'Windbanners' ? 'scenery' : 'surface'
       for (const mat of Array.isArray(o.material) ? o.material : [o.material])
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
           daylight(mat, style)
     })
+    for(const name of ['PaintedGround','AncientCanopies']) {
+      const mesh=scene.getObjectByName(name)
+      if(mesh instanceof T.Mesh)this.visible.add(mesh,name==='PaintedGround'?19:12)
+    }
   }
   setShadowQuality(quality: number) {
     if (quality === this.shadowQuality) return
@@ -149,45 +115,11 @@ export class World {
     shadow.needsUpdate = true
   }
 
-  private flock() {
-    const g = new T.BufferGeometry()
-    g.setAttribute(
-      'position',
-      new T.Float32BufferAttribute(
-        [
-          -0.43, 0, 0.005, -0.12, 0.1, 0.04, 0, 0, -0.025, 0, 0, -0.025, 0.12,
-          0.1, 0.04, 0.43, 0, 0.005,
-        ],
-        3,
-      ),
-    )
-    const m = new T.MeshBasicMaterial({ color: 0x4d655e, side: T.DoubleSide })
-    const birds = new T.InstancedMesh(g, m, flockSize)
-    birds.name = 'DistantWindFlock'
-    birds.instanceMatrix.setUsage(T.DynamicDrawUsage)
-    birds.boundingSphere = new T.Sphere(new T.Vector3(-3, 15, -34), 19)
-    this.scene.add(birds)
-    return birds
-  }
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false, gust = 0) {
-    this.sky.position.copy(cam.position)
+    this.visible.update(cam)
     moveClouds(t)
     this.grass.update(t + gust * 0.28, p, speed, cam, windStep)
     this.scenery.update(t + gust * 0.36)
     this.air.update(t + gust * 0.32, p)
-    const bird = this.bird
-    for (let i = 0; i < flockSize; i++) {
-      const a = t * 0.052 + i * 0.155
-      bird.position.set(
-        -8 + i * 1.12 + Math.sin(a) * 8,
-        15 + Math.sin(a * 0.8 + i * 0.47) * 1.07,
-        -31 - i * 0.69 + Math.cos(a) * 3,
-      )
-      bird.rotation.set(0, 0.45 + Math.sin(a) * 0.3, 0.13 * Math.sin(t * 3 + i))
-      bird.scale.y = 0.6 + Math.sin(t * 4 + i) * 0.55
-      bird.updateMatrix()
-      this.birds.setMatrixAt(i, bird.matrix)
-    }
-    this.birds.instanceMatrix.needsUpdate = true
   }
 }

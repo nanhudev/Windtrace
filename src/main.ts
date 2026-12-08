@@ -14,8 +14,9 @@ import { Sound } from './game/audio'
 import { Effects } from './render/effects'
 import { Film } from './render/film'
 import { World } from './world/world'
+import { HorizonSilhouettes } from './world/visibility'
 import { Interface } from './ui/interface'
-import { height } from './world/terrain'
+import { boundaryWind, height } from './world/terrain'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
@@ -36,6 +37,7 @@ async function boot() {
     opening = new Opening(scene, game.sound),
     hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
+    horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
   camera.camera.add(hands.root)
@@ -292,8 +294,9 @@ async function boot() {
     foregroundFade.anchor.value.copy(position)
     foregroundFade.anchor.value.y += 1.17
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
-      ? camera.battle * .9 : 0
-    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust)
+      ? .34 + camera.battle * .56 : 0
+    const rimGust = game.mode === 'play' ? boundaryWind(position.x, position.z) * .65 : 0
+    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + rimGust)
     session.update(dt)
     ui.update(dt, active, entry.progress)
     if (gameplay.visible) {
@@ -304,6 +307,7 @@ async function boot() {
     try {
       if (game.mode !== 'title' && game.mode !== 'opening')
         enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
+      if (gameplay.visible) horizon.apply(game.enemies.map(enemy => enemy.rig.root))
       film.render(
         scene,
         active,
@@ -313,6 +317,7 @@ async function boot() {
         gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
       )
     } finally {
+      horizon.restore()
       enemyVisibility.restore()
       game.hero.poseHistory?.restore()
       for (const enemy of game.enemies) enemy.rig.poseHistory?.restore()

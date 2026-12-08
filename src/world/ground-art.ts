@@ -1,7 +1,9 @@
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TUNE } from '../core/config'
-import { groundGrid, height, roadCenter, type GroundContact } from './terrain'
-import { surface } from './scenery'
+import { vistaGrid, height, roadCenter, type GroundContact } from './terrain'
+import { surface, surfaceMaps } from './materials'
+import { distantRidges } from './ridges'
 
 function contactMap(contacts: readonly GroundContact[]) {
   const size = 256, extent = TUNE.map.extent
@@ -27,10 +29,11 @@ function contactMap(contacts: readonly GroundContact[]) {
 
 const linear = (hex: string) => 'vec3(' + new T.Color(hex).toArray().map(n => n.toFixed(5)).join(',') + ')'
 const pigment = `
-  varying vec2 terrainShape;
+  varying vec3 terrainShape, ridgeTint;
   uniform sampler2D groundContacts;
-  uniform sampler2D groundStone;
+  uniform sampler2D soilAlbedo, soilNormal, soilFinish;
   uniform float groundExtent;
+  uniform highp sampler2DArray solidAlbedo, solidNormal, solidFinish;
   float groundHash(vec2 p) {
     vec3 q=fract(vec3(p.xyx)*.1031);
     q+=dot(q,q.yzx+33.33);
@@ -50,9 +53,9 @@ const layers = `
   vec2 worldXZ=fieldPos.xz;
   float broad=groundFbm(worldXZ*.091);
   float weather=groundFbm(worldXZ*.73+17.);
-  float grain=groundNoise(worldXZ*7.2);
+  grain=groundNoise(worldXZ*13.7);
   float footprint=max(length(dFdx(worldXZ)),length(dFdy(worldXZ)));
-  float detail=1.-smoothstep(.08,.40,footprint);
+  detail=1.-smoothstep(.14,.72,footprint);
   float bristles=groundNoise(worldXZ*vec2(15.4,9.2)+grain*2.);
   float slope=1.-clamp(inverseTransformDirection(normalize(vNormal), viewMatrix).y,0.,1.);
   float curvature=terrainShape.y;
@@ -65,68 +68,231 @@ const layers = `
   meadow=mix(meadow,mix(${linear('#496746')},${linear('#9c985d')},warm),
     .24+.48*thatch);
   meadow*=.89+.24*sward + detail*(.10*grain+.13*smoothstep(.41,.85,bristles)-.09);
-  float roadDist=abs(terrainShape.x)+(weather-.5)*1.23+(broad-.5)*.85;
-  float roadCore=1.-smoothstep(.72,1.54,roadDist);
-  float shoulder=(1.-smoothstep(1.17,2.73,roadDist))*(.47+.53*weather);
-  vec3 earth=mix(${linear('#826548')},${linear('#b59a73')},.24+.62*weather);
-  float chips=smoothstep(.72,.95,groundNoise(worldXZ*6.7+vec2(5.6,1.4)));
-  earth=mix(earth,${linear('#bdb198')},chips*.45);
+  dirtUv=worldXZ*1.05;
+  dirt=texture2D(soilFinish,dirtUv);
+  float soilHeight=(1.-dirt.g)*1.4 + .32*grain;
+  float sodHeight=.55*thatch+.45*sward;
+  float roadDist=abs(terrainShape.x)+(weather-.5)*.94+(sodHeight-soilHeight)*.93;
+  roadCore=(1.-smoothstep(.92,1.64,roadDist))*(1.-smoothstep(67.,77.,abs(worldXZ.y)));
+  float shoulder=(1.-smoothstep(1.31,2.34,roadDist))*(.28+.59*weather)*
+    (1.-smoothstep(67.,77.,abs(worldXZ.y)));
+  dirtCover=max(roadCore,shoulder*.73);
+  rutX=abs(terrainShape.x+.086*sin(worldXZ.y*.55))-.63;
+  rut=exp(-rutX*rutX*33.)*(.57+.43*weather);
+  vec3 earth=mix(${linear('#80664b')},${linear('#b5946b')},.14+.70*weather);
+  earth*=1.-rut*roadCore*.17;
   float cliff=smoothstep(.038,.127,slope+(weather-.5)*.047+max(0.,curvature)*.016);
   float seams=groundFbm(vec2(worldXZ.x*.31+worldXZ.y*.13,fieldPos.y*3.75+worldXZ.y*.16));
   vec3 exposed=mix(${linear('#776354')},${linear('#a59a81')},smoothstep(.21,.78,seams));
-  exposed*=mix(vec3(.89),texture2D(groundStone,worldXZ*.24).rgb,.6);
   float contact=texture2D(groundContacts,worldXZ/(groundExtent*2.)+.5).r;
   float contactCore=smoothstep(.32,.87,contact)*(.7+.3*weather);
-  float margin=smoothstep(.03,.29,contact*(.66+.72*weather));
+  margin=smoothstep(.03,.29,contact*(.66+.72*weather));
   float fallen=smoothstep(.57,.76,groundNoise(worldXZ*vec2(9.1,5.4)+grain));
   vec3 litter=mix(${linear('#545244')},${linear('#9f7b49')},fallen*.63 + .28*weather);
   vec3 moss=mix(${linear('#4e6240')},${linear('#748059')},thatch);
   litter=mix(litter,moss,smoothstep(.49,.77,weather)*(1.-contactCore)*.69);
-  vec3 earthAndGrass=mix(meadow,earth,max(roadCore,shoulder*.62));
+  vec3 earthAndGrass=mix(meadow,earth,dirtCover);
   vec3 base=mix(earthAndGrass,exposed,cliff*(1.-roadCore*.87));
   base=mix(base,litter,margin*(.59+.21*fallen));
   base=mix(base,${linear('#413d30')},.70*contactCore);
-  diffuseColor.rgb*=base*(.91+.19*weather+detail*(.10*grain-.045));
+  diffuseColor.rgb=mix(diffuseColor.rgb,texture2D(soilAlbedo,dirtUv).rgb,dirtCover)*
+    base*(.94+.14*weather+detail*(.16*grain-.066));
+  diffuseColor.rgb=mix(diffuseColor.rgb,ridgeTint*.9,terrainShape.z);
 `
 
-export function painterlyGround(contacts: readonly GroundContact[]) {
-  const { p, ix } = groundGrid()
+const skyColor = `
+vec3 skyColor(vec3 d,vec3 sunAxis) {
+  float h = clamp(d.y, 0., 1.);
+  vec3 sky = mix(vec3(.39, .50, .54), vec3(.051, .161, .265), pow(h, .48));
+  float facing = max(0., dot(d, sunAxis));
+  sky += vec3(.43, .215, .075) * pow(facing, 15.);
+  float cloudHeight = 47.;
+  vec2 cloudPoint = cameraPosition.xz + d.xz * (cloudHeight - cameraPosition.y) / max(d.y,.10);
+  float field = cloudCover(cloudPoint - cloudHeight * sunAxis.xz / sunAxis.y);
+  float cloud = smoothstep(.41,.70,field) * smoothstep(.035,.16,h);
+  vec3 vapor = mix(vec3(.43,.49,.53), vec3(.92,.88,.76), smoothstep(.44,.74,field));
+  sky = mix(sky, vapor, cloud * .64);
+  sky += vec3(1.45, .95, .49) * smoothstep(.9991, .9997, facing) * (1. - cloud * .55);
+  return sky;
+}
+`
+
+function landscapePart(g: T.BufferGeometry, surface: number, color?: T.BufferAttribute | T.InterleavedBufferAttribute) {
+  const count = g.attributes.position.count
+  const shape = new Float32Array(count * 3)
+  for (let i = 2; i < shape.length; i += 3) shape[i] = surface
+  g.setAttribute('terrainRelief', new T.BufferAttribute(shape,3))
+  g.setAttribute('ridgePigment', color ?? new T.BufferAttribute(new Float32Array(count*3),3))
+  return g
+}
+
+function solidLayers(first: T.DataTexture, second: T.DataTexture) {
+  const { width, height, data } = first.image
+  const next = second.image.data
+  if (!data || !next || data.length !== next.length)
+    throw new Error("Landscape texture layers must have matching pixel data")
+  const layer = new Uint8Array(data.length * 2)
+  layer.set(data)
+  layer.set(next, data.length)
+  const texture = new T.DataArrayTexture(layer,width,height,2)
+  texture.wrapS = texture.wrapT = T.RepeatWrapping
+  texture.magFilter = T.LinearFilter
+  texture.minFilter = T.LinearMipmapLinearFilter
+  texture.generateMipmaps = true
+  texture.colorSpace = first.colorSpace
+  texture.anisotropy = 4
+  texture.needsUpdate = true
+  return texture
+}
+
+export function painterlyGround(
+  contacts: readonly GroundContact[],
+  solids: readonly { kind: string; geometry: T.BufferGeometry }[],
+) {
+  const { p, ix } = vistaGrid()
   const geometry = new T.BufferGeometry()
-  const shape = new Float32Array(p.length / 3 * 2)
-  const uv = new Float32Array(shape.length)
+  const shape = new Float32Array(p.length)
+  const uv = new Float32Array(p.length/3*2)
   for (let i = 0, j = 0; i < p.length; i += 3, j += 2) {
     const x = p[i], y = p[i + 1], z = p[i + 2], d = 1.5
-    shape[j] = x - roadCenter(z)
-    shape[j + 1] = (y * 4 - height(x-d,z) - height(x+d,z) - height(x,z-d) - height(x,z+d)) * 2.4
-    uv.set([x * 0.68, z * 0.68], j)
+    shape[i] = x - roadCenter(z)
+    shape[i + 1] = (y * 4 - height(x-d,z) - height(x+d,z) - height(x,z-d) - height(x,z+d)) * 2.4
+    uv.set([x * 1.05, z * 1.05], j)
   }
   geometry.setAttribute('position', new T.BufferAttribute(p, 3))
-  geometry.setAttribute('terrainRelief', new T.BufferAttribute(shape, 2))
+  geometry.setAttribute('terrainRelief', new T.BufferAttribute(shape, 3))
+  geometry.setAttribute('ridgePigment',new T.BufferAttribute(new Float32Array(p.length),3))
   geometry.setAttribute('uv', new T.BufferAttribute(uv, 2))
   geometry.setIndex(new T.BufferAttribute(ix, 1))
   geometry.computeVertexNormals()
+  const ridge=distantRidges()
+  const peaks=ridge.attributes.position
+  const ridgeShape=new Float32Array(peaks.count*3), ridgeUv=new Float32Array(peaks.count*2)
+  for(let i=0;i<peaks.count;i++) {
+    ridgeShape.set([200,0,1],i*3)
+    ridgeUv.set([peaks.getX(i)*.28,peaks.getZ(i)*.28],i*2)
+  }
+  ridge.setAttribute('ridgePigment',ridge.attributes.color)
+  ridge.deleteAttribute('color')
+  ridge.setAttribute('terrainRelief',new T.BufferAttribute(ridgeShape,3))
+  ridge.setAttribute('uv',new T.BufferAttribute(ridgeUv,2))
+  const stonework = solids.map(({ kind, geometry }) => {
+    const g = geometry.clone()
+    const count = g.attributes.position.count
+    g.setIndex(new T.BufferAttribute(Uint32Array.from({ length: count }, (_, i) => i), 1))
+    const pigment = g.attributes.color
+    g.deleteAttribute('color')
+    return landscapePart(g, kind === 'bark' ? 2 : 3, pigment)
+  })
+  // Draw the inside of the sky dome in the same opaque pass. Its fragment
+  // shader uses the viewing direction even when the camera leaves the center.
+  const dome = new T.SphereGeometry(270,28,16)
+  const domeIndices = dome.index!
+  for (let i = 0; i < domeIndices.count; i += 3) {
+    const second = domeIndices.getX(i+1)
+    domeIndices.setX(i+1,domeIndices.getX(i+2))
+    domeIndices.setX(i+2,second)
+  }
+  const landscape=mergeGeometries([geometry,ridge,...stonework,landscapePart(dome,4)])!
+  landscape.userData.skyFirst = landscape.index!.count - domeIndices.count
+  for (const piece of [geometry,ridge,...stonework,dome]) piece.dispose()
 
-  const material = surface('grass', 0.98)
+  const material = surface('turf', 0.98)
   material.vertexColors = false
-  material.side = T.FrontSide
-  material.normalScale.set(0.31, 0.31)
-  const stone = new T.TextureLoader().load(import.meta.env.BASE_URL + 'assets/stone-base.png')
-  stone.colorSpace = T.SRGBColorSpace
-  stone.wrapS = stone.wrapT = T.RepeatWrapping
+  material.side = T.DoubleSide
+  material.normalScale.set(0.52, 0.52)
+  const soil = surfaceMaps('soil')
+  const bark = surfaceMaps('bark'), stone = surfaceMaps('stone')
+  const albedo = solidLayers(bark.map, stone.map)
+  const normal = solidLayers(bark.normalMap, stone.normalMap)
+  const finish = solidLayers(bark.roughnessMap, stone.roughnessMap)
   const stamps = contactMap(contacts)
   material.onBeforeCompile = shader => {
     shader.uniforms.groundContacts = { value: stamps }
-    shader.uniforms.groundStone = { value: stone }
+    shader.uniforms.soilAlbedo = { value: soil.map }
+    shader.uniforms.soilNormal = { value: soil.normalMap }
+    shader.uniforms.soilFinish = { value: soil.roughnessMap }
     shader.uniforms.groundExtent = { value: TUNE.map.extent }
-    shader.vertexShader = 'attribute vec2 terrainRelief; varying vec2 terrainShape;\n' + shader.vertexShader
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nterrainShape=terrainRelief;')
+    shader.uniforms.solidAlbedo = { value: albedo }
+    shader.uniforms.solidNormal = { value: normal }
+    shader.uniforms.solidFinish = { value: finish }
+    shader.vertexShader = 'attribute vec3 terrainRelief,ridgePigment; varying vec3 terrainShape,ridgeTint;\n' + shader.vertexShader
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nterrainShape=terrainRelief;ridgeTint=ridgePigment;')
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      if (terrainShape.z > 3.5) gl_Position.z=gl_Position.w*.99999;`)
     shader.fragmentShader = pigment + shader.fragmentShader
-      .replace('#include <map_fragment>', '#include <map_fragment>\n' + layers)
+      .replace('void main() {', skyColor + `void main() {
+        if (terrainShape.z > 3.5) {
+          gl_FragColor=vec4(skyColor(normalize(fieldPos-cameraPosition),sunAxis),1.);
+          return;
+        }`)
+      .replace('#include <map_fragment>', `
+        bool turf=terrainShape.z<1.5, bark=terrainShape.z<2.5;
+        vec2 dirtUv;
+        vec4 dirt=vec4(1.);
+        float grain,detail,roadCore,dirtCover,rutX,rut,margin;
+        vec3 slabNormal=inverseTransformDirection(normalize(vNormal),viewMatrix);
+        vec3 slabWeight=pow(abs(slabNormal),vec3(5.));
+        slabWeight/=max(.001,slabWeight.x+slabWeight.y+slabWeight.z);
+        vec3 slabPoint=fieldPos*.71;
+        if (turf) {
+          #include <map_fragment>
+          ${layers}
+        } else {
+          diffuseColor.rgb*=ridgeTint;
+          if (bark) {
+            diffuseColor.rgb*=texture(solidAlbedo,vec3(vMapUv,0.)).rgb;
+        vec3 barkWorld=inverseTransformDirection(normalize(vNormal),viewMatrix);
+        float lichen=sin(fieldPos.y*1.2+sin(fieldPos.x*2.2)*1.8)*sin(fieldPos.z*1.63+fieldPos.y*.7);
+        float moss=smoothstep(.24,.87,lichen)*smoothstep(-.06,.64,barkWorld.y)*
+          (1.-smoothstep(1.,7.,fieldPos.y));
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.96,.55)+vec3(.009,.015,.004),moss*.72);
+          } else {
+      diffuseColor.rgb*=texture(solidAlbedo,vec3(slabPoint.zy,1.)).rgb*slabWeight.x
+        +texture(solidAlbedo,vec3(slabPoint.xz,1.)).rgb*slabWeight.y
+        +texture(solidAlbedo,vec3(slabPoint.xy,1.)).rgb*slabWeight.z;
+      vec3 worldNormal = inverseTransformDirection(normalize(vNormal), viewMatrix);
+      float stain = sin(fieldPos.x*1.42 + sin(fieldPos.z*.83)*2.6)
+        * sin(fieldPos.z*1.39 + cos(fieldPos.y*2.51)) + .22*sin(fieldPos.x*6.2 - fieldPos.z*4.1);
+      float moss = smoothstep(.08,.76,stain) * smoothstep(.40,.94,worldNormal.y);
+      float stoneBed = sin(fieldPos.y*17. + fieldPos.x*.62 + fieldPos.z*1.1 + stain*1.6);
+      diffuseColor.rgb *= .94 + .06*stoneBed;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.105,.163,.061) * (1. + stain*.29), moss*.65);
+          }
+        }`)
+      .replace('#include <normal_fragment_maps>', `
+        if (turf) {
+          #include <normal_fragment_maps>
+          vec3 gravel=texture2D(soilNormal,dirtUv).xyz*2.-1.;
+          gravel.xy*=.87;
+          gravel.x+=rutX*rut*roadCore*.45;
+          normal=normalize(mix(mix(normal,normalize(tbn*gravel),dirtCover),nonPerturbedNormal,terrainShape.z));
+        } else if (bark) {
+          vec3 tissue=texture(solidNormal,vec3(vNormalMapUv,0.)).xyz*2.-1.;
+          tissue.xy*=.76;
+          normal=normalize(tbn*tissue);
+        } else {
+      vec2 striationX=texture(solidNormal,vec3(slabPoint.zy,1.)).xy*2.-1.;
+      vec2 striationY=texture(solidNormal,vec3(slabPoint.xz,1.)).xy*2.-1.;
+      vec2 striationZ=texture(solidNormal,vec3(slabPoint.xy,1.)).xy*2.-1.;
+      vec3 nudge=slabWeight.x*vec3(0.,striationX.y,striationX.x)
+        +slabWeight.y*vec3(striationY.x,0.,striationY.y)
+        +slabWeight.z*vec3(striationZ,0.);
+      nudge-=slabNormal*dot(nudge,slabNormal);
+      normal=normalize(normal+mat3(viewMatrix)*nudge*.98);
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        float dry=mix(.85,.98,clamp(thatch+margin*.25,0.,1.));
-        roughnessFactor=mix(roughnessFactor,dry,.62)+detail*.03*(grain-.5);`)
+        if (turf) roughnessFactor=mix(roughnessFactor,dirt.g,dirtCover)*(.97+detail*.03*grain);
+        else roughnessFactor=.99*(bark ? texture(solidFinish,vec3(vRoughnessMapUv,0.)).g : texture(solidFinish,vec3(vRoughnessMapUv,1.)).g);`)
+      .replace('#include <aomap_fragment>', `
+        if (turf) {
+          #include <aomap_fragment>
+          reflectedLight.indirectDiffuse*=mix(1.,dirt.r,dirtCover*.65)*(1.-margin*.20);
+        } else {
+          reflectedLight.indirectDiffuse*=bark ? texture(solidFinish,vec3(vAoMapUv,0.)).r : texture(solidFinish,vec3(vAoMapUv,1.)).r;
+        }`)
   }
-  const ground = new T.Mesh(geometry, material)
+  const ground = new T.Mesh(landscape, material)
   ground.name = 'PaintedGround'
   ground.receiveShadow = true
   return ground

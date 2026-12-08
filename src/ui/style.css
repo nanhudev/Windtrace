@@ -254,7 +254,7 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
   top: calc(-1 * clamp(20px,5vh,60px));
   width: clamp(420px, 54vw, 740px);
   height: clamp(195px, 38vh, 314px);
-  background: radial-gradient(ellipse at var(--corner) top, rgba(10,18,15,.32) 0%,rgba(10,18,15,.18) 35%,rgba(10,18,15,.05) 68%,transparent 100%);
+  background: radial-gradient(ellipse 86% 100% at var(--corner) top, rgba(10,18,15,.32) 0%,rgba(10,18,15,.18) 35%,rgba(10,18,15,.05) 68%,transparent 100%);
 }
 .vital::before { --corner: left; left: calc(-1 * clamp(20px,4vw,72px)); }
 .locale::before { --corner: right; right: calc(-1 * clamp(20px,4vw,72px)); }
