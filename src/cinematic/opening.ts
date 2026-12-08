@@ -3,6 +3,7 @@ import { Rig } from '../actors/rig'
 import { clamp } from '../core/config'
 import { height } from '../world/terrain'
 import { Sound } from '../game/audio'
+import { GroundContacts } from '../render/ground-contacts'
 import { CutsceneDirector } from './director'
 import { CinematicScreen } from './screen'
 import { camps } from '../game/field'
@@ -14,6 +15,7 @@ const heroHeading = Math.atan2(towerSite.x - spawnSite.x, towerSite.z - spawnSit
 export class Opening {
   private screen = new CinematicScreen()
   private cast = new Group()
+  private contacts = new GroundContacts(this.cast, 3)
   private traveler?: Rig
   private sentries: { rig: Rig; position: Vector3; yaw: number }[] = []
   private director?: CutsceneDirector<OpeningEvent>
@@ -76,21 +78,26 @@ export class Opening {
     const camera = frame.handoff ? this.exitCamera! : director.camera
     const traveler = this.traveler!
     this.cast.visible = !frame.handoff
-    const yaw = heroHeading + (Math.PI - heroHeading) * clamp((t - 11.95) / 2.1, 0, 1)
+    const turn = clamp((t - 11.95) / 2.1, 0, 1)
+    const yaw = heroHeading + (Math.PI - heroHeading) * turn * turn * (3 - 2 * turn)
     traveler.root.visible = t > 8
     if (traveler.root.visible && this.cast.visible) {
+      this.contacts.set(0, openingFeet, openingFeet.y - .04, 1.31)
       traveler.update(dt, openingFeet, yaw, 0, true, 0)
       this.sheath += ((this.reach ? 1 : 0) - this.sheath) * (1 - Math.exp(-dt * 7))
       traveler.scabbard?.steadySheath(this.sheath * 0.88)
       traveler.traveler?.fabric.present()
-    }
+    } else this.contacts.hide(0)
     traveler.batch?.sync()
-    for (const post of this.sentries) {
+    for (const [i, post] of this.sentries.entries()) {
       post.rig.root.visible = t < 9
-      if (post.rig.root.visible && this.cast.visible)
+      if (post.rig.root.visible && this.cast.visible) {
+        this.contacts.set(i + 1, post.position, post.position.y - .02, post.rig.kind === 'guardian' ? 1.8 : 1.12)
         post.rig.update(dt, post.position, post.yaw, 0, true, 0)
+      } else this.contacts.hide(i + 1)
       post.rig.batch?.sync()
     }
+    this.contacts.update()
     let gust = 0
     if (!frame.handoff) {
       for (const pulse of this.pulses) {

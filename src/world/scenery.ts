@@ -34,16 +34,51 @@ function softenSurface(g:T.BufferGeometry,kind:string){
   }
 }
 
+function bannerEmblem() {
+  if (typeof document === 'undefined') return null
+  const c = document.createElement('canvas')
+  c.width = 512
+  c.height = 1536
+  const ctx = c.getContext('2d')
+  if (!ctx) return null
+  ctx.scale(4,4)
+  ctx.fillStyle = '#eee0ca'
+  ctx.fillRect(0, 0, 128, 384)
+  ctx.strokeStyle = '#ad8253'
+  ctx.lineWidth = 3
+  ctx.strokeRect(9, 8, 110, 370)
+  ctx.strokeStyle = '#513c2c'
+  ctx.lineWidth = 6
+  ctx.beginPath()
+  ctx.moveTo(63, 55)
+  ctx.lineTo(90, 116)
+  ctx.lineTo(63, 164)
+  ctx.lineTo(39, 116)
+  ctx.closePath()
+  ctx.stroke()
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(76, 87)
+  ctx.lineTo(51, 130)
+  ctx.lineTo(71, 119)
+  ctx.lineTo(58, 148)
+  ctx.stroke()
+  const map = new T.CanvasTexture(c)
+  map.colorSpace = T.SRGBColorSpace
+  return map
+}
+
 export class Sculpt {
   b = new Map<string, Batch>()
   rand = rng(5160031)
   private readonly leaves: T.MeshStandardMaterial
   readonly solids: { kind: string; geometry: T.BufferGeometry }[] = []
   private textile?: T.MeshStandardMaterial
-  cloth: { m: T.Mesh; phase: number }[] = []
+  cloth: { m: T.Mesh; phase: number; bearing?: number }[] = []
   private waymarks?: T.InstancedMesh
   private waymarkTarget = 0
   private waymarkLift = 0
+  private readonly flagUnfurl = {value:0}
   private waymarkTime = NaN
   private readonly vanePose = new T.Object3D()
   private readonly vaneTone = new T.Color()
@@ -418,133 +453,58 @@ export class Sculpt {
       for (let i=0;i<7;i++) trunk.push(p(cx+Math.cos(i*Math.PI*2/7)*r,cy,cz+Math.sin(i*Math.PI*2/7)*r))
     this.physics.cameraHull(trunk)
   }
-  arch(
-    cx: number,
-    z: number,
-    base: number,
-    r: number,
-    leg: number,
-    depth: number,
-    partial = false,
-  ) {
-    const outer = r + .37 + r * .12,
-      stones = ['#a9ab93', '#b6b59c', '#a0a48d', '#bcb8a1', '#aaa991'],
-      pick = () => stones[(this.rand() * stones.length) | 0]
-    for (const side of [-1, 1]) {
-      const x = cx + side * (r + 0.34)
-      for (let j = 0; j < 4; j++)
-        this.block(
-          x,
-          base + (j * leg) / 4,
-          z,
-          1.1 + (j === 0 ? 0.42 : 0),
-          leg / 4 - 0.032,
-          depth + (j === 0 ? 0.38 : 0),
-          0,
-          pick(),
-          0.07,
-        )
-      this.block(
-        x,
-        base + leg - 0.21,
-        z,
-        1.38,
-        0.24,
-        depth + 0.24,
-        0,
-        '#989a84',
-      )
-      const foot = height(x, z) - 0.25
-      if (foot < base) {
-        this.block(
-          x,
-          foot,
-          z,
-          1.41,
-          base - foot + 0.04,
-          depth + 0.26,
-          0,
-          '#818a79',
-        )
-        this.physics.block(
-          x,
-          (foot + base) * 0.5,
-          z,
-          0.6,
-          (base - foot) * 0.5,
-          0.78,
-        )
-      }
-      this.physics.block(x, base + leg * 0.5, z, 0.51, leg * 0.5, depth * 0.47)
+  // A convex profile is cut from a single stone. The same front and back contour
+  // gives the camera its collision hull, including broken corners and angled tops.
+  private carved(x: number, y: number, z: number, yaw: number, depth: number,
+    outline: [number, number][], color: string, bevel = .10) {
+    const shape = new T.Shape(outline.map(([a, b]) => new T.Vector2(a, b)))
+    const g = new T.ExtrudeGeometry(shape, {
+      depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel,
+      bevelSegments: 1, steps: 1, curveSegments: 1,
+    })
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const point = (a: number, b: number, c: number): P =>
+      [x + cos*a + sin*c, y + b, z - sin*a + cos*c]
+    const positions = g.attributes.position
+    const vertex = (i: number) => point(positions.getX(i), positions.getY(i), positions.getZ(i) - depth/2)
+    for (let i = 0; i < positions.count; i += 3)
+      this.tri('stone', vertex(i), vertex(i+1), vertex(i+2), color)
+    this.physics.cameraHull(outline.flatMap(([a,b]) => [point(a,b,-depth/2-bevel),point(a,b,depth/2+bevel)]))
+    g.dispose()
+  }
+
+  private arch(z: number, radius: number, shoulder: number, depth: number, gap: readonly number[]) {
+    const cx = roadCenter(z)
+    const base = height(cx,z)
+    const width = 1.46, divisions = 11
+    const limestone = '#c4baa1', flank = '#afa994'
+    for (const side of [-1,1]) {
+      const x = cx + side * (radius + width/2)
+      const ground = Math.min(height(x,z), base) - .48
+      this.contacts.push({x,z,radius:2.8,strength:.8})
+      this.block(x,ground,z,2.42,base-ground+.45,depth+.64,0,flank,.11)
+      const legHeight = base + shoulder - ground
+      this.carved(x,ground,z,0,depth,[
+        [-1.04,.2],[1.04,.2],[width/2,legHeight],[-width/2,legHeight],
+      ], limestone)
+      this.physics.block(x,ground+legHeight/2,z,.83,legHeight/2,depth/2)
+      this.block(x,base+shoulder-.31,z,width+.38,.35,depth+.34,0,'#d0c5a9',.18)
     }
-    for (let j = 0; j < 13; j++) {
-      if (partial && j >= 5 && j < 11) continue
-      const a = (j / 13) * Math.PI + 0.006,
-        b = ((j + 1) / 13) * Math.PI - 0.006
-      const point = (angle: number, rad: number, d: number): P => [
-        cx + Math.cos(angle) * rad,
-        base + leg + Math.sin(angle) * rad,
-        z + d,
-      ]
-      const front = [
-          point(a, r, depth / 2),
-          point(a, outer, depth / 2),
-          point(b, outer, depth / 2),
-          point(b, r, depth / 2),
-        ],
-        back = [
-          point(a, r, -depth / 2),
-          point(a, outer, -depth / 2),
-          point(b, outer, -depth / 2),
-          point(b, r, -depth / 2),
-        ],
-        color = pick()
-      this.quad('stone', front[0], front[1], front[2], front[3], color)
-      this.quad('stone', back[3], back[2], back[1], back[0], color)
-      for (let k = 0; k < 4; k++)
-        this.quad(
-          'stone',
-          front[k],
-          back[k],
-          back[(k + 1) % 4],
-          front[(k + 1) % 4],
-          color,
-          0.88,
-        )
-      const hull = [...front, ...back]
-      if (!partial || j < 4 || j > 10) {
-        const top = base + leg + outer + 0.17
-        const fa = point(a, outer, depth * 0.47),
-          fb = point(b, outer, depth * 0.47),
-          ba = point(a, outer, -depth * 0.47),
-          bb = point(b, outer, -depth * 0.47),
-          cap = (p: P): P => [p[0], top, p[2]]
-        this.quad(
-          'stone',
-          fa,
-          cap(fa),
-          cap(fb),
-          fb,
-          '#a1a48f',
-          0.87 + 0.13 * this.rand(),
-        )
-        this.quad('stone', bb, cap(bb), cap(ba), ba, '#999e87')
-        this.quad('stone', cap(fa), cap(ba), cap(bb), cap(fb), '#adb194')
-        hull.push(cap(fa), cap(fb), cap(ba), cap(bb))
-      }
-      this.physics.cameraHull(hull)
-      const m = (a + b) / 2
-      this.physics.block(
-        cx + Math.cos(m) * (r + 0.335),
-        base + leg + Math.sin(m) * (r + 0.335),
-        z,
-        0.4,
-        0.33,
-        depth * 0.47,
-      )
+    // Three different breaks leave a legible succession of vaults along the road.
+    // The negative space above each opening reveals the crown of the next.
+    for (let i = 0; i < divisions; i++) {
+      if (gap.includes(i)) continue
+      const a = Math.PI * i / divisions + .0015
+      const b = Math.PI * (i+1) / divisions - .0015
+      const wedge = (angle: number, r: number): [number,number] =>
+        [Math.cos(angle)*r, Math.sin(angle)*r]
+      this.carved(cx,base+shoulder,z,0,depth,[
+        wedge(a,radius),wedge(a,radius+width),wedge(b,radius+width),wedge(b,radius),
+      ], i === 5 ? '#d4c9aa' : limestone,.035)
     }
   }
-  banner(x: number, y: number, z: number, s: number, angle: number) {
+
+  banner(x: number, y: number, z: number, s: number, angle: number, bearing?: number) {
     const w = 0.71 * s,
       h = 2.37 * s,
       pos: number[] = [],
@@ -567,36 +527,8 @@ export class Sculpt {
         }
       }
     if (!this.textile) {
-      const c = document.createElement('canvas')
-      c.width = 512
-      c.height = 1536
-      const ctx = c.getContext('2d')!
-      ctx.scale(4,4)
-      ctx.fillStyle = '#eee0ca'
-      ctx.fillRect(0, 0, 128, 384)
-      ctx.strokeStyle = '#ad8253'
-      ctx.lineWidth = 3
-      ctx.strokeRect(9, 8, 110, 370)
-      ctx.strokeStyle = '#513c2c'
-      ctx.lineWidth = 6
-      ctx.beginPath()
-      ctx.moveTo(63, 55)
-      ctx.lineTo(90, 116)
-      ctx.lineTo(63, 164)
-      ctx.lineTo(39, 116)
-      ctx.closePath()
-      ctx.stroke()
-      ctx.lineWidth = 4
-      ctx.beginPath()
-      ctx.moveTo(76, 87)
-      ctx.lineTo(51, 130)
-      ctx.lineTo(71, 119)
-      ctx.lineTo(58, 148)
-      ctx.stroke()
-      const map = new T.CanvasTexture(c)
-      map.colorSpace = T.SRGBColorSpace
       this.textile = new T.MeshStandardMaterial({
-        map,
+        map: bannerEmblem(),
         vertexColors: true,
         side: T.DoubleSide,
         roughness: meadowFinish.cloth,
@@ -612,7 +544,7 @@ export class Sculpt {
     m.position.set(x, y, z)
     m.rotation.y = angle
     m.castShadow = true
-    this.cloth.push({ m, phase: this.rand() * 6 })
+    this.cloth.push({ m, phase: this.rand() * 6, bearing })
     this.branch(
       [
         [x - w * 0.73, y + 0.03, z],
@@ -704,25 +636,35 @@ export class Sculpt {
   }
 
   private arcades() {
-    archSites.forEach(({x,z},i)=>{
-      const radius=[5.2,5.85,4.95][i],leg=[4.0,4.6,4.15][i]
-      const depth=[1.9,2.35,1.95][i],y=height(x,z)-.07
-      this.arch(x,z,y,radius,leg,depth)
-      for (const side of [-1,1]){
-        const pier=x+side*(radius+.34)
-        this.contacts.push({x:pier,z,radius:2.45,strength:.86})
-        this.block(pier,y+leg+radius+1,z,1.25,.45+((i+side+2)%3)*.12,depth+.15,0,'#a5a48e')
-      }
-      // A surviving lateral span on the west and a broken spring on the
-      // east interrupt the roofline without closing the road through any gate.
-      if(i!==2) {
-        const side=i===0?-1:1, wingX=x+side*(radius+4.55)
-        this.arch(wingX,z,y,3.65,leg,depth*.88,true)
-      }
-      const anchoredX=x+(i===1?-1:1)*(radius+.34)
-      this.banner(anchoredX,y+leg+1.49,z+depth*.55,1.22,.035)
-      this.vines(x-(radius+.34),y+leg+.36,z+depth*.54,1.72)
-    })
+    const [south,middle,north]=archSites
+    this.arch(south.z,5.2,5.2,2.25,[])
+    this.arch(middle.z,5.85,6.2,2.55,[6,7])
+    this.arch(north.z,4.95,5.05,2.15,[3,4,5,6])
+    // South aisle: only a sloping spring and the far abutment remain.
+    const aisle=south.x+5.93, aisleY=height(south.x,south.z)
+    this.carved(aisle,aisleY-1.5,south.z,0,2.18,[
+      [.16,6.1],[1.76,6.32],[3.85,8.5],[5.66,9.05],[5.26,10.34],[2.85,9.78],[.16,8.04],
+    ],'#b4b098',.075)
+    const farPier=aisle+10.8, foot=height(farPier,south.z)-.35
+    this.carved(farPier,foot,south.z,0,2.2,[
+      [-1.56,0],[1.63,0],[1.27,5.23],[.58,6.01],[-.88,5.28],
+    ],'#afa995',.11)
+    this.physics.block(farPier,foot+2.55,south.z,1.38,2.64,1.06)
+    // A single massive buttress braces the middle portal.
+    const brace=middle.x-6.58,braceBase=height(brace,middle.z)-.4
+    this.carved(brace,braceBase,middle.z-.32,0,3.05,[
+      [-4.45,0],[.16,0],[.16,6.48],[-1.30,5.89],[-3.84,2.20],
+    ],'#aeab98',.12)
+    this.physics.block(brace-2.14,braceBase+1.35,middle.z-.32,2.02,1.35,1.41)
+    // The last rib has fallen west and exposes the distant tower through its crown.
+    const fallen=north.x-9.3,bed=height(fallen,north.z-2)-.34
+    this.carved(fallen,bed,north.z-2,-.35,2.06,[
+      [-3.28,0],[2.55,0],[2.93,.87],[1.29,2.02],[-2.84,1.17],
+    ],'#b5b09c',.12)
+    this.physics.block(fallen,bed+.51,north.z-2,2.77,.57,.95,-.35)
+    this.banner(south.x-5.93,aisleY+5.16,south.z+1.28,1.15,.035)
+    this.banner(middle.x+6.58,height(middle.x,middle.z)+6.28,middle.z+1.39,1.55,.08)
+    this.vines(brace+.38,braceBase+4.3,middle.z+1.33,2.35)
   }
 
   private roadAndWings() {
@@ -769,63 +711,106 @@ export class Sculpt {
   }
 
   private windAltar() {
-    const {x:tx,z:tz,crown}=towerSite, ty=height(tx,tz)
-    const arena=campSites[5]
-    // Inset paving follows the heightfield vertex by vertex; the arena and its
-    // broken ring are completely walkable and the draw batch gains no objects.
-    for (let i=0;i<32;i++){
-      const a=i*Math.PI/16
-      const pave=(angle:number,r:number):P=>{
-        const x=arena.x+Math.sin(angle)*r,z=arena.z+Math.cos(angle)*r
-        return [x,height(x,z)+.085,z]
+    const {x:cx,z:cz}=campSites[5]
+    // The duel floor follows the existing plateau; thin ceremonial inlays cannot
+    // catch the character controller. Two gaps open to the steps and the overlook.
+    const sectors = 36, r = 10
+    this.contacts.push({x:cx,z:cz,radius:16.3,strength:.54})
+    const foot = (angle:number, radius:number, lift=.075):P => {
+      const x = cx + radius*Math.sin(angle), z = cz + radius*Math.cos(angle)
+      return [x,height(x,z)+lift,z]
+    }
+    for (let i = 0; i < sectors; i++) {
+      const a = Math.PI*2*i/sectors, b = Math.PI*2*(i+1)/sectors
+      this.tri('stone',foot(a,0,.05),foot(a,r,.05),foot(b,r,.05),'#b6b39d')
+      if (Math.abs(Math.sin((a+b)/2)) < .26) continue
+      this.quad('stone',foot(a,r+.92),foot(b,r+.92),foot(b,r),foot(a,r),'#c8c1a7')
+      this.quad('stone',foot(a,r-.31),foot(b,r-.31),foot(b,r-.46),foot(a,r-.46),'#9a9e89')
+    }
+    for (const bearing of [-.58,0,.58]) {
+      const angle = Math.PI+bearing
+      this.tri('stone',foot(angle-.24,1.1), foot(angle,7.7), foot(angle+.24,1.1),'#9a9f8a')
+    }
+    // These exposed treads are the dressed surface of the hillside. Their
+    // shallow downhill lips stay inside the capsule's ground clearance.
+    for (let i=0; i<27; i++) {
+      const z = cz+24.5 - .62*i, x = roadCenter(z)
+      const yaw = Math.atan(roadCenter(z+.5)-roadCenter(z-.5))
+      const half = 2.85 + .34*Math.sin(i*.17)
+      const at = (side:number, longitudinal:number, lift:number):P => {
+        const xx = x + side*half*Math.cos(yaw) + longitudinal*Math.sin(yaw)
+        const zz = z - side*half*Math.sin(yaw) + longitudinal*Math.cos(yaw)
+        return [xx,height(xx,zz)+lift,zz]
       }
-      if(i%7!==3) this.quad('stone',pave(a,8.1),pave(a,8.69),pave(a+.18,8.69),pave(a+.18,8.1),'#b6ad92')
+      const frontL = at(-1,.29,.082), frontR = at(1,.29,.082)
+      const backL = at(-1,-.29,.026), backR = at(1,-.29,.026)
+      this.quad('stone',frontL,frontR,backR,backL,'#bfb9a2')
+      this.quad('stone',at(-1,.29,-.04),at(1,.29,-.04),frontR,frontL,'#979987')
     }
-    for(let i=0;i<10;i++){
-      const z=arena.z+10.2+i*.99,x=roadCenter(z)
-      // Each surviving tread sits flush to its own piece of the slope.
-      const y=height(x,z)
-      this.block(x,y-.22,z,4.2+.48*Math.sin(i*.87),.27,.66,.03*Math.sin(i),'#aca58b',.09)
-    }
+    const { x, z, crown } = towerSite
+    const y = height(x,z)-.48, facets = 8, towerRadius = 4.82
+    const half = towerRadius*Math.tan(Math.PI/facets)
+    const sill = crown*.45, lintel = crown*.75
+    this.contacts.push({x,z,radius:7.5,strength:.86})
 
-    this.contacts.push({x:tx,z:tz,radius:7.1,strength:.88})
-    const beds=Array.from({length:16},(_,i)=>{
-      const a=i*Math.PI/8
-      return height(tx+4.75*Math.sin(a),tz+4.75*Math.cos(a))
-    })
-    const footing=Math.min(...beds,ty)-1.1
-    for (let i=0;i<16;i++){
-      const a=i*Math.PI/8,x=tx+3.76*Math.sin(a),z=tz+3.76*Math.cos(a)
-      this.block(x,footing,z,1.66,ty-footing+.22,1.63,a,'#8a8d79',.08)
-      this.physics.block(x,(ty+footing)/2,z,.78,(ty-footing)/2+.12,.69,a)
-    }
-    // Three tapering courses of broken circular masonry give the tower one
-    // broad silhouette at 190m, then resolve into individual stones close up.
-    for(let ring=0;ring<3;ring++){
-      const r=3.30-.64*ring,h=1.27+ring*.13,y=ty+.15+ring*3.73
-      const n=ring===0?14:ring===1?12:9
-      for(let course=0;course<3;course++){
-        for(let i=0;i<n;i++){
-          const a=(i+(course%2)*.5)*Math.PI*2/n
-          if ((ring>0&&Math.cos(a+.44)>.75) || (ring===2&&course>0&&Math.sin(a-.32)>.36))continue
-          const x=tx+r*Math.sin(a),z=tz+r*Math.cos(a)
-          const cy=y+course*h
-          const width=r*2*Math.tan(Math.PI/n)*.995
-          this.block(x,cy,z,width,h-.035,1.04,a,course%2?'#a3a58e':'#a9aa93',.055)
-          if(ring===0 && course===0)this.physics.block(x,ty+1.89,z,width*.48,1.89,.51,a)
+    // One hollow lower drum anchors the silhouette. A visitor can enter its
+    // tall south door and see the shaded inner wall several metres beyond it.
+    for (let i=0; i<facets; i++) {
+      const a = i*Math.PI*2/facets, sin = Math.sin(a), cos = Math.cos(a)
+      const cx = x+towerRadius*sin, cz = z+towerRadius*cos, base = Math.min(y,height(cx,cz)-.48)
+      const stone = i%3===1 ? '#aaa998' : '#a1a696'
+      const face = (u:number, h:number, depth:number):P =>
+        [cx + u*cos + depth*sin, y+h, cz-u*sin+depth*cos]
+      const panel = (x0:number,x1:number,bottom:number,top:number,color:string,d:number) => {
+        this.carved(cx,y,cz,a,d,[[x0,bottom],[x1,bottom],[x1,top],[x0,top]],color,.07)
+      }
+      const foundation = (x0:number,x1:number) => {
+        const mid = (x0+x1)/2
+        this.block(cx+mid*cos,base,cz-mid*sin,x1-x0,y-base+1.02,1.72,a,'#8d9688',.13)
+        this.physics.block(cx+mid*cos,y+3.68,cz-mid*sin,(x1-x0)/2,3.84,.72,a)
+      }
+      if (i===0) {
+        const door = 1.51, slopeStart = 4.28, doorTop = 5.36
+        for (const side of [-1,1]) {
+          const edge = side*half, jamb = side*door, inset = side*(door-.69)
+          this.carved(cx,y,cz,a,1.52,[
+            [edge,0],[jamb,0],[jamb,slopeStart],[inset,doorTop],[edge,doorTop],
+          ],stone,.04)
+          foundation(Math.min(edge,jamb),Math.max(edge,jamb))
+        }
+        panel(-half,half,doorTop,sill-.19,stone,1.52)
+      } else {
+        panel(-half,half,base-y,sill-.19,stone,1.52)
+        foundation(-half,half)
+        if (i>=3 && i<=5) {
+          // Weather-darkened, sheltered stone visible through the front door.
+          this.quad('stone',face(-half,0,-.85),face(-half,6.44,-.85),
+            face(half,6.44,-.85),face(half,0,-.85),'#535f58')
         }
       }
+      // A projecting continuous cornice separates the massive lower drum from
+      // the open lantern. The crown keeps five bays; three have fallen away.
+      this.block(cx,y+sill-.43,cz,half*2+.17,.84,2.04,a,'#c1baa0',.13)
+      if (i===0 || i===1 || i===2 || i===3 || i===7) {
+        this.block(cx,y+lintel-.22,cz,half*2+.16,.98,1.65,a,'#b9b49d',.12)
+      }
+      if (i===1 || i===2 || i===3) {
+        const broken = i===1 ? [1.0,2.18] : i===2 ? [2.18,crown-lintel] : [crown-lintel,2.72]
+        this.carved(cx,y+lintel+.67,cz,a,1.34,[
+          [-half,0],[half,0],[half,broken[1]-.67],[-half,broken[0]-.67],
+        ],stone,.085)
+      }
     }
-    // A cleft at the crown lets the sky divide the tower in long shot.
-    for (const [dx,dz,h,w] of [[-.75,.1,crown,1.62],[.88,-.31,crown*.83,1.26]]){
-      const base=ty+7.55
-      const courses=5,step=(ty+h-base)/courses
-      for(let i=0;i<courses;i++)
-        this.block(tx+dx+.035*i,base+step*i,tz+dz,w-i*.09,step-.035,1.54-i*.095,.11,'#a9a991',.08)
-      this.banner(tx+dx+.41,ty+h-.45,tz+dz+.63,1.37,.08)
+    for (const i of [-1,0,1,2,3,4]) {
+      const a = (i-.5)*Math.PI*2/facets
+      const corner = towerRadius/Math.cos(Math.PI/facets)
+      const px=x+corner*Math.sin(a), pz=z+corner*Math.cos(a)
+      // The deep window recesses remain open through the rear of the lantern.
+      this.block(px,y+sill+.30,pz,1.14,lintel-sill-.43,1.51,a,'#a7aa98',.13)
     }
-    this.vines(tx+2.91,ty+4.4,tz+1.52,3.05)
-    this.standard(arena.x-10.6,arena.z+1.9,1.05,-.35)
+    this.banner(x-1.04,y+lintel+.41,z+towerRadius+.91,1.78,0)
+    this.vines(x+1.6,y+4.6,z+towerRadius+.8,2.7)
+    this.standard(cx-10.6,cz+1.9,1.05,-.35)
     this.buildWaymarks()
   }
 
@@ -846,8 +831,9 @@ export class Sculpt {
     for(const mark of this.windBearings){
       const x=overlookSite.x+mark.x,z=overlookSite.z+mark.z,y=height(x,z)
       this.block(x,y-.19,z,1.39,.47,1.17,mark.yaw,'#aaa88d')
-      this.block(x,y+.24,z,.58,.83,.66,mark.yaw,'#858c79')
-      this.physics.block(x,y+.48,z,.47,.54,.43,mark.yaw)
+      this.block(x,y+.24,z,.64,1.84,.73,mark.yaw,'#858c79')
+      this.banner(x+.47*Math.cos(mark.yaw),y+1.79,z-.47*Math.sin(mark.yaw)+.21,.69,mark.yaw,mark.yaw)
+      this.physics.block(x,y+1.01,z,.38,1.03,.39,mark.yaw)
       this.contacts.push({x,z,radius:1.3,strength:.64})
     }
     this.waymarks=marks
@@ -868,7 +854,7 @@ export class Sculpt {
     this.windBearings.forEach((mark,i)=>{
       const x=overlookSite.x+mark.x,z=overlookSite.z+mark.z
       const lift=T.MathUtils.smoothstep(this.waymarkLift,0,1)
-      this.vanePose.position.set(x,height(x,z)+1.15,z)
+      this.vanePose.position.set(x,height(x,z)+2.18,z)
       this.vanePose.rotation.set(0,0,0,'YXZ')
       this.vanePose.rotation.y=mark.yaw
       this.vanePose.rotation.x=-1.43*lift
@@ -890,7 +876,15 @@ export class Sculpt {
     this.flushCrowns()
     // Bake flag anchors and phase once. The small travelling fold is shared
     // by visible and shadow vertices, without CPU normal/index uploads.
-    const flags = this.cloth.map(({ m,phase }) => {
+    const flags = this.cloth.map(({ m,phase,bearing }) => {
+      const position=m.geometry.getAttribute('position')
+      const fold=new Float32Array(position.count*3)
+      if(bearing!==undefined)for(let i=0;i<position.count;i++){
+        fold[i*3]=-position.getY(i)
+        fold[i*3+1]=-Math.sin(bearing)
+        fold[i*3+2]=-Math.cos(bearing)
+      }
+      m.geometry.setAttribute('flagFold',new T.BufferAttribute(fold,3))
       m.updateMatrix()
       const g=m.geometry.applyMatrix4(m.matrix)
       const bias=phase+m.position.x*.019+m.position.z*.071
@@ -903,12 +897,19 @@ export class Sculpt {
     if(banners && this.textile){
       const displacement=(shader:{uniforms:Record<string,T.IUniform>;vertexShader:string})=>{
         shader.uniforms.flagClock=this.breeze
-        shader.vertexShader='attribute float flagPhase; uniform float flagClock;\n'+shader.vertexShader.replace(
+        shader.uniforms.flagUnfurl=this.flagUnfurl
+        shader.vertexShader='attribute float flagPhase; attribute vec3 flagFold; uniform float flagClock,flagUnfurl;\n'+shader.vertexShader.replace(
           '#include <begin_vertex>',`#include <begin_vertex>
             float loose=uv.y;
             float swell=.5+.5*sin(flagClock*1.26+flagPhase-loose*2.17);
             float fold=sin(flagClock*2.51+flagPhase*.92+uv.x*2.8-loose*5.1);
-            transformed+=vec3(.28,.11,-.79)*loose*(.22+.61*swell+.17*fold);`)
+            if (flagFold.x>0.) {
+              float spread=flagUnfurl*(.69+.20*swell+.11*fold);
+              transformed.y+=flagFold.x*(.88-.49*flagUnfurl+.047*fold*spread);
+              transformed.xz+=flagFold.yz*flagFold.x*spread;
+            } else {
+              transformed+=vec3(.28,.11,-.79)*loose*(.22+.61*swell+.17*fold);
+            }`)
       }
       this.textile.onBeforeCompile=displacement
       const mesh=new T.Mesh(banners,this.textile)
@@ -928,6 +929,7 @@ export class Sculpt {
     if(this.waymarkLift===this.waymarkTarget)return
     this.waymarkLift=T.MathUtils.damp(this.waymarkLift,this.waymarkTarget,2.1,dt)
     if(Math.abs(this.waymarkLift-this.waymarkTarget)<.001)this.waymarkLift=this.waymarkTarget
+    this.flagUnfurl.value=this.waymarkLift
     this.poseWaymarks()
   }
 }

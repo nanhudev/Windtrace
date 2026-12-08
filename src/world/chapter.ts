@@ -1,3 +1,5 @@
+import { TUNE } from '../core/config'
+
 // Chapter one uses metres, with north along negative Z. Keep scenery, collision,
 // cinematics and journey state on the same survey.
 export type Site = Readonly<{ x: number; z: number }>
@@ -21,4 +23,4 @@ export const campSites = [
   { x: -62, z: -64 },
   { x: 12, z: -108 },
 ] as const
-export const chapterVistaDistance = 760
+export const chapterVistaDistance = TUNE.camera.far

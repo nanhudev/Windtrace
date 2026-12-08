@@ -5,6 +5,7 @@ import { Meadow } from './meadow'
 import {
   daylight,
   sunDirection,
+  resetCanopies,
 } from '../render/daylight'
 import { Air } from './air'
 import { moveClouds } from './clouds'
@@ -15,7 +16,7 @@ export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffe6c2, 3.43)
+  sun = new T.DirectionalLight(0xffdfb1, 3.37)
   private env: T.WebGLRenderTarget
   private readonly visible = new WorldVisibility()
   private readonly occluders = new WorldVisibility()
@@ -26,6 +27,7 @@ export class World {
     physics: Physics,
   ) {
     scene.fog = null
+    scene.userData.meadowSkylight = true
     // A procedural high-dynamic-range panorama provides directional sky irradiance, a warm ground bounce and metallic reflections.
     const w = 128,
       h = 64,
@@ -47,9 +49,9 @@ export class World {
           sky = T.MathUtils.smoothstep(y, -.16, .4)
         data.set(
           [
-            T.MathUtils.lerp(.122, .27, sky) + glow,
-            T.MathUtils.lerp(.111, .45, sky) + glow * .85,
-            T.MathUtils.lerp(.086, .69, sky) + glow * .63,
+            T.MathUtils.lerp(.106, .248, sky) + glow,
+            T.MathUtils.lerp(.113, .47, sky) + glow * .85,
+            T.MathUtils.lerp(.105, .73, sky) + glow * .63,
             1,
           ],
           (j * w + i) * 4,
@@ -61,11 +63,12 @@ export class World {
     const gen = new T.PMREMGenerator(renderer)
     this.env = gen.fromEquirectangular(t)
     scene.environment = this.env.texture
-    scene.environmentIntensity = .60
+    scene.environmentIntensity = .64
     t.dispose()
     gen.dispose()
     scene.add(this.sun, this.sun.target)
-    scene.add(new T.HemisphereLight(0xbfdeff, 0xb09f7b, .66))
+    scene.add(new T.HemisphereLight(0xb4daff, 0x9eaa8d, .67))
+    resetCanopies()
     this.scenery = new Sculpt(scene, physics)
     this.scenery.build()
     scene.add(painterlyGround(this.scenery.contacts, this.scenery.solids))

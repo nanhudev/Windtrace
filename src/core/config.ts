@@ -19,6 +19,7 @@ export const TUNE = {
   dodge: { duration: 0.26, invulnerable: 0.18, cooldown: 0.55, speed: 14.5, hitstunLock: 0.075, perfectWindow: 0.20 },
   camera: {
     fov: 72,
+    far: 760,
     distance: 5.3,
     pitch: 0.285,
     framingTilt: 0.105,

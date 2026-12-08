@@ -381,6 +381,7 @@ export async function fieldChecks(g: Run) {
   start()
   const finalBoss = g.enemies.find(e => e.kind === 'duelist')!
   g.physics.reset(finalBoss.home.x, finalBoss.home.z + 1.52)
+  finalBoss.wake()
   finalBoss.hp = 1
   finalBoss.enter('broken', 12)
   tap(0)
@@ -425,4 +426,5 @@ export async function fieldChecks(g: Run) {
     total: cases.length,
     cases,
   })
+  return cases
 }

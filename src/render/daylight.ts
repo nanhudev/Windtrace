@@ -9,6 +9,9 @@ export const foregroundFade = {
   strength: { value: 0 },
 }
 const crowns: { x: number; z: number; rx: number; rz: number }[] = []
+export function resetCanopies() {
+  crowns.length = 0
+}
 export function canopy(x: number, z: number, scale: number) {
   crowns.push({
     x: x - (4.1 * scale * sunOffset.x) / sunOffset.y,

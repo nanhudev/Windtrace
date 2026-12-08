@@ -1,6 +1,7 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
-import { chapterArea, inscriptionAt } from '../game/chapter-story'
+import { chapterArea, atOverlook } from '../game/chapter-story'
+import { MeadowInscriptions } from '../game/inscriptions'
 import { overlookSite } from '../world/chapter'
 import { camps, journeyOrder } from '../game/field'
 import type { Run } from '../game/run'
@@ -23,7 +24,7 @@ export class HUD {
   private nextZone = ''
   private zoneWait = 0
   private zoneTime = 0
-  private verseTime = 0
+  private readings = new MeadowInscriptions()
   private life: HTMLElement
   private lifeText: HTMLElement
   private posture: HTMLElement
@@ -105,7 +106,8 @@ export class HUD {
       this.enemies.reset()
       this.lastRun = g.seed
       this.lastZone = this.nextZone = ''
-      this.zoneWait = this.zoneTime = this.verseTime = 0
+      this.zoneWait = this.zoneTime = 0
+      this.readings = new MeadowInscriptions()
     }
     this.lastTime = g.elapsed
     this.root.style.setProperty('--reveal', clamp01((entry - .42) / .58).toFixed(3))
@@ -125,7 +127,7 @@ export class HUD {
     }
     this.markZone(g, dt, entry)
     this.region.classList.toggle('announcement-visible',
-      !this.zone.hidden && this.zoneTitle.textContent === this.region.textContent)
+      !this.zone.hidden && !this.zone.classList.contains('inscribed') && this.zoneTitle.textContent === this.region.textContent)
 
     const finish = g.finishTarget
     this.markEnemies(g, camera, dt, settings.enemyBars, finish)
@@ -167,27 +169,21 @@ export class HUD {
   }
 
   private markZone(g: Run, dt: number, entry: number) {
-    if (entry >= .92 && !g.practice && !g.map && g.ending === 0) {
+    if (!g.practice && !g.map) {
       const p = g.physics.pos
-      if (this.verseTime <= 0) {
-        const mark = inscriptionAt(p.x, p.z, g.completed, g.inscriptions)
-        if (mark) {
-          g.inscriptions.add(mark.id)
-          this.verseTime = 3
-          this.zoneTime = 0
-          this.lastZone = this.nextZone = g.area
-          this.zoneTitle.textContent = g.area
-          this.zoneSubtitle.lang = 'zh-CN'
-          this.zoneSubtitle.textContent = mark.line
-        }
-      }
-      if (this.verseTime > 0) {
-        this.verseTime = Math.max(0, this.verseTime - dt)
+      const quiet = entry >= .92 && !this.locale.hidden && g.ending === 0
+      const mark = this.readings.update(p.x, p.z, g.completed, quiet, dt, g.inscriptions)
+      this.zone.classList.toggle('inscribed', !!mark)
+      if (mark) {
+        this.zoneTime = 0
         this.zone.hidden = false
-        this.zone.style.opacity = String(Math.min(clamp01((3 - this.verseTime) / .42), clamp01(this.verseTime / .65)))
+        this.zone.style.opacity = this.readings.opacity.toFixed(3)
+        this.zoneTitle.textContent = g.area
+        this.zoneSubtitle.lang = 'zh-CN'
+        this.zoneSubtitle.textContent = mark.line
         return
       }
-    }
+    } else this.zone.classList.remove('inscribed')
     if (this.locale.hidden) this.zoneTime = 0
     if (entry < .92 || this.locale.hidden) {
       this.zone.hidden = true
@@ -215,12 +211,17 @@ export class HUD {
 
   private markWayfinding(g: Run, camera: PerspectiveCamera) {
     const pos = g.physics.pos
+    const guide = this.guidance.parentElement!
+    if (g.map || g.practice || (g.completed && atOverlook(pos.x, pos.z))) {
+      guide.hidden = true
+      return
+    }
     const next = journeyOrder.find(camp => g.enemies.some(e => e.camp === camp && e.hp > 0))
     const toOverlook = g.completed && !g.inscriptions.has('bearings')
     const destination = toOverlook ? [overlookSite.x, overlookSite.z] : next === undefined ? undefined : camps[next].center
     const label = toOverlook ? '北崖风标' : next === undefined ? '' : camps[next].name
-    this.guidance.parentElement!.hidden = g.practice || !destination
-    if (g.practice || !destination) return
+    guide.hidden = !destination
+    if (!destination) return
 
     const dx = destination[0] - pos.x, dz = destination[1] - pos.z
     const distance = Math.round(Math.hypot(dx, dz))

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
-import { Vector3 } from 'three'
+import { Scene, Vector3 } from 'three'
+import { foes } from '../src/actors/enemy'
+import { fixedPosts } from '../src/game/field'
+import { Sculpt } from '../src/world/scenery'
 import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
 import { archSites, campSites, overlookSite, spawnSite, towerSite } from '../src/world/chapter'
@@ -83,6 +86,27 @@ test('plant roots match the collision surface across the pass, wings and cliff',
         assert.ok(Math.abs(point.y - .008 - floor) < .002)
       }
     }
+  } finally {
+    physics.world.free()
+  }
+})
+
+test('the built arcades and summit stairs leave the approach and all 13 enemy posts clear', () => {
+  const physics = new Physics()
+  try {
+    new Sculpt(new Scene(), physics).build()
+    physics.reset(roadCenter(-38), -38)
+    for (const {post: [kind,x,z]} of fixedPosts) {
+      assert.ok(physics.enemySpawn(x,z,foes[kind].r), `blocked ${kind} post at ${x},${z}`)
+    }
+    // A raised uphill face previously stopped an ordinary sprint at z=-84.
+    for (let i = 0; i < 1300 && physics.pos.z > -103; i++) {
+      const nextZ = physics.pos.z - 2
+      const dx = roadCenter(nextZ) - physics.pos.x, length = Math.hypot(dx, 2)
+      physics.tick(TUNE.step, dx/length, -2/length, false, TUNE.move.speed, 0, TUNE.move.turn)
+    }
+    assert.ok(physics.pos.z <= -103, `approach stopped at ${physics.pos.toArray()}`)
+    assert.ok(physics.grounded)
   } finally {
     physics.world.free()
   }

@@ -4,7 +4,7 @@ import { clamp } from '../core/config'
 const size = 128
 const span = 275
 const speed = 1.57
-const shadeLoss = .32
+const shadeLoss = .28
 export const meadowWind = new Vector2(.35, -.94).normalize()
 const data = new Uint8Array(size * size)
 

@@ -35,7 +35,7 @@ export class WorldVisibility {
   private readonly projection = new T.Matrix4()
   private readonly lastPosition = new T.Vector3(Infinity,Infinity,Infinity)
   private readonly lastRotation = new T.Quaternion()
-  private lastLens = NaN
+  private readonly lastLens = new T.Vector2(NaN, NaN)
 
   add(mesh: T.Mesh, patchSize: number, shadow?: WorldVisibility) {
     if (shadow && mesh.castShadow && mesh.parent) {
@@ -107,13 +107,13 @@ export class WorldVisibility {
 
   update(camera: T.Camera) {
     camera.updateMatrixWorld()
-    const lens=camera.projectionMatrix.elements[5]
+    const lens=camera.projectionMatrix.elements
     if(camera.position.distanceToSquared(this.lastPosition)<1 &&
       Math.abs(camera.quaternion.dot(this.lastRotation))>.9997 &&
-      Math.abs(lens-this.lastLens)<.021) return
+      Math.abs(lens[0]-this.lastLens.x)<.01 && Math.abs(lens[5]-this.lastLens.y)<.01) return
     this.lastPosition.copy(camera.position)
     this.lastRotation.copy(camera.quaternion)
-    this.lastLens=lens
+    this.lastLens.set(lens[0],lens[5])
     this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     this.select(this.frustum)
   }

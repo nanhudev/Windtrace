@@ -328,8 +328,8 @@ export class Run {
     else this.physics.reset(spawnSite.x, spawnSite.z)
     if (saved) {
       const [x, z] = saved.position
-      for (let i = 0; i <= 24; i++) {
-        const radius = 0.24 * Math.sqrt(i)
+      for (let i = 0; i <= 144; i++) {
+        const radius = 0.48 * Math.sqrt(i)
         const px = clamp(x + Math.cos(i * 2.39996) * radius, -TUNE.map.extent + 1, TUNE.map.extent - 1)
         const pz = clamp(z + Math.sin(i * 2.39996) * radius, -TUNE.map.extent + 1, TUNE.map.extent - 1)
         if (!this.physics.freeSpawn(px, pz)) continue
@@ -417,7 +417,7 @@ export class Run {
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
     const id = ++this.uid
-    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318)
+    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318, this.physics.height)
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)

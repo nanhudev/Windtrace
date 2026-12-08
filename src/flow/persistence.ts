@@ -1,5 +1,6 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { campSites, spawnSite } from '../world/chapter'
+import { campSites, overlookSite, spawnSite, towerSite, type Site } from '../world/chapter'
+import { roadCenter } from '../world/terrain'
 import { chapterArea, inscriptions } from '../game/chapter-story'
 import { bossId, fixedPosts, totalFoes } from '../game/field'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
@@ -65,6 +66,34 @@ function relocate(x: number, z: number): [number, number] {
   if (nearest === 0) return [spawnSite.x, spawnSite.z]
   const site = campSites[nearest-1]
   return [site.x, site.z + 8]
+}
+
+// Two shipped producers used envelope version 2. Only the reviewed prairie
+// writes checkpoint.inscriptions (including [] on a fresh journey). Across
+// these layouts enemy slots are identical; just translate local landmarks.
+const currentLayout = 'four-act-prairie'
+const publishedStations = [[-6,18], [-53,-31], [51,-43], [3,-51], [-64,-67], [12,-114]]
+type MigrationAnchor = readonly [x: number, z: number, target: Site]
+const publishedAnchors: readonly MigrationAnchor[] = [
+  ...publishedStations.map(([x,z], i): MigrationAnchor => [x, z, campSites[i]]),
+  [0, 72, spawnSite], [23, -122, towerSite], [12, -129, overlookSite],
+  ...[[5,38], [-15,0], [-12,-20], [16,-89]].map(([x,z]): MigrationAnchor => [x, z, { x: roadCenter(z), z }]),
+]
+function relocatePublished(save: JourneySave) {
+  const [x,z] = save.position
+  let nearest: MigrationAnchor | undefined
+  let distance = 32
+  for (const anchor of publishedAnchors) {
+    const d = Math.hypot(x - anchor[0], z - anchor[1])
+    if (d < distance) { nearest = anchor; distance = d }
+  }
+  if (!nearest) return
+  const [oldX, oldZ, target] = nearest
+  // Preserve the local offset within a court. In the open field, let the
+  // adjustment fade instead of pulling an explorer all the way back to camp.
+  const t = Math.max(0, (distance - 14) / 18)
+  const weight = 1 - t * t * (3 - 2 * t)
+  save.position = [x + (target.x - oldX) * weight, z + (target.z - oldZ) * weight]
 }
 
 export function decodeJourney(value: unknown, legacy = false, oldLayout = false): JourneySave | null {
@@ -146,8 +175,13 @@ export class JourneyStore {
     this.raw = current.raw
     this.legacy = current.legacy
     const data = parse(current.raw)
-    const supported = data.version === 1 || data.version === 2
+    const supported = data.version === 1 || data.version === 2 ||
+      (data.version === 3 && data.layout === currentLayout)
     this.checkpoint = supported ? decodeJourney(data.checkpoint, current.legacy, data.version === 1) : null
+    if (this.checkpoint && data.version === 2 && !Array.isArray(record(data.checkpoint).inscriptions) &&
+        this.checkpoint.position.every(v => Math.abs(v) <= 139)) {
+      relocatePublished(this.checkpoint)
+    }
     this.result = supported ? decodeResult(data.result) : null
     if (this.storage) this.status = 'saved'
   }
@@ -204,7 +238,7 @@ export class JourneyStore {
         return false
       }
     }
-    const encoded = JSON.stringify({ version: 2, checkpoint, result })
+    const encoded = JSON.stringify({ version: 3, layout: currentLayout, checkpoint, result })
     const written = write(this.storage, saveKey, encoded)
     this.checkpoint = checkpoint
     this.result = result

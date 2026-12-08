@@ -90,12 +90,12 @@ export class Enemy {
   private dormantClock = 0
   private lastSide = 0
 
-  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number) {
+  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number, groundHeight = height) {
     this.rig = new Rig(kind)
     this.spec = foes[kind]
     this.hp = this.spec.hp
     this.attack = attacks[kind][0]
-    this.pos.set(x, height(x, z), z)
+    this.pos.set(x, groundHeight(x, z), z)
     this.previous.copy(this.pos)
     this.home.copy(this.pos)
     this.pose(0)

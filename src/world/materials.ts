@@ -2,11 +2,11 @@ import { MathUtils } from 'three'
 import { campSites, overlookSite, spawnSite } from './chapter'
 
 export const meadowColors = {
-  hollow: '#4e7756',
-  sunlit: '#a9a76b',
-  grass: '#679365',
-  dryGrass: '#b6a972',
-  reed: '#ccaf78',
+  hollow: '#316744',
+  sunlit: '#a0ae54',
+  grass: '#487848',
+  dryGrass: '#aeaf62',
+  reed: '#d7be7c',
 }
 
 // The blades and the underlying hillside share the same metre-scale colour field.
@@ -57,4 +57,9 @@ export const meadowFinish = {
   bark: .92,
   canopy: .88,
   cloth: .87,
+}
+
+export function roadShoulder(z: number, side: number) {
+  return .51 * Math.sin(z * .31 + side * 1.7) + .23 * Math.cos(z * .72 - side * .91)
+    + .21 * Math.sin(z * .105 - side)
 }

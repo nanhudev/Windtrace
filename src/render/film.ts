@@ -6,7 +6,7 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, mono, vignette, contactAO, nearZ, farZ, impact, cold;
+uniform float density, mono, vignette, contactAO, nearZ, farZ, impact, cold, meadowSkylight;
 uniform vec2 strikeDirection;
 uniform float strikeRim;
 varying vec2 v;
@@ -80,7 +80,9 @@ void main() {
     (1.-smoothstep(.46,.77,color.g/max(.01,color.r))) * (1.-smoothstep(.7,1.25,color.r));
   float silver = pow(max(light,0.),1.15)*1.28;
   vec3 desaturated = mix(vec3(silver), color, max(hot*.96,cinnabar*.94));
-  vec3 exposed = mix(color * 1.31, desaturated * 1.19, mono);
+  vec3 exposed = mix(color * mix(1.31,1.19,meadowSkylight), desaturated * 1.19, mono);
+  // A small skylight toe separates shaded stone faces while preserving black in the parry grade.
+  exposed += vec3(.002, .004, .006) * (1. - smoothstep(.035,.32,light)) * (1. - mono) * meadowSkylight;
   vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);
   float shade = 1. - smoothstep(.09,.48,printLight);
@@ -180,6 +182,7 @@ export class Film {
         strikeDirection: { value: new T.Vector2(.5, .5) },
         strikeRim: { value: 0 },
         contactAO: { value: 1 },
+        meadowSkylight: { value: 0 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
       },
@@ -244,6 +247,7 @@ export class Film {
     u.contactAO.value = this.contactAO && !this.blur ? 1 : 0
     u.impact.value = impact
     u.cold.value = clamp(cold, 0, 1)
+    u.meadowSkylight.value = scene.userData.meadowSkylight ? 1 : 0
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     u.strikeRim.value = hitRim

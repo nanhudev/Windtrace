@@ -23,7 +23,7 @@ void main() {
 }`
 const cueFragment = `
 uniform vec3 tint;
-uniform float opacity;
+uniform float opacity, warningEdge;
 varying vec2 point;
 void main() {
   float tail = max(0.0, 1.0 - abs(point.x));
@@ -31,17 +31,21 @@ void main() {
   float core = 1.0 - smoothstep(width, width + max(fwidth(point.y), .08), abs(point.y));
   float hair = 1.0 - smoothstep(.035, .035 + max(fwidth(point.y), .05), abs(point.y));
   float value = (core * .72 + hair * .24) * pow(tail, .82) * opacity;
-  gl_FragColor = vec4(tint, value);
+  // A cool flank below the reflection keeps the blade readable against sunlit limestone.
+  float flank = warningEdge * tail * (1.0 - smoothstep(.25, .78, abs(point.y + .27)));
+  float edge = flank * opacity * .9 * (1.0 - core);
+  gl_FragColor = vec4(mix(tint, vec3(.052, .079, .087), edge / max(.0001, value + edge)), value + edge);
   #include <colorspace_fragment>
 }`
 
 type Cue = T.Mesh<T.PlaneGeometry, T.ShaderMaterial>
-function bladeGlint() {
+function bladeGlint(warningEdge = false) {
   const mesh = new T.Mesh(plane, new T.ShaderMaterial({
     uniforms: {
       direction: { value: new T.Vector3(1, .2, 0) },
       extent: { value: new T.Vector2(.42, .08) },
       tint: { value: steel.clone() },
+      warningEdge: { value: Number(warningEdge) },
       opacity: { value: 0 },
     },
     vertexShader: cueVertex,
@@ -119,7 +123,7 @@ export class CombatSignals {
 
   constructor(scene: T.Object3D, private readonly ground?: (x: number, z: number) => number) {
     this.slots = Array.from({ length: 40 }, () => {
-      const mark = bladeGlint()
+      const mark = bladeGlint(true)
       scene.add(mark)
       return { id: 0, mark, whiteAt: 0, bright: false }
     })
@@ -196,8 +200,8 @@ export class CombatSignals {
     slot.bright = white
     const peak = white && !peril && this.time - slot.whiteAt < .038
     const approach = 1 - clamp(seconds / .41, 0, 1)
-    const width = peril ? .33 + approach * .17 : peak ? .54 : white ? .32 : .22
-    const opacity = peril ? .42 + approach * .48 : peak ? 1 : white ? .72 : .27 + approach * .48
+    const width = peril ? .33 + approach * .17 : peak ? .64 : white ? .45 : .35 + approach * .09
+    const opacity = peril ? .42 + approach * .48 : peak ? 1 : white ? .82 : .54 + approach * .35
     axis.subVectors(tip, base).normalize()
     this.reflection(slot.mark, tip, axis, peril ? darkRed : white ? steel : heavy ? heated : hotSteel,
       width, opacity * (this.reduced ? .58 : 1))

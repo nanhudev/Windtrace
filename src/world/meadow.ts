@@ -2,8 +2,8 @@ import * as T from 'three'
 import { TUNE, clamp, rng } from '../core/config'
 import { daylight } from '../render/daylight'
 import { meadowWind } from './clouds'
-import { altarClearing, grassWaveShader, grassWindTime, meadowColors, meadowFinish, meadowWarmth, roadCoverage, roadHalfWidth } from './materials'
-import { groundSurface, track, type GroundContact } from './terrain'
+import { altarClearing, grassWaveShader, grassWindTime, meadowColors, meadowFinish, meadowWarmth, roadCoverage, roadHalfWidth, roadShoulder } from './materials'
+import { groundSurface, roadCenter, type GroundContact } from './terrain'
 
 type P = [number, number, number]
 export type FloraSource = { position: P; petal: boolean }
@@ -169,7 +169,7 @@ export class Meadow {
   private readonly lastEye = new T.Vector3(Infinity, Infinity, Infinity)
   private readonly heading = new T.Vector3()
   private readonly lastHeading = new T.Vector3()
-  private lastLens = NaN
+  private readonly lastLens = new T.Vector2(NaN, NaN)
   private readonly frustum = new T.Frustum()
   private readonly plantBounds = new T.Sphere(new T.Vector3(), 3.15)
   private readonly projection = new T.Matrix4()
@@ -204,7 +204,8 @@ export class Meadow {
               const z = (j + random() - .5) * style.gap
               const patch = noise(x * .048, z * .048)
               const band = noise(x * .082 + 9, z * .073 + 29)
-              const shoulder = clamp((track(x,z) - roadHalfWidth(z) + .28 + (band-.5)*1.05) / 1.65, 0, 1)
+              const lateral = x - roadCenter(z)
+              const shoulder = clamp((Math.abs(lateral) - roadShoulder(z,Math.sign(lateral)) - roadHalfWidth(z) + .28 + (band-.5)*1.05) / 1.65, 0, 1)
               const verge = 1 - roadCoverage(z) * (1 - shoulder)
               const threshold = tier < 2 ? .65 + .32 * patch : tier === 2 ?
                 Math.max(0, band-.46) * .69 : Math.max(0, .43-Math.abs(band-.53)*1.24) * .44
@@ -288,7 +289,7 @@ export class Meadow {
           vec4 fade=grassFade[kind];
           float wave, weave;
           float crest=meadowCrest(anchor.xz,wave,weave);
-          float flex=bend*bend*grassFlex[kind];
+          float flex=bend*bend*grassFlex[kind]*mix(1.,1.29,smoothstep(70.,117.,-anchor.z));
           vec2 stepAway=anchor.xz-traveler.xz;
           float stepPush=1.-smoothstep(.16,1.22+1.9*windStep,length(stepAway));
           vec2 stepSide=vec2(-stepAxis.y,stepAxis.x);
@@ -302,6 +303,7 @@ export class Meadow {
           transformed.xz*=scale*(.65+.35*scale);
           transformed.y*=scale;`)
     }
+    material.addEventListener('dispose', () => shapes.dispose())
     daylight(material,'grass')
     return material
   }
@@ -319,10 +321,10 @@ export class Meadow {
     this.speed.value=speed
     const eye=camera.position
     camera.getWorldDirection(this.heading)
-    const lens = camera.projectionMatrix.elements[5]
+    const lens = camera.projectionMatrix.elements
     if(eye.distanceToSquared(this.lastEye)<1.44 && this.heading.dot(this.lastHeading)>.997 &&
-      Math.abs(lens-this.lastLens)<.02) return
-    this.lastLens = lens
+      Math.abs(lens[0]-this.lastLens.x)<.005 && Math.abs(lens[5]-this.lastLens.y)<.005) return
+    this.lastLens.set(lens[0],lens[5])
     this.lastEye.copy(eye)
     this.lastHeading.copy(this.heading)
     camera.updateMatrixWorld()

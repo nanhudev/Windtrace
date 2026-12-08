@@ -18,7 +18,7 @@ import { HorizonSilhouettes } from './world/visibility'
 import { Fauna } from './world/fauna'
 import { Interface } from './ui/interface'
 import { boundaryWind, height } from './world/terrain'
-import { chapterVistaDistance, spawnSite } from './world/chapter'
+import { chapterVistaDistance, overlookSite, spawnSite } from './world/chapter'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 import type { MapMount } from './maps/mount'
@@ -47,7 +47,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   const gameplay = new T.Group(), camera = new ChaseCamera(), input = new Input(canvas)
   scene.add(gameplay)
   const map = mount?.map
-  if (!map) camera.camera.far = chapterVistaDistance
+  if (map) camera.camera.far = 320
   const physics = mount ? new Physics({
     world: mount.physics, height: (x, z) => mount.map.height(x, z),
     spawn: mount.map.getSpawn().at, size: mount.map.size ?? 256, movement: input => mount.map.movement?.(input) ?? ordinaryMotion,
@@ -344,7 +344,9 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
       ? .34 + camera.battle * .56 : 0
     const rimGust = game.mode === 'play' ? map ? physics.traversal?.wind ?? 0 : boundaryWind(position.x, position.z) * .65 : 0
-    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + rimGust)
+    const altarWind = world && game.mode === 'play' && !game.practice
+      ? .58 * (1 - T.MathUtils.smoothstep(Math.hypot(position.x - overlookSite.x, position.z - overlookSite.z), 8, 61)) : 0
+    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + Math.max(rimGust, altarWind))
     session.update(dt)
     ui.update(dt, active, entry.progress)
     if (gameplay.visible) {
