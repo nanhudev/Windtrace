@@ -25,6 +25,7 @@ export class CombatDirector {
   private slots = new Map<number, Slot>()
   private fallback: FightOrder = { primary: false, anchor: new Vector3(), reserve: () => false }
   private now = 0
+  private player = new Vector3()
   private lastImpact = -Infinity
   activeMelee = 0
   activeRanged = 0
@@ -41,6 +42,7 @@ export class CombatDirector {
 
   update(now: number, player: Vector3, enemies: readonly Enemy[]) {
     this.now = now
+    this.player.copy(player)
     this.activeMelee = this.activeRanged = 0
     this.prepLane(this.melee, player)
     this.prepLane(this.ranged, player)
@@ -117,7 +119,8 @@ export class CombatDirector {
   private reserve(e: Enemy, move: EnemyAttack) {
     const current = this.laneFor(e)
     if (current.candidate !== e || current.active || this.now < current.readyAt) return false
-    const first = this.now + contactTime(move.beats[0])
+    const travel = e.ranged ? Math.max(0, Math.sqrt(e.pos.distanceToSquared(this.player)) - 1.48) / 8.2 : 0
+    const first = this.now + contactTime(move.beats[0]) + travel
     const other = e.ranged ? this.melee : this.ranged
     if (first - this.lastImpact < impactSpacing + 0.12 || Math.abs(first - other.firstImpact) < impactSpacing + 0.12)
       return false

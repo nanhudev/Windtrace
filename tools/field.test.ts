@@ -4,10 +4,11 @@ import { Vector3 } from 'three'
 import { height } from '../src/world/terrain'
 import { GroundArc } from '../src/game/technique-combat'
 import { techniqueTune } from '../src/game/techniques'
-import { camps, totalFoes, Growth } from '../src/game/field'
+import { camps, fixedPosts, totalFoes, Growth } from '../src/game/field'
 
 test('fixed posts award experience and level up at the authored thresholds', () => {
   assert.equal(totalFoes, 13)
+  assert.deepEqual(fixedPosts.flatMap(({ post }, i) => post[0] === 'wisp' ? [i + 1] : []), [9, 12])
   assert.equal(camps.length, 6)
   const g = new Growth()
   const clear = (index: number) => {
@@ -24,7 +25,7 @@ test('fixed posts award experience and level up at the authored thresholds', () 
   assert.equal(g.level, 4)
   clear(2)
   clear(4)
-  assert.equal(g.earned, 434)
+  assert.equal(g.earned, 458)
   assert.equal(g.level, 5)
   assert.equal(g.next, 210)
   clear(5)

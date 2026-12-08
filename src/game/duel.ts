@@ -2,7 +2,7 @@ import { clamp } from '../core/config'
 import type { EnemyKind } from '../actors/enemy'
 
 export const duelRules = {
-  parryPosture: { roamer: 1, beast: 0.72, guardian: 0.4, duelist: 0.28 },
+  parryPosture: { roamer: 1, beast: 0.72, guardian: 0.4, duelist: 0.28, wisp: 0.84 },
   postureBreak: 1.8,
   postureRest: 2.2,
   postureDecay: 0.12,

@@ -15,6 +15,7 @@ import { Effects } from './render/effects'
 import { Film } from './render/film'
 import { World } from './world/world'
 import { HorizonSilhouettes } from './world/visibility'
+import { Fauna } from './world/fauna'
 import { Interface } from './ui/interface'
 import { boundaryWind, height } from './world/terrain'
 import { Session } from './flow/session'
@@ -33,6 +34,7 @@ export async function boot(sound: Sound) {
     game = new Run(gameplay, physics, input, effects, sound),
     session = new Session(game),
     world = new World(scene, film.renderer, physics),
+    fauna = new Fauna(scene),
     ui = new Interface(session, camera, film, world),
     opening = new Opening(scene, game.sound),
     hands = new FirstPersonRig(game.hero),
@@ -301,6 +303,7 @@ export async function boot(sound: Sound) {
       game.mode === 'play' && game.dodgeTime > 0,
       gust,
     )
+    fauna.update(dt,physics.pos,game.mode === 'play')
     active.updateMatrixWorld()
     foregroundFade.anchor.value.copy(position)
     foregroundFade.anchor.value.y += 1.17

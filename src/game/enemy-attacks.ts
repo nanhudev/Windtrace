@@ -3,7 +3,7 @@ import type { EnemyKind } from '../actors/enemy'
 
 export type AttackStyle =
   | 'sweep' | 'thrust' | 'leap' | 'cross-leap' | 'tail'
-  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'crescent' | 'low-sweep'
+  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'crescent' | 'low-sweep' | 'wind-arrow'
 
 export type EnemyBeat = {
   style: AttackStyle
@@ -51,6 +51,9 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
     { name: '拖锤低位大横扫', beats: [beat('drag', 0.51, 0.46, 0.92, 0.29, 3.27, 2.6, 1.24, true)] },
     { name: '跃起镇地', beats: [beat('stomp', 0.66, 0.55, 0.91, 0.56, 3.0, 1.8, 1.54, true, true)] },
   ],
+  wisp: [
+    { name: '风翎追矢', beats: [beat('wind-arrow', .61, .37, .88, .26, 12.2, 0, .88)] },
+  ],
   duelist: [
     { name: '居合突袭二连', beats: [
       beat('iai', 0.52, 0.31, 0.12, 0.23, 3.25, 7.5, 1.15),
@@ -67,15 +70,11 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
     { name: '猩红下段横扫', beats: [beat('low-sweep', 0.54, 0.40, 0.81, 0.33, 3.16, 3.10, 1.48, true, true)] },
   ],
 }
-export const windArrow: EnemyAttack = {
-  name: '侧翼风矢',
-  beats: [beat('crescent', 0.59, 0.35, 0.95, 0.30, 12.5, 0, 0.7)],
-}
-
 const duelistSequence = [1, 4, 0, 5, 2, 3] as const
 
 export function pickAttack(kind: EnemyKind, serial: number, distance: number, behind: boolean, second: boolean) {
   const choices = attacks[kind]
+  if (kind === 'wisp') return choices[0]
   if (kind === 'roamer') return choices[distance > 2.05 || serial % 3 === 1 ? 1 : 0]
   if (kind === 'beast') return choices[behind && distance < 2.02 ? 2 : serial % 2]
   if (kind === 'guardian') return choices[serial % 3 === 2 || (distance < 2.05 && behind) ? 2 : serial % 2]

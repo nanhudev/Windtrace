@@ -227,6 +227,15 @@ export async function verifyDuel(page, url) {
     const finisher = { hp: g.hp, wind: g.defense.wind, foeHP: first.hp }
 
     start()
+    const scout = g.spawn('wisp', 0, -1.5)
+    scout.face = 0
+    scout.wind()
+    const arrowCue = until(() => g.events.some(event => event.name === 'wind-arrow-cue'), 280)
+    if (arrowCue) press('KeyQ')
+    const reflected = until(() => scout.hp < 42, 240) && g.events.some(event => event.name === 'reflect')
+    const arrow = { cue: arrowCue, reflected, hp: g.hp, damage: 42 - scout.hp }
+
+    start()
     const unseen = g.spawn('roamer', -3.4, 10.5)
     unseen.face = Math.PI
     unseen.wind()
@@ -242,7 +251,7 @@ export async function verifyDuel(page, url) {
     outsider.wind()
     step(2)
     const altar = { isolated: g.duelArena, boss: boss.alert, outsider: outsider.state, attack: outsider.attackLive }
-    return { guard, danger, dangerFrame, dash, jump, heal, refills, opening, finisher, offscreen, altar }
+    return { guard, danger, dangerFrame, dash, jump, heal, refills, opening, finisher, offscreen, altar, arrow }
   })
   const { dangerFrame, ...results } = check
   console.log('World combat checks', JSON.stringify(results))
@@ -265,6 +274,7 @@ export async function verifyDuel(page, url) {
   assert.equal(check.heal.save.charges, 2)
   assert.equal(check.refills, 3)
   assert.equal(check.offscreen, true)
+  assert.deepEqual(check.arrow, { cue: true, reflected: true, hp: 100, damage: 27 })
   assert.deepEqual(check.altar, { isolated: true, boss: true, outsider: 'returning', attack: false })
   assert.deepEqual(check.opening, { window: 1.8, posture: 1, broken: 0 })
   assert.ok(check.finisher.hp >= 89 && check.finisher.wind >= 52 && check.finisher.foeHP < 20)

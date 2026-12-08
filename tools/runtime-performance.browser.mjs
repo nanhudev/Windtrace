@@ -1,23 +1,14 @@
 import assert from 'node:assert/strict'
 import { createServer as createHttpServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
-import { extname, resolve, sep } from 'node:path'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join, resolve, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { createServer } from 'vite'
+import { build } from 'vite'
 import { launch } from './browser.mjs'
 
 const software = process.env.WINDTRACE_SOFTWARE_GPU === '1'
-const { browser, page } = await launch(software ? { width: 640, height: 360 } : { width: 960, height: 540 })
-const errors = []
-page.on('pageerror', error => errors.push(error.message))
-page.on('console', log => {
-  if (log.type() === 'error' || /shader error|INVALID_(VALUE|OPERATION|ENUM)/i.test(log.text()))
-    errors.push(log.text())
-})
-page.setDefaultTimeout(45000)
-const action = id => page.locator('[data-action="' + id + '"]')
-const hud = page.locator('#hud')
-const root = resolve('dist')
+const root = await mkdtemp(join(tmpdir(), 'windtrace-runtime-audit-'))
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
   '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
 const bodies = new Map()
@@ -35,9 +26,9 @@ const http = createHttpServer(async (request, response) => {
     response.writeHead(404).end()
   }
 })
-const dev = await createServer({
-  cacheDir: 'node_modules/.vite-runtime-audit',
-  server: { port: 4289, strictPort: true, watch: null },
+await build({
+  logLevel: 'error',
+  build: { outDir: root },
   plugins: [{
     name: 'windtrace-runtime-audit',
     enforce: 'pre',
@@ -63,7 +54,20 @@ const dev = await createServer({
   }`)
     },
   }],
+}).catch(async error => {
+  await rm(root, { recursive: true, force: true })
+  throw error
 })
+const { browser, page } = await launch(software ? { width: 640, height: 360 } : { width: 960, height: 540 })
+const errors = []
+page.on('pageerror', error => errors.push(error.message))
+page.on('console', log => {
+  if (log.type() === 'error' || /shader error|INVALID_(VALUE|OPERATION|ENUM)/i.test(log.text()))
+    errors.push(log.text())
+})
+page.setDefaultTimeout(45000)
+const action = id => page.locator('[data-action="' + id + '"]')
+const hud = page.locator('#hud')
 await page.addInitScript(low => {
   localStorage.setItem('windtrace.introSeen.v1', '1')
   if (low) localStorage.setItem('windtrace.preferences.v1', JSON.stringify({ quality: 0, resolutionScale: .65 }))
@@ -88,9 +92,9 @@ async function stableAfterMenu() {
 try {
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
   await page.goto('http://127.0.0.1:' + http.address().port + '/', { waitUntil: 'domcontentloaded' })
-  await action('start').waitFor({ state: 'visible' })
+  await action('practice').waitFor({ state: 'visible' })
   // Exercise the first click while the title is still independent of WebGL.
-  await action('start').click()
+  await action('practice').click()
   await hud.waitFor({ state: 'visible' })
   const network = await page.evaluate(() => {
     const marks = performance.getEntriesByName('windtrace:wasm-resource', 'mark')
@@ -109,11 +113,6 @@ try {
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ network, compressedBytes: bytes }))
 
-  await dev.listen()
-  await page.goto('http://127.0.0.1:4289/')
-  await page.locator('#loading').waitFor({ state: 'hidden' })
-  await action('practice').click()
-  await hud.waitFor({ state: 'visible' })
   await page.evaluate(manual => {
     window.runtimeAudit.autoGuard = true
     window.runtimeAudit.manual = manual
@@ -198,6 +197,6 @@ try {
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
-  await dev.close()
   await new Promise(resolve => http.close(resolve))
+  await rm(root, { recursive: true, force: true })
 }

@@ -38,7 +38,7 @@ export async function fieldChecks(g: Run) {
         const distance = Math.hypot(e.home.x, e.home.z - 5)
         return distance >= 16 && distance <= 20
       }) &&
-      g.enemies.every((e) => g.physics.freeSpawn(e.home.x, e.home.z)),
+      g.enemies.every((e) => g.physics.enemySpawn(e.home.x, e.home.z, e.spec.r)),
     initial,
   )
   g.start(33317)
@@ -385,7 +385,7 @@ export async function fieldChecks(g: Run) {
   tick(350)
   expect(
     '直取残塔触发部分清剿胜利',
-    g.mode === 'won' && g.kills === 1 && g.remaining === 12,
+    g.mode === 'won' && g.kills === 1 && g.remaining === totalFoes - 1,
     {
       mode: g.mode,
       kills: g.kills,
@@ -397,14 +397,14 @@ export async function fieldChecks(g: Run) {
   document.querySelector<HTMLElement>('[data-action="continue-field"]')?.click()
   expect(
     '部分清剿结算后继续留图',
-    g.flow.state.mode === 'play' && g.kills === 1 && g.remaining === 12 &&
+    g.flow.state.mode === 'play' && g.kills === 1 && g.remaining === totalFoes - 1 &&
       g.physics.pos.distanceTo(positionAtVictory) === 0,
     { mode: g.mode, kills: g.kills, remaining: g.remaining },
   )
   start()
   expect(
     '新挑战恢复固定名册并归零成长',
-    g.remaining === 13 &&
+    g.remaining === totalFoes &&
       g.growth.level === 1 &&
       g.growth.earned === 0 &&
       g.fragments.pieces.length === 0,

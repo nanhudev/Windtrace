@@ -177,7 +177,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   }
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
-    if (name === 'cue' || name === 'crescent-cue') {
+    if (name === 'cue' || name === 'crescent-cue' || name === 'wind-arrow-cue') {
       guardAt = g.elapsed + TUNE.step
     }
     if (name === 'danger-cue') {
@@ -245,7 +245,8 @@ export function beforeTick(g: Run) {
   aimDir.subVectors(enemy.pos, p)
   aimDir.y = 0
   aimDir.normalize()
-  if (dist > 4.6) {
+  const scout = enemy.kind === 'wisp'
+  if (dist > (scout ? 2.6 : 4.6)) {
     if (routeId !== enemy.id || g.elapsed > nextRoute) {
       waypoints = walkingRoute(g.physics, p, enemy.pos)
       routeId = enemy.id
@@ -265,7 +266,7 @@ export function beforeTick(g: Run) {
     routeId = -1
     waypoints = []
   }
-  if (dist > 3.7 && !waypoints.length) {
+  if (dist > (scout ? 2.25 : 3.7) && !waypoints.length) {
     const base = Math.atan2(aimDir.x, aimDir.z)
     probe.copy(p)
     probe.y += 0.74
@@ -280,7 +281,7 @@ export function beforeTick(g: Run) {
     turnCamera(g.input,-Math.max(-.14,Math.min(.14,dy))/.00235/g.input.sensitivity)
   if (g.elapsed - lastMove > 1.4) {
     maxMove = Math.max(maxMove, p.distanceTo(lastPos))
-    if (dist > 3.4 && p.distanceTo(lastPos) < 0.6) {
+    if (dist > (scout ? 2.3 : 3.4) && p.distanceTo(lastPos) < 0.6) {
       sideUntil = g.elapsed + 0.72
       press('Space')
     }

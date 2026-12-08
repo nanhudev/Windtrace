@@ -1,5 +1,5 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, closestCamp, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
+import { bossId, camps, closestCamp, fixedPosts, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
 import { duelRules, type BreathSave } from '../game/duel'
 import { isTechnique, type Technique } from '../game/techniques'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
@@ -76,15 +76,24 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     !whole(xp) || !whole(totalXp) || xp > totalXp ||
     (level <= storedCurve.length && xp >= storedCurve[level - 1]) ||
     !whole(parries) || !whole(counters) ||
-    !Array.isArray(foes) || foes.length !== totalFoes || !foes.every((n: unknown) => whole(n, 10000))
+    !Array.isArray(foes) || (foes.length !== totalFoes && foes.length !== totalFoes + 2) || !foes.every((n: unknown) => whole(n, 10000))
   ) return null
-  const killed = foes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
-  const defeated = legacy ? killed : s.defeated
+  const currentFoes = foes.slice(0, totalFoes)
+  if (foes.length > totalFoes) {
+    let appendedScout = totalFoes
+    for (let i = 0; i < totalFoes; i++) {
+      if (fixedPosts[i].post[0] === 'wisp')
+        currentFoes[i] = Math.min(currentFoes[i], foes[appendedScout++])
+    }
+  }
+  const killed = currentFoes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
+  const savedKills = foes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
+  const defeated = legacy ? savedKills : s.defeated
   const pendingUpgrades = legacy ? 0 : s.pendingUpgrades
   const owned = legacy ? (parries > 0 ? ['wind-slash'] : []) : s.owned
   const completed = killed.includes(bossId)
-  if (!Array.isArray(defeated) || new Set(defeated).size !== killed.length ||
-      defeated.length !== killed.length || !killed.every((id) => defeated.includes(id)) ||
+  if (!Array.isArray(defeated) || new Set(defeated).size !== savedKills.length ||
+      defeated.length !== savedKills.length || !savedKills.every((id) => defeated.includes(id)) ||
       (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed)) ||
       !whole(pendingUpgrades, level - 1) || !Array.isArray(owned) ||
       owned.some((skill) => skill !== 'wind-slash') || new Set(owned).size !== owned.length) return null
@@ -100,7 +109,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
     ...(Array.isArray(s.techniques) ? { techniques: [...growth.learned] } : {}),
-    tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...foes], completed,
+    tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
     ...(breath ? { breath } : {}),
 
   }

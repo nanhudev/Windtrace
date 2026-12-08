@@ -1,5 +1,4 @@
 import * as T from 'three'
-import { createEnemyModel } from '../procedural/enemies.mjs'
 import { Carry } from './carry'
 import { Scabbard } from './scabbard'
 import { buildTravelerWeapon } from './weapon-model'
@@ -13,7 +12,8 @@ import { TravelerPose } from './traveler-pose'
 import { PoseHistory } from './pose-history'
 import { EnemyMotion, type EnemyFrame } from './enemy-motion'
 import { attacks } from '../game/enemy-attacks'
-export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
+import { buildEnemy } from './enemy-models'
+export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist' | 'wisp'
 export type Pose =
   | 'idle'
   | 'walk'
@@ -25,19 +25,12 @@ export type Pose =
   | 'stagger'
   | 'broken'
   | 'dead'
-type EnemyModelKind = Exclude<Kind, 'traveler'>
-type ActorModel = { scene: T.Object3D; animations: T.AnimationClip[] }
-export type ActorSource = (kind: EnemyModelKind) => ActorModel | Promise<ActorModel>
-const library = new Map<Kind, ActorModel>()
 let katana: T.Object3D
 let saya: T.Object3D
-export async function loadActors(source: ActorSource = createEnemyModel) {
-  const kinds: EnemyModelKind[] = ['roamer', 'beast', 'guardian', 'duelist']
-  const models = await Promise.all(kinds.map(kind => source(kind)))
-  const weapon = buildTravelerWeapon(travelerBladeTip[2])
-  for (let i = 0; i < kinds.length; i++) library.set(kinds[i], models[i])
-  katana = weapon.katana
-  saya = weapon.saya
+export async function loadActors() {
+  const weapon=buildTravelerWeapon(travelerBladeTip[2])
+  katana=weapon.katana
+  saya=weapon.saya
 }
 const V = () => new T.Vector3()
 const still = V()
@@ -142,9 +135,9 @@ export class Rig {
   lastPose: Pose = 'idle'
   constructor(public kind: Kind) {
     const avatar=kind==='traveler'?buildTraveler():undefined
-    const f = avatar ?? library.get(kind as EnemyModelKind)!
+    const clips=avatar?.animations ?? [new T.AnimationClip('Idle', 1, []), new T.AnimationClip('Run', 1, [])]
     const materials = new Map<T.Material, T.Material>()
-    this.model=avatar?avatar.scene:f.scene.clone(true)
+    this.model=avatar?avatar.scene:buildEnemy(kind as Exclude<Kind,'traveler'>)
     this.travelerLook=avatar
     this.root.add(this.model)
     if (kind === 'traveler') {
@@ -168,7 +161,7 @@ export class Rig {
             mat = original.clone()
             materials.set(original, mat)
             this.ownedMaterials.add(mat)
-            daylight(mat, original.userData.moss ? 'enemy-stone' : 'enemy', this.enemyHit)
+            daylight(mat, 'enemy', this.enemyHit)
             if (kind === 'guardian' && original.emissiveIntensity > 0 && original.emissive.getHex() !== 0)
               this.runeLights.push({ material: mat as T.MeshStandardMaterial, base: original.emissiveIntensity })
           }
@@ -206,10 +199,10 @@ export class Rig {
     }
     this.mixer = new T.AnimationMixer(this.model)
     this.idle = this.mixer
-      .clipAction(T.AnimationClip.findByName(f.animations, 'Idle')!)
+      .clipAction(T.AnimationClip.findByName(clips, 'Idle')!)
       .play()
     this.run = this.mixer
-      .clipAction(T.AnimationClip.findByName(f.animations, 'Run')!)
+      .clipAction(T.AnimationClip.findByName(clips, 'Run')!)
       .play()
     this.run.weight = 0
     this.root.scale.setScalar(
@@ -224,25 +217,12 @@ export class Rig {
               : 1.04,
     )
     if (kind === 'traveler') {
-      this.traveler = new TravelerPose(this.root, this.nodes, this.mixer, this.idle, this.run, f.animations, this.carry, this.scabbard!, this.motion)
+      this.traveler = new TravelerPose(this.root, this.nodes, this.mixer, this.idle, this.run, clips, this.carry, this.scabbard!, this.motion)
       this.poseHistory = new PoseHistory([
         ...this.neutralArms.map(joint => joint.bone),
         ...['Spine', 'ClavR', 'ClavL', 'FootR', 'FootL', 'Weapon', 'Sheath'].map(name => this.nodes[name]),
       ])
     } else {
-      if (kind === 'beast') {
-        for (const id of ['FR', 'FL', 'BR', 'BL']) {
-          const foot = new T.Object3D()
-          foot.name = 'Paw' + id
-          foot.position.set(0, -.30, id.startsWith('F') ? .025 : -.045)
-          this.nodes['Knee' + id].add(foot)
-          this.nodes[foot.name] = foot
-        }
-        const tip = new T.Object3D()
-        tip.position.set(0, .06, -.91)
-        this.nodes.Tail.add(tip)
-        this.nodes.TailTip = tip
-      }
       this.enemyMotion = new EnemyMotion(kind, this.root, this.model, this.nodes)
       const joints: T.Object3D[] = []
       this.model.traverse((node) => { if (node.name) joints.push(node) })

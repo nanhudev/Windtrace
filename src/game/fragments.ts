@@ -92,7 +92,7 @@ type Piece = {
   segments: Segment[]
   age: number
   quiet: number
-  dissolve?: T.Material[]
+  dissolve?: { materials: T.Material[]; edge: { value: number } }
 }
 type CutDisplay = {
   root: T.Group
@@ -199,19 +199,33 @@ export class Fragments {
     this.launch(piece, start, hit.point, hit.direction)
     this.joinDisplay([piece])
   }
-  dissolveFrom(first: number) {
-    for (const piece of this.pieces.slice(first)) {
+  dissolveFrom(first: number, color: number, ground?: number, dropped = false) {
+    const source = dropped ? this.looseWeapons : this.pieces
+    for (const piece of source.slice(first)) {
+      const edge = { value: (ground ?? piece.body.translation().y) - .65 }
       const clones = new Map<T.Material, T.Material>()
       const material = (base: T.Material) => {
         let clone = clones.get(base)
         if (!clone) {
           clone = base.clone()
-          clone.transparent = true
-          clone.depthWrite = false
-          if (clone instanceof T.MeshStandardMaterial) {
-            clone.emissive.set(0x439782)
-            clone.emissiveIntensity = 0.38
+          const tint = new T.Color(color)
+          clone.onBeforeCompile = shader => {
+            shader.uniforms.erodeEdge = edge
+            shader.uniforms.erodeTint = { value: tint }
+            shader.vertexShader = 'varying vec3 erodePoint;\n' + shader.vertexShader.replace(
+              '#include <project_vertex>',
+              '#include <project_vertex>\nerodePoint = (modelMatrix * vec4(transformed,1.)).xyz;',
+            )
+            shader.fragmentShader = 'varying vec3 erodePoint; uniform float erodeEdge; uniform vec3 erodeTint;\n' +
+              shader.fragmentShader.replace('#include <opaque_fragment>', `
+                vec3 cell = floor(erodePoint * vec3(23.,33.,29.));
+                float grain = fract(sin(dot(cell,vec3(73.23,21.71,11.09)))*43758.5453);
+                float edge = erodePoint.y - erodeEdge + .43 * (grain - .5);
+                if (edge < 0.) discard;
+                outgoingLight += erodeTint * (1. - smoothstep(0.,.18,edge)) * (1.1 + grain);
+                #include <opaque_fragment>`)
           }
+          clone.customProgramCacheKey = () => 'wind-erode'
           clones.set(base, clone)
         }
         return clone
@@ -221,7 +235,7 @@ export class Fragments {
           if (child instanceof T.Mesh)
             child.material = Array.isArray(child.material) ? child.material.map(material) : material(child.material)
         })
-      piece.dissolve = [...clones.values()]
+      piece.dissolve = { materials: [...clones.values()], edge }
     }
   }
   dropWeapon(weapon: T.Object3D, velocity: T.Vector3, direction: T.Vector3) {
@@ -404,8 +418,7 @@ export class Fragments {
     for (let i = pieces.length - 1; i >= 0; i--) {
       const p = pieces[i]
       p.age += dt
-      if (p.dissolve) for (const material of p.dissolve)
-        material.opacity = clamp((2.35 - p.age) / 1.05, 0, 1)
+      if (p.dissolve && p.age > .65) p.dissolve.edge.value += 2.03 * dt
       const resting =
         p.age > 0.85 &&
         p.segments.every(({ body }) =>
@@ -433,7 +446,7 @@ export class Fragments {
   }
   private remove(pieces: Piece[], i: number) {
     const p = pieces[i]
-    for (const material of p.dissolve ?? []) material.dispose()
+    for (const material of p.dissolve?.materials ?? []) material.dispose()
     p.root.visible = false
     for (const { body, mesh } of p.segments) {
       this.physics.world.removeRigidBody(body)

@@ -52,7 +52,7 @@ export const camps: readonly Camp[] = [
     posts: [
       ['guardian', 4.6, -25.5, 0],
       ['roamer', -2.6, -24.9, 1.2],
-      ['roamer', 10, -29.4, 0],
+      ['wisp', 9.45, -23.4, .65],
     ],
   },
   {
@@ -63,7 +63,7 @@ export const camps: readonly Camp[] = [
     posts: [
       ['guardian', -26.3, -26, 0],
       ['beast', -23.7, -25, 1.1],
-      ['roamer', -29.1, -23.5, 0.95],
+      ['wisp', -30.5, -29.1, .75],
     ],
   },
   {
@@ -75,14 +75,17 @@ export const camps: readonly Camp[] = [
   },
 ]
 export const journeyOrder = [0, 3, 1, 2, 4, 5] as const
-export const totalFoes = camps.reduce((n, c) => n + c.posts.length, 0)
-export const bossId = 1 + camps.flatMap((camp) => camp.posts).findIndex(([kind]) => kind === 'duelist')
+export const scoutHealth = 42
+export const fixedPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))
+export const totalFoes = fixedPosts.length
+export const bossId = 1 + fixedPosts.findIndex(({ post }) => post[0] === 'duelist')
 export type SkillId = 'wind-slash'
 export const bounty: Record<EnemyKind, number> = {
   roamer: 26,
   beast: 32,
   guardian: 75,
   duelist: 180,
+  wisp: 38,
 }
 export const thresholds = [45, 75, 110, 155, 210] as const
 export class Growth {
