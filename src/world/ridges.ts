@@ -1,12 +1,12 @@
 import * as T from 'three'
 
-const around = 240
-const cross = 16
+const around = 220
+const cross = 14
 const turn = Math.PI * 2
 const ranges = [
-  { center: 108, width: 48, rise: 20, crest: '#73938a', valley: '#536e65' },
-  { center: 153, width: 61, rise: 39, crest: '#668996', valley: '#456877' },
-  { center: 208, width: 73, rise: 58, crest: '#6c8e9c', valley: '#506d84' },
+  { center: 132, width: 65, rise: 29, crest: '#73938a', valley: '#536e65' },
+  { center: 177, width: 72, rise: 50, crest: '#668996', valley: '#456877' },
+  { center: 232, width: 81, rise: 69, crest: '#6c8e9c', valley: '#506d84' },
 ]
 
 function ridgeNoise(angle: number, frequency: number, seed: number) {
@@ -37,7 +37,7 @@ export function distantRidges() {
         const furrow = ridgeNoise(u + .052 * slope + .02 * mass, 31, layer + 1)
         const fold = ridgeNoise(u - .034 * slope, 17, layer + 9)
         const spur = T.MathUtils.smoothstep(ridgeNoise(u + .011 * slope, 21, layer + 17), .35, .83)
-        const y = -1.4 + profile * (range.rise * (.25 + 1.28 * mass + .24 * spur) +
+        const y = -12 + profile * (range.rise * (.25 + 1.28 * mass + .24 * spur) +
           6 * fold - 5.2 * (1 - furrow) ** 2)
         const rad = range.center + (slope - .54) * range.width +
           (fold - .5) * 13 + (furrow - .5) * 5
@@ -56,7 +56,5 @@ export function distantRidges() {
   geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const mesh = new T.Mesh(geometry, new T.MeshLambertMaterial({ vertexColors: true }))
-  mesh.name = 'distant'
-  return mesh
+  return geometry
 }

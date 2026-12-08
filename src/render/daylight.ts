@@ -48,7 +48,7 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
 )
 
-type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'stone' | 'enemy' | 'enemy-stone'
+type Style = 'surface' | 'terrain' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'canopy' | 'enemy' | 'enemy-stone'
 
 const injected = new WeakSet<T.Material>()
 export function daylight(mat: T.Material, style: Style = 'surface', hit = { value: 0 }) {
@@ -61,7 +61,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
     previous(s, renderer)
     Object.assign(s.uniforms, cloudUniforms)
     s.uniforms.sunAxis = { value: sunDirection }
-    const takesVeil = style === 'stone' || style === 'scenery'
+    const takesVeil = style === 'terrain' || style === 'scenery' || style === 'canopy'
     if (takesVeil) {
       s.uniforms.fadeAnchor = foregroundFade.anchor
       s.uniforms.fadeAmount = foregroundFade.strength
@@ -76,6 +76,9 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       '#include <project_vertex>',
       `#include <project_vertex>
       vec4 fieldVertex = vec4(transformed, 1.);
+      #ifdef USE_BATCHING
+        fieldVertex = batchingMatrix * fieldVertex;
+      #endif
       #ifdef USE_INSTANCING
         fieldVertex = instanceMatrix * fieldVertex;
       #endif
@@ -100,19 +103,6 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
       )
     }
-    if (style === 'stone') {
-      s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `
-      #include <color_fragment>
-      vec3 worldNormal = inverseTransformDirection(normalize(vNormal), viewMatrix);
-      float stain = sin(fieldPos.x*1.42 + sin(fieldPos.z*.83)*2.6)
-        * sin(fieldPos.z*1.39 + cos(fieldPos.y*2.51)) + .22*sin(fieldPos.x*6.2 - fieldPos.z*4.1);
-      float moss = smoothstep(.08,.76,stain) * smoothstep(.40,.94,worldNormal.y);
-      float stoneBed = sin(fieldPos.y*17. + fieldPos.x*.62 + fieldPos.z*1.1 + stain*1.6);
-      diffuseColor.rgb *= .94 + .06*stoneBed;
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.105,.163,.061) * (1. + stain*.29), moss*.65);
-      `).replace('#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.98,moss*.72);')
-    }
     const steelReflection = style === 'steel' ? `
       vec3 steelLuminance = vec3(.2126,.7152,.0722);
       float steelSky = dot(reflectedLight.indirectSpecular, steelLuminance);
@@ -127,13 +117,14 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       )
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + steelReflection)
     const conceal = takesVeil ? `
-      if (fadeAmount>.005) {
+      {
         vec3 relay=fadeAnchor-cameraPosition;
         vec3 ray=fieldPos-cameraPosition;
         float along=dot(ray,relay)/max(.01,dot(relay,relay));
         float distanceToRay=length(ray-relay*along);
         float curtain=(1.-smoothstep(.31,.91,distanceToRay)) *
             smoothstep(.04,.28,along)*(1.-smoothstep(.86,.995,along))*fadeAmount;
+        ${style === 'canopy' ? 'curtain=max(curtain,1.-smoothstep(1.05,2.8,length(ray)));' : ''}
         float threshold=fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)));
         if(curtain>threshold) discard;
       }
@@ -148,6 +139,12 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         outgoingLight *= mix(.70,1.,smoothstep(0.,.48,grassTip));
         outgoingLight += diffuseColor.rgb * vec3(1.42,.91,.32) * tip * back * leafSun;
       #endif`
+        : style === 'canopy'
+          ? `
+      vec3 toEye=normalize(cameraPosition-fieldPos);
+      float back=smoothstep(.12,.94,dot(toEye,-sunAxis));
+      float edge=pow(1.-max(dot(normal,normalize(vViewPosition)),0.),2.);
+      outgoingLight+=diffuseColor.rgb*vec3(1.28,.89,.28)*back*edge*sunAtPoint;`
         : style === 'actor' || enemy
           ? `
       vec3 keyView=normalize(mat3(viewMatrix)*sunAxis);
@@ -163,7 +160,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       '#include <opaque_fragment>',
       accent +
         conceal + `
-      float rayLength=max(0.,distance(cameraPosition,fieldPos)-15.);
+      float rayLength=max(0.,distance(cameraPosition,fieldPos)-22.);
       float eyeH=max(0.,cameraPosition.y-1.4);
       float farH=max(0.,fieldPos.y-1.4);
       float vertical=(farH-eyeH)*.16;
@@ -172,9 +169,18 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         : exp(-eyeH*.16);
       float basin=exp(-farH*.105)*smoothstep(23.,112.,rayLength);
       float heightMix=clamp(valley*.7+basin*.6,0.,1.);
-      float fogAmount=1.-exp(-rayLength*(.00195+.0108*heightMix));
-      vec3 air=mix(vec3(.171,.281,.354),vec3(.365,.432,.404),heightMix);
+      float fogAmount=1.-exp(-rayLength*(.00185+.0098*heightMix));
+      vec3 air=mix(vec3(.158,.279,.365),vec3(.338,.414,.389),heightMix);
       outgoingLight=mix(outgoingLight,air,min(.88,fogAmount));
+      ${style === 'terrain' ? `
+        vec3 sight=normalize(fieldPos-cameraPosition);
+        float h=clamp(sight.y,0.,1.);
+        vec3 horizon=mix(vec3(.39,.50,.54),vec3(.051,.161,.265),pow(h,.48));
+        horizon+=vec3(.43,.215,.075)*pow(max(0.,dot(sight,sunAxis)),15.);
+        float rimMist=smoothstep(121.,179.,length(fieldPos.xz))*
+          smoothstep(130.,255.,rayLength)*(1.-step(.5,terrainShape.z));
+        outgoingLight=mix(outgoingLight,horizon,rimMist);
+      ` : ''}
       #include <opaque_fragment>`,
     )
   }

@@ -1,5 +1,17 @@
-import { TUNE } from '../core/config'
+import { TUNE, clamp } from '../core/config'
 export const towerSite = { x: 20.8, z: -47.5, crown: 11 }
+
+const ease = (from: number, to: number, value: number) => {
+  const t = clamp((value - from) / (to - from), 0, 1)
+  return t*t*(3-2*t)
+}
+function rim(angle: number) {
+  return 82 + 3.7*Math.sin(angle*3+.67) + 3.1*Math.cos(angle*5-.91)
+}
+export function boundaryWind(x: number,z: number) {
+  const shore = rim(Math.atan2(z,x))
+  return ease(shore-9,shore+1,Math.hypot(x,z))
+}
 
 export function height(x: number, z: number) {
   const base =
@@ -8,6 +20,13 @@ export function height(x: number, z: number) {
     0.24 * Math.sin(x * 0.16 - z * 0.054)
   const mound = (cx: number, cz: number, h: number, rx: number, rz: number) =>
     h * Math.exp(-((x - cx) ** 2 / rx ** 2 + (z - cz) ** 2 / rz ** 2))
+  const radius = Math.hypot(x,z)
+  const a = Math.atan2(z,x), shoulder = rim(a)
+  const slope = ease(shoulder-13,shoulder+6,radius) * (1-ease(shoulder+5,shoulder+40,radius))
+  const hollow = ease(shoulder+13,shoulder+52,radius)
+  const basin = -hollow * (7.2 + 3.4*Math.cos(a*4+.32) ** 2)
+  const folds = hollow * (1-ease(150,265,radius)) *
+    (2.4*Math.sin(x*.108+z*.039)*Math.cos(z*.092-x*.063))
   return (
     base +
     mound(-28, -20, 4, 17, 18) +
@@ -17,7 +36,7 @@ export function height(x: number, z: number) {
     mound(-36, 20, 2.7, 22, 19) +
     mound(-36, -29, 2.6, 10, 6) +
     mound(41, -48, 2.9, 12, 6.3) +
-    Math.pow(Math.max(0, (Math.max(Math.abs(x), Math.abs(z)) - 70) / 20), 2) * 7
+    slope * (7.7 + 2.8*Math.sin(a*8 + radius*.074)) + basin + folds
   )
 }
 const bends = [
@@ -58,4 +77,38 @@ export function groundGrid() {
         )
     }
   return { p, ix }
+}
+
+// The skirt shares indices with the playable mesh on all four sides. Normals
+// are computed once across both areas, so the old terrain outline has no seam.
+export function vistaGrid() {
+  const inner = groundGrid()
+  const n = TUNE.map.segments, stride = n + 1
+  const outline: number[] = []
+  for (let i = 0; i < n; i++) outline.push(i)
+  for (let i = 0; i < n; i++) outline.push(i*stride + n)
+  for (let i = n; i > 0; i--) outline.push(n*stride + i)
+  for (let i = n; i > 0; i--) outline.push(i*stride)
+  const steps = [2,6,12,23,39,63,104,179,292,345]
+  const p = new Float32Array(inner.p.length + steps.length*outline.length*3)
+  const ix = new Uint32Array(inner.ix.length + steps.length*outline.length*6)
+  p.set(inner.p); ix.set(inner.ix)
+  let vertex = inner.p.length/3, face = inner.ix.length
+  let previous = outline
+  for (const step of steps) {
+    const ring: number[] = []
+    for (const i of outline) {
+      const x = inner.p[i*3], z = inner.p[i*3+2], radius = Math.hypot(x,z)
+      const s = 1 + step/radius
+      p.set([x*s,height(x*s,z*s),z*s],vertex*3)
+      ring.push(vertex++)
+    }
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i+1)%ring.length
+      ix.set([previous[i],previous[j],ring[i],previous[j],ring[j],ring[i]],face)
+      face += 6
+    }
+    previous = ring
+  }
+  return {p,ix}
 }

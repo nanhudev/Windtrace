@@ -179,7 +179,7 @@ export class ActorBatch {
       const skeleton = new T.Skeleton(bones, bones.map(() => new T.Matrix4()))
       mesh.bindMode = T.DetachedBindMode
       mesh.bind(skeleton, new T.Matrix4())
-      mesh.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 3)
+      mesh.boundingSphere = new T.Sphere()
       mesh.receiveShadow = true
       this.display.add(mesh)
       for (const part of parts) part.object.layers.disable(0)
@@ -202,7 +202,7 @@ export class ActorBatch {
     for (const { mesh, parts, bones, painted } of this.packets) {
       const material = materialOf(parts[0])
       mesh.material = painted ? paintedVariant(material as T.MeshStandardMaterial) : material
-      if (this.transient) mesh.boundingSphere!.makeEmpty()
+      mesh.boundingSphere!.makeEmpty()
       parts.forEach((part, i) => {
         const pose = bones[i].matrixWorld
         for (let object: T.Object3D | null = part.object; object && object !== this.model; object = object.parent) {
@@ -212,13 +212,11 @@ export class ActorBatch {
           }
         }
         pose.multiplyMatrices(this.inverseRoot, part.object.matrixWorld)
-        if (this.transient) {
-          if (!part.geometry.boundingSphere) part.geometry.computeBoundingSphere()
-          this.partBounds.copy(part.geometry.boundingSphere!).applyMatrix4(pose)
-          mesh.boundingSphere!.union(this.partBounds)
-        }
+        if (!part.geometry.boundingSphere) part.geometry.computeBoundingSphere()
+        this.partBounds.copy(part.geometry.boundingSphere!).applyMatrix4(pose)
+        mesh.boundingSphere!.union(this.partBounds)
       })
-      if (this.transient) mesh.visible = !mesh.boundingSphere!.isEmpty()
+      mesh.visible = !mesh.boundingSphere!.isEmpty()
     }
   }
 
