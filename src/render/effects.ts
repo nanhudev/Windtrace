@@ -14,6 +14,7 @@ const warningLead = 0.28
 const warningTail = 0.14
 const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
+type ContactShadow = { x: number; y: number; z: number; size: number; opacity: number }
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
   fromParry?: boolean
@@ -39,8 +40,10 @@ export class Effects {
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
-  private shadows = new Map<number, T.Mesh>()
-  private shadowMat: T.MeshBasicMaterial
+  private shadows = new Map<number, ContactShadow>()
+  private contacts: T.InstancedMesh
+  private contactStrength: T.InstancedBufferAttribute
+  private contactPose = new T.Object3D()
   private flare: T.CanvasTexture
   private cutSeams: CutSeam[]
   private quad = new T.PlaneGeometry(1, 1)
@@ -109,14 +112,29 @@ export class Effects {
       c.fillStyle = g
       c.fillRect(0, 0, 128, 128)
     })
-    this.shadowMat = new T.MeshBasicMaterial({
+    const shadowMat = new T.MeshBasicMaterial({
       map: blob,
       transparent: true,
-      opacity: 0.74,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     })
+    shadowMat.onBeforeCompile = shader => {
+      shader.vertexShader = 'attribute float stampStrength; varying float contactAlpha;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ncontactAlpha=stampStrength;')
+      shader.fragmentShader = 'varying float contactAlpha;\n' + shader.fragmentShader.replace(
+        '#include <alphamap_fragment>', '#include <alphamap_fragment>\ndiffuseColor.a*=contactAlpha;')
+    }
+    const groundQuad = this.quad.clone().rotateX(-Math.PI / 2)
+    this.contactStrength = new T.InstancedBufferAttribute(new Float32Array(32),1).setUsage(T.DynamicDrawUsage)
+    groundQuad.setAttribute('stampStrength', this.contactStrength)
+    this.contacts = new T.InstancedMesh(groundQuad, shadowMat, this.contactStrength.count)
+    this.contacts.name = 'ContactShadows'
+    this.contacts.count = 0
+    this.contacts.frustumCulled = false
+    this.contacts.renderOrder = 1
+    this.contacts.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    scene.add(this.contacts)
     this.flare = tex((c) => {
       c.translate(64, 64)
       const g = c.createRadialGradient(0, 0, 1, 0, 0, 59)
@@ -270,20 +288,37 @@ export class Effects {
     scene.add(this.debug)
   }
   shadow(id: number, p: T.Vector3, ground: number, size: number) {
-    let m = this.shadows.get(id)
-    if (!m) {
-      m = new T.Mesh(this.quad, this.shadowMat.clone())
-      m.rotation.x = -Math.PI / 2
-      m.renderOrder = 1
-      this.scene.add(m)
-      this.shadows.set(id, m)
+    if (p.y - ground >= 2.4) {
+      this.shadows.delete(id)
+      return
     }
-    m.position.set(p.x, ground + 0.047, p.z)
+    let stamp = this.shadows.get(id)
+    if (!stamp) {
+      stamp = {x:0, y:0, z:0, size:0, opacity:0}
+      this.shadows.set(id,stamp)
+    }
+    stamp.x = p.x
+    stamp.y = ground + .036
+    stamp.z = p.z
     const air = clamp(p.y - ground, 0, 2)
-    ;(m.material as T.MeshBasicMaterial).opacity =
-      (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
-    m.scale.set(size * (1 + 0.18 * air), size * 0.82 * (1 + 0.18 * air), 1)
-    m.visible = p.y - ground < 2.4
+    stamp.opacity = (.17 + .35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
+    stamp.size = size * (1 + .18 * air)
+  }
+
+  drawContacts() {
+    let count = 0
+    for (const stamp of this.shadows.values()) {
+      if (count >= this.contactStrength.count) break
+      this.contactPose.position.set(stamp.x,stamp.y,stamp.z)
+      this.contactPose.scale.set(stamp.size,1,stamp.size*.82)
+      this.contactPose.updateMatrix()
+      this.contacts.setMatrixAt(count,this.contactPose.matrix)
+      this.contactStrength.setX(count, stamp.opacity)
+      count++
+    }
+    this.contacts.count = count
+    this.contacts.instanceMatrix.needsUpdate = true
+    this.contactStrength.needsUpdate = true
   }
   warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number) {
     let mark = this.marks.get(id)
@@ -334,8 +369,7 @@ export class Effects {
     }
   }
   hideShadow(id: number) {
-    const m = this.shadows.get(id)
-    if (m) m.visible = false
+    this.shadows.delete(id)
   }
   remove(id: number) {
     const mark = this.marks.get(id)
@@ -343,11 +377,6 @@ export class Effects {
       mark.removeFromParent()
       mark.material.dispose()
       this.marks.delete(id)
-    }
-    const contact = this.shadows.get(id)
-    if (contact) {
-      ;(contact.material as T.Material).dispose()
-      contact.removeFromParent()
     }
     this.shadows.delete(id)
   }

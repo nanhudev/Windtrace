@@ -14,7 +14,7 @@ export const TUNE = {
     buffer: 0.14,
   },
   camera: {
-    fov: 75,
+    fov: 72,
     distance: 5.3,
     pitch: 0.285,
     framingTilt: 0.105,

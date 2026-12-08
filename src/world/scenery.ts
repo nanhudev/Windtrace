@@ -1,8 +1,9 @@
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { canopy } from '../render/daylight'
 import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
-import { height } from './terrain'
+import { height, roadCenter, towerSite, track, type GroundContact } from './terrain'
 type P = [number, number, number]
 type UV = [number, number]
 type Batch = { p: number[]; uv: number[]; col: number[] }
@@ -43,6 +44,8 @@ export class Sculpt {
   mats: Record<string, T.Material>
   private textile?: T.MeshStandardMaterial
   cloth: { m: T.Mesh; phase: number }[] = []
+  private clothMesh?: T.Mesh
+  readonly contacts: GroundContact[] = []
   constructor(
     public scene: T.Scene,
     public physics: Physics,
@@ -210,29 +213,31 @@ export class Sculpt {
         )
     for (let i = 1; i < 7; i++)
       this.tri('stone', rings[3][0], rings[3][i + 1], rings[3][i], col)
-    this.physics.cameraHull(rings.flat())
+    if (h >= 0.19) this.physics.cameraHull(rings.flat())
   }
   rock(x: number, z: number, s: number, col: string, collide: boolean) {
-    const y = height(x, z) - 0.19 * s,
-      n = 6 + Math.floor(this.rand() * 3),
-      rr = Array.from({ length: n }, () => 0.7 + this.rand() * 0.42),
+    const y = height(x, z) - 0.27 * s,
+      n = 7 + Math.floor(this.rand() * 3),
+      rr = Array.from({ length: n }, () => 0.63 + this.rand() * 0.54),
       yaw = this.rand() * 6,
       all: P[][] = []
-    for (let j = 0; j < 4; j++) {
-      const m = [0.7, 1, 0.75, 0.27][j],
-        hh = [0, 0.37, 0.84, 1.02][j]
+    const layers = [0, 0.36, 0.53, 0.88, 1.03]
+    for (let j = 0; j < layers.length; j++) {
+      const m = [0.76, 1, 0.93, 0.64, 0.31][j]
       all.push(
         rr.map((r, i) => {
-          const a = (i / n) * 6.283 + yaw
+          const a = (i / n) * 6.283 + yaw,
+            offset = j * 0.08 - 0.05 * Math.sin(i * 2.4),
+            stratum = layers[j] + (0.18 + j * 0.008) * Math.sin(a + 0.35) + 0.06 * Math.cos(i * 2.3 + j)
           return [
-            x + Math.sin(a) * r * s * m + j * 0.057 * s,
-            y + (hh + (j === 2 ? this.rand() * 0.18 : 0)) * s * 0.9,
-            z + Math.cos(a) * r * s * m * 0.78,
+            x + (Math.sin(a) * r * m + offset) * s,
+            y + stratum * s * 0.94,
+            z + (Math.cos(a) * r * m * 0.79 + j * 0.024) * s,
           ]
         }),
       )
     }
-    for (let j = 0; j < 3; j++)
+    for (let j = 0; j < layers.length - 1; j++)
       for (let i = 0; i < n; i++)
         this.quad(
           'stone',
@@ -241,12 +246,34 @@ export class Sculpt {
           all[j + 1][(i + 1) % n],
           all[j + 1][i],
           col,
-          0.83 + 0.22 * this.rand(),
+          [0.76, 0.93, 0.81, 1.01][j] + 0.13 * this.rand(),
         )
     for (let i = 1; i < n - 1; i++)
-      this.tri('stone', all[3][0], all[3][i], all[3][i + 1], col)
-    this.physics.cameraHull(all.flat())
+      this.tri('stone', all[4][0], all[4][i], all[4][i + 1], col)
+    if (s > 0.59) this.physics.cameraHull(all.flat())
     if (collide) this.physics.rock(x, z, 0.67 * s, 0.8 * s)
+    if (s > 0.52) this.contacts.push({ x, z, radius: 1.19 * s, strength: 0.68 })
+  }
+  private slab(x: number, z: number, width: number, length: number, angle: number, color: string) {
+    const side: P[] = [], base: P[] = []
+    const yawX = Math.cos(angle), yawZ = Math.sin(angle)
+    const y = height(x, z)
+    const sides = 6 + Math.floor(this.rand() * 2)
+    for (let i = 0; i < sides; i++) {
+      const a = i * Math.PI * 2 / sides
+      const radius = .74 + this.rand() * .29
+      const dx = Math.sin(a) * width * .5 * radius, dz = Math.cos(a) * length * .5 * radius
+      const px = x + dx * yawX - dz * yawZ, pz = z + dz * yawX + dx * yawZ
+      const level = height(px, pz)
+      side.push([px, level + this.rand() * .092 - .027, pz])
+      base.push([px, level - .15, pz])
+    }
+    const surface: P = [x + .073, y + .095, z - .061]
+    for (let i = 0; i < sides; i++) {
+      const n = (i + 1) % sides
+      this.tri('stone', surface, side[i], side[n], color, .87 + this.rand() * .16)
+      this.quad('stone', base[i], base[n], side[n], side[i], color, .72)
+    }
   }
   crown(
     x: number,
@@ -315,6 +342,7 @@ export class Sculpt {
   }
   tree(x: number, z: number, s: number, ancient = false) {
     canopy(x, z, s)
+    this.contacts.push({ x, z, radius: s * (ancient ? 2.8 : 1.9), strength: 0.94 })
     const y = height(x, z),
       p = (a: number, b: number, c: number): P => [
         x + s * a,
@@ -622,7 +650,6 @@ export class Sculpt {
     m.position.set(x, y, z)
     m.rotation.y = angle
     m.castShadow = true
-    this.scene.add(m)
     this.cloth.push({ m, phase: this.rand() * 6 })
     this.branch(
       [
@@ -652,6 +679,8 @@ export class Sculpt {
       base = height(9, z) - 0.08
     for (const [j, cx] of [-2.8, 4.62, 12.04, 19.46].entries())
       this.arch(cx, z, base, 3.35, 3.17, 1.46, j === 3)
+    for (const x of [-6.5, 0.9, 8.35, 15.75, 23.2])
+      this.contacts.push({ x, z, radius: 2.25, strength: 0.79 })
     for (let j = 0; j < 13; j++) {
       const x = -6.6 + j * 1.86
       if (j === 2 || j === 12) continue
@@ -678,6 +707,7 @@ export class Sculpt {
       [25, -3, 0.73],
     ]) {
       let y = height(x, zz)
+      this.contacts.push({ x, z: zz, radius: s * 1.65, strength: 0.84 })
       this.block(x, y - 0.1, zz, 1.27 * s, 0.32 * s, 1.04 * s, 0.12, '#aba78d')
       this.block(
         x,
@@ -729,6 +759,7 @@ export class Sculpt {
         x = Math.cos(a) * d,
         z = Math.sin(a) * d,
         s = (rr() < 0.18 ? 1.65 : 0.35) + rr() * 1.05
+      if (track(x, z) < 2.15 + s * 0.6) continue
       this.rock(
         x,
         z,
@@ -739,25 +770,23 @@ export class Sculpt {
     }
     for (let i = 0; i < 170; i++) {
       const z = (rr() - 0.5) * 138,
-        x = 1.8 + 0.14 * z + 3.2 * Math.sin(z * 0.077) + (rr() - 0.5) * 4.6
-      if (rr() < 0.52) {
-        this.block(
+        x = roadCenter(z) + (rr() - 0.5) * 3.9
+      if (rr() < 0.56) {
+        this.slab(
           x,
-          height(x, z) - 0.065,
           z,
-          0.26 + rr() * 0.8,
-          0.08 + rr() * 0.06,
-          0.22 + rr() * 0.54,
-          rr() * 4,
-          '#b1a88c',
-          0.18,
+          0.3 + rr() * 1.13,
+          0.24 + rr() * 0.99,
+          rr() * 2.3,
+          ['#bbab8b', '#a79f87', '#978b74'][i % 3],
         )
       }
     }
     // The distant beacon has a broken circular stair, carved crown and hanging pennants.
-    const tx = 26,
-      tz = -43,
+    const tx = towerSite.x,
+      tz = towerSite.z,
       ty = height(tx, tz)
+    this.contacts.push({ x: tx, z: tz, radius: 5.4, strength: 0.87 })
     for (let i = 0; i < 11; i++) {
       const a = (i / 11) * Math.PI * 2
       const xx = tx + Math.sin(a) * 2.82,
@@ -777,7 +806,7 @@ export class Sculpt {
       this.physics.block(xx, ty + n * 0.45, zz, 0.7, n * 0.45, 0.54, a)
     }
     for (const [dx, dz, h] of [
-      [0, 0, 11],
+      [0, 0, towerSite.crown],
       [-1.6, 0.3, 7.2],
       [1.3, -0.6, 8.9],
     ]) {
@@ -795,7 +824,7 @@ export class Sculpt {
       this.banner(tx + dx + 0.55, ty + h - 0.52, tz + dz + 0.44, 0.93, 0)
     }
     for (const [px, pz, sc] of [
-      [6.8, -8.2, 1.0],
+      [7.7, -8.2, 1.0],
       [-7.4, -14.8, 0.85],
     ]) {
       const ground = height(px, pz),
@@ -872,19 +901,38 @@ export class Sculpt {
       )
     }
     this.flush()
+    const flags = this.cloth.map(({ m }) => {
+      m.updateMatrix()
+      return m.geometry.clone().applyMatrix4(m.matrix)
+    })
+    const banners = mergeGeometries(flags)
+    for (const flag of flags) flag.dispose()
+    if (banners && this.textile) {
+      this.clothMesh = new T.Mesh(banners, this.textile)
+      this.clothMesh.name = 'Windbanners'
+      this.clothMesh.castShadow = this.clothMesh.receiveShadow = true
+      banners.computeBoundingSphere()
+      banners.boundingSphere!.radius += 1
+      this.scene.add(this.clothMesh)
+    }
   }
   update(t: number) {
+    if (!this.clothMesh) return
+    const geometry = this.clothMesh.geometry
+    const positions = geometry.attributes.position
+    let offset = 0
     for (const { m, phase } of this.cloth) {
-      const a = m.geometry.attributes.position
-      for (let j = 0; j < 12; j++)
-        for (let i = 0; i < 4; i++) {
-          const f = j / 11
-          a.setZ(
-            j * 4 + i,
-            f * (0.33 + 0.25 * Math.sin(t * 2.2 + phase - f * 5 + i * 0.42)),
-          )
-        }
-      a.needsUpdate = true
+      const base = m.geometry.attributes.position
+      const gust = .5 + .5 * Math.cos(m.position.x * .185 + m.position.z * .086 - t * 1.19)
+      for (let i = 0; i < base.count; i++) {
+        const f = Math.floor(i / 4) / 11
+        const drape = f * (.12 + .46 * gust + .15 * Math.sin(t * 2.4 + phase - f * 5 + (i % 4) * .42))
+        A.fromBufferAttribute(base, i).applyMatrix4(m.matrix)
+        positions.setXYZ(offset + i, A.x + drape * .83, A.y + f * gust * .075, A.z + drape * .45)
+      }
+      offset += base.count
     }
+    positions.needsUpdate = true
+    geometry.computeVertexNormals()
   }
 }

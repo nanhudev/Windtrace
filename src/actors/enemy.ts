@@ -293,7 +293,7 @@ export class Enemy {
         this.enter(this.patrolRadius ? 'patrol' : 'idle', 1)
         this.rig.carry.sheath(false)
       }
-      const far = d > 22 && !returning && this.rig.carry.state === 'sheathed'
+      const far = d > 12 && !returning && this.rig.carry.state === 'sheathed'
       if (this.distant) {
         this.distant.visible = far
         this.rig.model.visible = !far

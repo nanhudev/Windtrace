@@ -2,7 +2,7 @@ import * as T from 'three'
 import { clamp, rng } from '../core/config'
 import { groundSun } from '../render/daylight'
 import type { FloraSource } from './meadow'
-import { height } from './terrain'
+import { height, towerSite } from './terrain'
 
 const windborneLimit = 64
 
@@ -11,6 +11,7 @@ export class Air {
   private pollen: T.Points
   private pollenLight: Float32Array
   private shafts: T.ShaderMaterial
+  private column: T.ShaderMaterial
   private pos: Float32Array
   private seed: Float32Array
   private drifting: T.InstancedMesh
@@ -109,8 +110,8 @@ export class Air {
     this.drifting.instanceMatrix.setUsage(T.DynamicDrawUsage)
     this.drifting.count = 0
     scene.add(this.drifting)
-    const colors = ['#dc805a', '#dbb477', '#bb9470'].map(hex => new T.Color(hex))
-    const straw = new T.Color('#c6b67c')
+    const colors = ['#ae472f', '#be593b', '#96634b'].map(hex => new T.Color(hex))
+    const straw = new T.Color('#eee1bb')
     this.flight = sources.flatMap(source => Array.from({ length: source.petal ? 2 : 1 }, () => ({
       source,
       phase: random() * 7,
@@ -118,12 +119,38 @@ export class Air {
       drift: 0.75 + random() * 0.64,
       color: source.petal ? colors[Math.floor(random() * colors.length)] : straw,
     })))
+    const beacon = new T.PlaneGeometry(3.2, 19, 1, 8)
+    beacon.translate(0, 9.5, 0)
+    this.column = new T.ShaderMaterial({
+      uniforms: { time: { value: 0 } },
+      transparent: true,
+      side: T.DoubleSide,
+      forceSinglePass: true,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      vertexShader: `uniform float time; varying vec2 filmUV;
+        void main(){filmUV=uv;vec3 p=position;
+          p.x+=uv.y*uv.y*(1.4+.26*sin(uv.y*5.+time*.35));
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);}`,
+      fragmentShader: `uniform float time; varying vec2 filmUV;
+        void main(){float y=filmUV.y;
+          float side=(filmUV.x-.5-.034*sin(y*12.-time*.48))*2.;
+          float core=exp(-side*side/(.028+.20*y));
+          float trail=smoothstep(0.,.1,y)*pow(1.-y,2.0)*(.77+.23*sin(y*39.-time*1.7));
+          gl_FragColor=vec4(1.8,1.35,.65,core*trail*.145);}`,
+    })
+    const ascent = new T.Mesh(beacon, this.column)
+    ascent.position.set(towerSite.x, height(towerSite.x, towerSite.z) + towerSite.crown - .3, towerSite.z)
+    ascent.rotation.y = .34
+    ascent.name = 'TowerWind'
+    scene.add(ascent)
   }
   update(t: number, player: T.Vector3) {
     this.shafts.uniforms.time.value = t
+    this.column.uniforms.time.value = t
     for (let i = 0; i < this.pos.length; i += 3) {
       const x = this.seed[i] * 48 + t * 0.38 - player.x,
-        z = this.seed[i + 2] * 48 + t * 0.09 - player.z
+        z = this.seed[i + 2] * 48 + t * 0.175 - player.z
       this.pos[i] = player.x + (((x % 48) + 48) % 48) - 24
       this.pos[i + 2] = player.z + (((z % 48) + 48) % 48) - 24
       this.pos[i + 1] =
@@ -144,7 +171,7 @@ export class Air {
       const age = ((t + flake.phase) % flake.period) / flake.period
       const wobble = Math.sin(age * 14 + flake.phase)
       const x = anchorX + age * flake.drift * 2.6 + age * wobble * 0.23
-      const z = anchorZ + age * flake.drift * 0.82 + age * Math.cos(t * 1.8 + flake.phase) * 0.33
+      const z = anchorZ + age * flake.drift * 1.2 + age * Math.cos(t * 1.8 + flake.phase) * 0.33
       const y = anchorY + Math.sin(Math.PI * age) * flake.drift * 0.53 - age * age * 0.4
       const fade = Math.sin(Math.PI * age) * clamp((21 - distance) / 6, 0, 1)
       const size = (flake.source.petal ? 0.062 : 0.042) * fade

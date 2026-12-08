@@ -1,12 +1,40 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
-import { Vector3 } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
 import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
 import { ChaseCamera } from '../src/render/camera'
+import { EntryShot } from '../src/render/entry-shot'
 import { height } from '../src/world/terrain'
 
 before(initPhysics)
+
+test('the title shot hands off position, angle and lens at the end of its 1.1 second flight', () => {
+  const physics = new Physics()
+  const title = new PerspectiveCamera(48, 16 / 9, .09, 320)
+  const chase = new PerspectiveCamera(72, 16 / 9, .09, 320)
+  const entry = new EntryShot()
+  title.position.set(1.6, 2.15, 8.9)
+  title.lookAt(-1.2, 1.76, 5.1)
+  chase.position.set(1.02, 3.32, 10.08)
+  chase.lookAt(1.02, 1.55, 0)
+  entry.start(title, chase)
+  let previous = entry.move(0, chase, physics).position.clone()
+  assert.ok(previous.distanceTo(title.position) < .0001)
+  let lastLens = 48
+  for (let i = 0; i < 22; i++) {
+    const frame = entry.move(.05, chase, physics)
+    assert.ok(frame.position.distanceTo(previous) < .22)
+    assert.ok(frame.fov >= lastLens)
+    lastLens = frame.fov
+    previous = frame.position.clone()
+  }
+  assert.equal(entry.active, false)
+  assert.ok(entry.camera.position.distanceTo(chase.position) < .0001)
+  assert.ok(entry.camera.quaternion.angleTo(chase.quaternion) < .0001)
+  assert.equal(entry.camera.fov, chase.fov)
+  physics.world.free()
+})
 
 test('the visible stone hull blocks the lens and frees an embedded camera anchor', () => {
   const physics = new Physics()

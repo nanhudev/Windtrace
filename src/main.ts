@@ -3,8 +3,11 @@ import * as T from 'three'
 import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
 import { ChaseCamera } from './render/camera'
+import { ActorDraw } from './render/actor-draw'
+import { EntryShot } from './render/entry-shot'
+import { foregroundFade } from './render/daylight'
 import { FirstPersonRig } from './render/first-person'
-import { TUNE, clamp } from './core/config'
+import { TUNE, clamp, deltaAngle } from './core/config'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
 import { Sound } from './game/audio'
@@ -26,7 +29,10 @@ async function boot() {
     world = new World(scene, film.renderer, physics),
     ui = new Interface(game, camera, film),
     hands = new FirstPersonRig(game.hero),
-    titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
+    actors = new ActorDraw(scene),
+    entry = new EntryShot(),
+    titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
+  game.cameraImpulse = (direction, strength) => camera.kick(direction, strength)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -73,6 +79,7 @@ async function boot() {
     }
     let active: T.PerspectiveCamera
     if (game.mode === 'title') {
+      entry.cancel()
       visualTime += dt
       const t = visualTime
       game.hero.root.visible = true
@@ -87,17 +94,16 @@ async function boot() {
       )
       effects.shadow(0, heroTitle, height(0, 5), 1.31)
       titleCam.position.set(
-        1.48 + 0.14 * Math.sin(t * 0.12),
-        heroTitle.y + 1.48,
-        8.98 + 0.07 * Math.sin(t * 0.14),
+        1.59 + 0.14 * Math.sin(t * 0.12),
+        heroTitle.y + 1.45 + .035 * Math.sin(t * .3),
+        8.91 + 0.09 * Math.sin(t * 0.14),
       )
-      titleCam.lookAt(heroTitle.x, heroTitle.y + 1.19, heroTitle.z)
-      titleCam.rotateY(0.296)
-      titleCam.rotateX(0.035)
+      titleCam.lookAt(heroTitle.x - 1.24, heroTitle.y + 1.21, heroTitle.z + .1)
       active = titleCam
       position.copy(heroTitle)
       for (const e of game.enemies) e.rig.root.visible = false
     } else {
+      const entering = game.mode === 'play' && previousMode === 'title' && !qa
       if (game.mode === 'play' && previousMode !== 'play') {
         acc = 0
         if (
@@ -109,7 +115,8 @@ async function boot() {
           physics.previous.copy(physics.pos)
         }
       }
-      if (game.mode === 'play') {
+      if (game.mode !== 'play') entry.cancel()
+      if (game.mode === 'play' && !entry.active && !entering) {
         acc += dt
         let count = 0
         while (
@@ -142,10 +149,18 @@ async function boot() {
         input,
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
+        { drawn: game.hero.carry.state !== 'sheathed', target: game.cameraTarget },
       )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
       active = camera.camera
+      if (entering) entry.start(titleCam, camera.camera)
+      if (entry.active) {
+        active = entry.move(Math.min(raw, .15), camera.camera, physics)
+        const heading = 1.17 + deltaAngle(1.17, physics.facing) *
+          (entry.progress ** 2 * (3 - 2 * entry.progress))
+        game.hero.update(dt, position, heading, 0, true, 0)
+      }
       if (game.debug) {
         const pts = [
           game.hero.prevBase,
@@ -186,14 +201,22 @@ async function boot() {
       Math.hypot(physics.vel.x, physics.vel.z),
       active,
     )
+    active.updateMatrixWorld()
+    foregroundFade.anchor.value.copy(position)
+    foregroundFade.anchor.value.y += 1.17
+    foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
+      ? camera.battle * .9 : 0
+    actors.update(dt, active, game.hero, game.enemies, position, active === camera.camera && camera.eyeView, camera.battle)
+    effects.drawContacts()
     game.sound.cinema(game.mode === 'play' ? game.film : 0)
-    ui.update(dt)
+    ui.update(dt, active, entry.progress)
     film.render(
       scene,
       active,
       nowT,
       game.mode === 'title' ? 0 : game.film,
       game.mode === 'play' ? game.pulse : 0,
+      effects.windSlash.mesh.visible,
     )
     qa?.afterFrame(game, ui, film, raw, frames)
     game.hero.poseHistory?.restore()

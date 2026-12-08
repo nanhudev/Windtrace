@@ -63,6 +63,19 @@ export class Run {
   get area() {
     return this.practice ? '防反试炼' : camps[this.region].name
   }
+  get cameraTarget() {
+    if (this.target?.alert && this.target.pos.distanceToSquared(this.physics.pos) < 9 ** 2)
+      return this.target.pos
+    let nearest: Enemy | null = null, distance = 9 ** 2
+    for (const e of this.enemies) {
+      const range = e.pos.distanceToSquared(this.physics.pos)
+      if (e.alert && range < distance) {
+        nearest = e
+        distance = range
+      }
+    }
+    return nearest?.pos ?? null
+  }
   hp: number = TUNE.health
   kills = 0
   parries = 0
@@ -91,6 +104,7 @@ export class Run {
   events: { t: number; name: string; id?: number }[] = []
   changed = () => {}
   onEvent = (_name: string) => {}
+  cameraImpulse = (_direction: Vector3, _strength: number) => {}
   modeBeforePause: Mode = 'play'
   practice = false
   deathTime = 0
@@ -185,6 +199,7 @@ export class Run {
     this.physics.reset(0, 5)
     this.input.yaw = 0
     this.input.pitch = TUNE.camera.pitch
+    this.input.firstPerson = false
     this.sound.init()
     if (practice) this.spawn('roamer', -0.45, 0.52)
     else
@@ -350,6 +365,7 @@ export class Run {
     const hpBefore = e.hp
     if (firstHit) this.hero.motion.contact(s.stage)
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
+    if (s.stage >= 3) this.cameraImpulse(impactDir, windSlash ? .24 : .19)
     e.rig.recoil(impactDir, s.stage >= 2 ? 11 : 8)
     this.damage(
       e,
@@ -440,6 +456,7 @@ export class Run {
     if (this.sword.guardLeft > 0) {
       this.sword.parry()
       impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+      this.cameraImpulse(impactDir, .085)
       this.hero.recoil(impactDir, 5.5)
       this.hero.motion.contact(3)
       e.break()

@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { height, groundGrid, track } from './terrain'
-import { Sculpt, surface } from './scenery'
+import { Sculpt } from './scenery'
+import { painterlyGround } from './ground-art'
 import { Meadow } from './meadow'
 import {
   daylight,
@@ -9,8 +9,9 @@ import {
   sunOffset,
 } from '../render/daylight'
 import { Air } from './air'
+import { actorShadowLayer } from '../render/actor-draw'
 import { Physics } from '../core/physics'
-import { clamp, rng } from '../core/config'
+import { rng } from '../core/config'
 const skyFrag = `varying vec3 dir;uniform float time;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
 float fb(vec2 p){return noise(p)*.52+noise(p*2.13+1.2)*.265+noise(p*4.53+5.)*.142+noise(p*9.3)*.073;}
 void main(){vec3 d=normalize(dir);float h=clamp(d.y,0.,1.);vec3 sky=mix(vec3(.39,.51,.55),vec3(.051,.161,.265),pow(h,.48));vec3 sun=normalize(vec3(-36.,18.,19.));float sunNear=max(0.,dot(d,sun));
@@ -24,7 +25,8 @@ export class World {
   sun = new T.DirectionalLight(0xffddb1, 3.46)
   sky: T.Mesh
   private skyMat: T.ShaderMaterial
-  birds: T.Mesh[] = []
+  private birds: T.InstancedMesh
+  private readonly birdPose = new T.Object3D()
   private forward = new T.Vector3()
   private shadowFocus = new T.Vector3()
   private env: T.WebGLRenderTarget
@@ -88,6 +90,7 @@ export class World {
     sun.position.copy(sunOffset)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
+    sun.shadow.camera.layers.enable(actorShadowLayer)
     sun.shadow.camera.left = -29
     sun.shadow.camera.right = 29
     sun.shadow.camera.top = 25
@@ -99,49 +102,20 @@ export class World {
     sun.shadow.radius = 2.42
     scene.add(sun, sun.target)
     scene.add(new T.HemisphereLight(0xb8cad9, 0x756345, 0.31))
-    const g = groundGrid(),
-      geo = new T.BufferGeometry(),
-      colors = [],
-      uv = [],
-      c = new T.Color(),
-      sage = new T.Color('#69894d'),
-      gold = new T.Color('#98a663'),
-      shade = new T.Color('#578055'),
-      road = new T.Color('#a79676')
-    for (let i = 0; i < g.p.length; i += 3) {
-      const x = g.p[i],
-        z = g.p[i + 2],
-        m =
-          0.5 +
-          0.5 *
-            Math.sin(x * 0.11 + Math.sin(z * 0.13) * 2) *
-            Math.cos(z * 0.08 + x * 0.02)
-      c.copy(sage)
-        .lerp(gold, m * 0.88)
-        .lerp(shade, clamp((height(x, z) - 0.8) * 0.1, 0, 0.46))
-        .lerp(road, clamp((3.0 - track(x, z)) / 1.5, 0, 1) * 0.9)
-      colors.push(c.r, c.g, c.b)
-      uv.push(x * 0.29, z * 0.29)
-    }
-    geo.setAttribute('position', new T.BufferAttribute(g.p, 3))
-    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    geo.setIndex(new T.BufferAttribute(g.ix, 1))
-    geo.computeVertexNormals()
-    const ground = new T.Mesh(geo, surface('grass', 0.95))
-    ground.receiveShadow = true
-    scene.add(ground)
     this.scenery = new Sculpt(scene, physics)
     this.mountains()
     this.scenery.build()
-    this.grass = new Meadow(scene)
+    scene.add(painterlyGround(this.scenery.contacts))
+    this.grass = new Meadow(scene, this.scenery.contacts)
     this.air = new Air(scene, this.grass.sources)
-    this.flock()
+    this.birds = this.flock()
     scene.traverse((o) => {
       if (!(o instanceof T.Mesh)) return
+      const style = o.name === 'distant' ? 'distant' :
+        o.name === 'stone' ? 'stone' : ['bark','leaves','Windbanners'].includes(o.name) ? 'scenery' : 'surface'
       for (const mat of Array.isArray(o.material) ? o.material : [o.material])
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
-          daylight(mat, o.name === 'distant' ? 'distant' : 'surface')
+          daylight(mat, style)
     })
   }
   private mountains() {
@@ -223,11 +197,11 @@ export class World {
       ),
     )
     const m = new T.MeshBasicMaterial({ color: 0x4d655e, side: T.DoubleSide })
-    for (let i = 0; i < 10; i++) {
-      const b = new T.Mesh(g, m)
-      this.scene.add(b)
-      this.birds.push(b)
-    }
+    const birds = new T.InstancedMesh(g, m, 10)
+    birds.frustumCulled = false
+    birds.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    this.scene.add(birds)
+    return birds
   }
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera) {
     this.sky.position.copy(cam.position)
@@ -248,10 +222,11 @@ export class World {
     focus.addScaledVector(shadowUp, Math.round(y / texelY) * texelY - y)
     this.sun.target.position.copy(focus)
     this.sun.position.copy(focus).add(sunOffset)
-    this.grass.update(t, p, speed)
+    this.grass.update(t, p, speed, cam)
     this.scenery.update(t)
     this.air.update(t, p)
-    this.birds.forEach((b, i) => {
+    const b = this.birdPose
+    for (let i = 0; i < this.birds.count; i++) {
       const a = t * 0.052 + i * 0.155
       b.position.set(
         -8 + i * 1.12 + Math.sin(a) * 8,
@@ -260,6 +235,9 @@ export class World {
       )
       b.rotation.set(0, 0.45 + Math.sin(a) * 0.3, 0.13 * Math.sin(t * 3 + i))
       b.scale.y = 0.6 + Math.sin(t * 4 + i) * 0.55
-    })
+      b.updateMatrix()
+      this.birds.setMatrixAt(i, b.matrix)
+    }
+    this.birds.instanceMatrix.needsUpdate = true
   }
 }

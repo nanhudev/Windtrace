@@ -1,10 +1,10 @@
-import { clamp } from '../core/config'
+import type { PerspectiveCamera } from 'three'
+import { clamp, damp, TUNE } from '../core/config'
 import { Run } from '../game/run'
 import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
-const sigil =
-  '<svg viewBox="0 0 44 40" aria-hidden="true"><path d="M2 31 32 3 19 24 8 32Zm13 2L40 9 29 28l-6 5Zm12 2 14-13-6 12Z" fill="currentColor"/></svg>'
+import { HUD } from './hud'
 const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
@@ -21,7 +21,7 @@ type Settings = {
 const defaults: Settings = {
   sensitivity: 1,
   distance: 5.3,
-  fov: 75,
+  fov: TUNE.camera.fov,
   vignette: 0.23,
   volume: 0.72,
   quality: 1,
@@ -32,9 +32,10 @@ export class Interface {
   debugBox = document.getElementById('debug')!
   settings = false
   options: Settings
-  private hudState = ''
+  private readonly display = new HUD(this.hud)
   private hudTime = 0
   private lastMode = ''
+  private leavingTitle = false
   fps = 0
   p95 = 0
   constructor(
@@ -113,7 +114,7 @@ export class Interface {
     const o = this.options
     o.sensitivity = clamp(o.sensitivity, 0.35, 2.2)
     o.distance = clamp(o.distance, 3.4, 8)
-    o.fov = clamp(o.fov, 75, 90)
+    o.fov = clamp(o.fov, 70, 90)
     o.vignette = clamp(o.vignette, 0, 0.5)
     o.volume = clamp(o.volume, 0, 1)
     o.quality = Math.round(clamp(o.quality, 0, 2))
@@ -163,10 +164,10 @@ export class Interface {
       this.format(k, this.options[k]) +
       '</output></label>'
     return (
-      '<div class="scrim"></div><section class="box"><p class="overline">PREFERENCES</p><h2>设置</h2><div class="settings">' +
+      '<div class="scrim"></div><section class="box"><p class="overline" lang="en">Preferences</p><h2>设置</h2><div class="settings">' +
       slider('sensitivity', '鼠标灵敏度', 0.35, 2.2, 0.05) +
       slider('distance', '镜头距离', 3.4, 8, 0.1) +
-      slider('fov', '视野角度', 75, 90, 1) +
+      slider('fov', '视野角度', 70, 90, 1) +
       slider('vignette', '胶片暗角', 0, 0.5, 0.01) +
       slider('volume', '音量', 0, 1, 0.01) +
       slider('quality', '画面质量', 0, 2, 1) +
@@ -178,13 +179,19 @@ export class Interface {
   render() {
     const g = this.game,
       m = g.mode
+    const leaving = this.lastMode === 'title' && this.host.querySelector('.title-block') !== null
     this.lastMode = m
     this.hud.hidden = m !== 'play'
     this.host.className = 'mode-' + m
     this.host.hidden = m === 'play'
-    this.hudState = ''
+    this.leavingTitle = false
     if (m === 'play') {
-      this.host.innerHTML = ''
+      if (leaving) {
+        this.leavingTitle = true
+        this.host.hidden = false
+        this.host.className = 'mode-title leaving-title'
+        this.host.style.setProperty('--launch', '1')
+      } else this.host.innerHTML = ''
       return
     }
     if (this.settings) {
@@ -193,15 +200,13 @@ export class Interface {
     }
     if (m === 'title') {
       this.host.innerHTML =
-        '<div class="title-shade"></div><header class="mast"><div class="brand">' +
-        sigil +
-        '<b>WINDTRACE</b></div><button class="gear" data-action="settings">' +
+        '<div class="title-shade"></div><header class="mast"><span class="title-seal" aria-hidden="true">風</span><button class="gear" data-action="settings">' +
         gear +
-        '<span>设置</span></button></header><main class="title-block"><p class="overline"><i></i> 第一章 <b>/</b> 风息草原</p><h1>风息之刃</h1><div class="latin" lang="en">Blade of the Quiet Wind</div><p class="story">故乡从地图上消失之后，风还记得那条路。</p><div class="menu-actions"><button class="action" data-action="start">踏入草原 ' +
+        '<span>设置</span></button></header><main class="title-block"><p class="overline"><i></i> 风息草原</p><h1>风息之刃</h1><div class="latin" lang="en">Blade of the Quiet Wind</div><p class="story">故乡从地图上消失之后，风还记得那条路。</p><div class="menu-actions"><button class="action" data-action="start">踏入草原 ' +
         arrow +
         '</button><button class="ghost" data-action="practice">防反试炼 <span>↗</span></button></div></main><footer><div class="keys">' +
         keys +
-        '</div><span class="version">V 0.2.1</span></footer>'
+        '</div></footer>'
       return
     }
     let body = ''
@@ -257,70 +262,23 @@ export class Interface {
     this.host.innerHTML =
       '<div class="scrim"></div><section class="box">' + body + '</section>'
   }
-  update(dt: number) {
+  update(dt: number, active: PerspectiveCamera, entry: number) {
     const g = this.game
     if (g.mode !== this.lastMode) this.render()
-    this.hudTime -= dt
-    if (this.hudTime > 0) return
-    this.hudTime = 0.07
-    if (g.mode === 'play') {
-      const alive = g.enemies.filter((e) => e.state !== 'dead'),
-        boss = alive.find((e) => e.spec.rank === 'boss' && e.alert),
-        msg =
-          g.sword.canCounter
-            ? '<strong class="counter-text">精准防反</strong><span><kbd>左键</kbd> 反击</span>' +
-              (g.canWindSlash ? '<span><kbd>E</kbd> 大斜斩</span>' : '')
-            : g.windSlashNotice > 0
-              ? '<strong class="counter-text wind-slash-text">' +
-                (g.windSlashExecuted ? '斩杀' : '斜斩命中') +
-                '</strong><span>−' + Math.round(g.windSlashDamage) + ' HP</span>'
-              : g.practice
-                ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
-                : g.kills === 0 && g.elapsed < 8
-                  ? `<span><kbd>左键</kbd> 连斩　 ${guardKeys} 精准防反</span>`
-                  : ''
-      const html =
-        '<div class="health"><div class="crest">' +
-        sigil +
-        '</div><div><div class="hp-name">生命 <b>' +
-        g.hp +
-        ' <em>/ 100</em></b></div><div class="bar"><i style="width:' +
-        g.hp +
-        '%"></i></div>' +
-        (g.practice
-          ? ''
-          : '<div class="xp-track"><i style="width:' +
-            (g.growth.next ? (100 * g.growth.xp) / g.growth.next : 100) +
-            '%"></i></div><small class="experience">Lv. ' +
-            g.growth.level +
-            '　' +
-            (g.growth.next
-              ? g.growth.xp + ' / ' + g.growth.next + ' XP'
-              : '圆满') +
-            (g.xpNotice > 0 ? '　+' + g.lastXP + ' XP' : '') +
-            '</small>') +
-        '</div></div><div class="wave"><small>' +
-        (g.practice ? 'PARRY PRACTICE' : 'WINDSWEPT MEADOW') +
-        '</small><strong>' +
-        g.area +
-        '</strong><span>残敌 ' +
-        g.remaining +
-        '</span></div>' +
-        (boss
-          ? '<div class="elite"><span>草原剑士</span><div class="bar"><i style="width:' +
-            (100 * boss.hp) / boss.spec.hp +
-            '%"></i></div></div>'
-          : '') +
-        '<div class="hint">' +
-        msg +
-        '</div><span class="pausehint">V　' +
-        (g.input.firstPerson ? '切至第三人称' : '切至第一人称') +
-        '　　ESC　暂停</span>'
-      if (html !== this.hudState) {
-        this.hud.innerHTML = html
-        this.hudState = html
+    const menu = this.settings || g.mode === 'pause' || g.mode === 'won' || g.mode === 'lost'
+    this.film.blur = damp(this.film.blur, menu ? 1 : 0, menu ? 7.5 : 11, dt)
+    if (this.leavingTitle) {
+      this.host.style.setProperty('--launch', Math.max(0, 1 - entry * 2.7).toFixed(3))
+      if (entry >= .39) {
+        this.host.hidden = true
+        this.host.innerHTML = ''
+        this.leavingTitle = false
       }
     }
+    this.display.update(g, active, dt, entry)
+    this.hudTime -= dt
+    if (this.hudTime > 0) return
+    this.hudTime = .07
     if (g.debug) {
       const s = g.sword
       this.debugBox.textContent =

@@ -5,7 +5,7 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, quality, nearZ, farZ, impact;
+uniform float density, time, mono, vignette, quality, nearZ, farZ, impact, blur, slash;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -34,12 +34,22 @@ vec3 srgb(vec3 x) {
 
 void main() {
   vec3 color = texture2D(frame, v).rgb;
+  if (blur > .005) {
+    float z = depth(v);
+    float radius = (5. + 5. * smoothstep(1.5, 21., z)) * blur * density;
+    vec3 focus = color * 2.;
+    for (int i=0; i<8; i++) {
+      float angle = float(i) * .785398;
+      focus += texture2D(frame, v + pixel * vec2(cos(angle),sin(angle)) * radius).rgb;
+    }
+    color = focus * .10;
+  }
   vec3 halo = vec3(0.);
   if (quality > .5) {
     float z = depth(v);
     if (z < 37.) {
       float radius = clamp(48. / max(1., z), 2., 13.);
-      float angle = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715)))) * 6.28318;
+      float angle = .392699 + mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) * .19635;
       float occlusion = 0.;
       for (int i = 0; i < 8; i++) {
         float a = float(i) * .785398 + angle;
@@ -47,7 +57,7 @@ void main() {
         float dz = z - depth(v + offset);
         occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
       }
-      color *= 1. - .38 * occlusion / 8.;
+      color *= 1. - .29 * occlusion / 8. * (1. - blur * .8);
     }
     vec2 spread = pixel * density * 4.;
     vec2 x = vec2(spread.x, 0.);
@@ -61,22 +71,25 @@ void main() {
   float light = luma(color);
   float hot = smoothstep(1.18, 2.45, color.r) * smoothstep(.43, 1.18, color.r - color.b)
     * smoothstep(.18, .55, color.g / max(.01, color.r));
+  float cinnabar = smoothstep(.04,.16,color.r-color.g) * smoothstep(.03,.14,color.r-color.b) *
+    (1.-smoothstep(.46,.77,color.g/max(.01,color.r))) * (1.-smoothstep(.7,1.25,color.r));
   float violet = smoothstep(1.05, 2.48, color.b) * smoothstep(.28, 1.18, color.b - color.g)
-    * smoothstep(.27, .51, color.r / max(.01, color.b));
-  vec3 desaturated = mix(vec3(light), color, max(hot, violet) * .94);
-  vec3 exposed = mix(color * 1.58, desaturated * 1.39, mono);
-  vec3 mapped = NeutralToneMapping(max(vec3(0.), exposed));
+    * smoothstep(.27, .51, color.r / max(.01, color.b)) * slash;
+  float silver = pow(max(light,0.),1.15)*1.28;
+  vec3 desaturated = mix(vec3(silver), color, max(hot*.96,max(cinnabar,violet)*.94));
+  vec3 exposed = mix(color * 1.32, desaturated * 1.19, mono);
+  vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);
-  float chroma = max(mapped.r, max(mapped.g, mapped.b)) - min(mapped.r, min(mapped.g, mapped.b));
-  mapped = mix(mapped, vec3(printLight), .10 * smoothstep(.13, .50, chroma) * (1. - mono));
-  mapped *= 1. + .12 * (1. - smoothstep(.02, .23, printLight));
+  float shade = 1. - smoothstep(.09,.48,printLight);
+  float gold = smoothstep(.51,.96,printLight);
+  mapped *= 1. + (shade*vec3(-.035,.033,.059)+gold*vec3(.056,.020,-.039))*(1.-mono);
   vec3 display = srgb(mapped);
 
   vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
   float edge = smoothstep(.68, 1.46, length(lens));
   display *= 1. - edge * (vignette * .48 + mono * .04);
   float frameNumber = mod(floor(time * 24.), 1024.);
-  display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) / 255.;
+  display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) * .0014;
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
 `
@@ -88,6 +101,7 @@ export class Film {
   private mat: T.ShaderMaterial
   quality = 1
   vignette = 0.23
+  blur = 0
   scale = 1
   w = 1
   h = 1
@@ -124,6 +138,8 @@ export class Film {
         mono: { value: 0 },
         vignette: { value: 0.23 },
         impact: { value: 0 },
+        blur: { value: 0 },
+        slash: { value: 0 },
         quality: { value: 1 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
@@ -156,6 +172,7 @@ export class Film {
     time: number,
     mono: number,
     impact = 0,
+    slash = false,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
@@ -164,6 +181,8 @@ export class Film {
     u.vignette.value = this.vignette
     u.quality.value = this.quality
     u.impact.value = impact
+    u.blur.value = this.blur
+    u.slash.value = slash ? 1 : 0
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     r.info.reset()

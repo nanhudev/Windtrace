@@ -53,7 +53,7 @@ export function distantSilhouette(kind: string, root: T.Object3D) {
   }
   const mesh = new T.Mesh(geo, mat)
   mesh.name = 'DistantSilhouette'
-  mesh.castShadow = mesh.receiveShadow = true
+  mesh.receiveShadow = true
   mesh.visible = false
   root.add(mesh)
   return mesh
