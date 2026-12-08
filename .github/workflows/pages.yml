@@ -41,6 +41,16 @@ jobs:
         run: |
           npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
           for i in {1..40}; do curl -fsS http://127.0.0.1:4187/ >/dev/null && break; sleep 1; done
+      - name: Verify attack warning and parry in Chrome
+        if: github.event_name == 'pull_request'
+        run: node tools/attack-warning.browser.mjs
+      - name: Keep attack warning frames
+        if: github.event_name == 'pull_request' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: attack-warning-frames
+          path: QA/attack-warning-*.png
+          retention-days: 7
       - name: Test player inputs, poses and blade sockets in Chromium
         run: node tools/traveler.browser.mjs
       - name: Test the field and the parry loop

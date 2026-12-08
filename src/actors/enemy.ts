@@ -171,6 +171,13 @@ export class Enemy {
   get phase() {
     return clamp(this.timer / this.duration, 0, 1)
   }
+  // Use the same clock for the sound and the two stages of the visual cue.
+  get secondsToCue() {
+    const lead = this.kind === 'beast' ? 0.08 : 0.055
+    if (this.state === 'windup') return this.duration - this.timer - lead
+    if (this.state === 'swing' && !this.landed) return -lead - this.timer
+    return Infinity
+  }
   get active() {
     return (
       this.state === 'swing' &&
@@ -362,10 +369,7 @@ export class Enemy {
           -dt * 4.5,
           dt * 4.5,
         )
-      if (
-        !this.warned &&
-        this.duration - this.timer <= (this.kind === 'beast' ? 0.08 : 0.055)
-      ) {
+      if (!this.warned && this.secondsToCue <= 0) {
         this.warned = true
         this.flash = true
       }
