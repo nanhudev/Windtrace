@@ -1,5 +1,4 @@
 import type { PerspectiveCamera } from 'three'
-import { damp } from '../core/config'
 import { HUD } from './hud'
 import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
@@ -14,7 +13,7 @@ import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
 const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
-const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled)'
+const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'
 
 export class Interface {
   host = document.getElementById('ui')!
@@ -37,10 +36,12 @@ export class Interface {
     this.apply()
     const flow = this.game.flow
     this.host.addEventListener('click', (event) => {
-      const button = (event.target as Element).closest<HTMLButtonElement>('[data-action]')
+      const target = event.target as Element
+      if (target.closest('.quick-reference summary')) this.game.sound.menuChime()
+      const button = target.closest<HTMLButtonElement>('[data-action]')
       if (!button || button.disabled) return
       if (!['start', 'confirm-new', 'continue', 'practice', 'resume', 'retry', 'continue-field', 'replay-opening', 'preview-combat', 'preview-ui'].includes(button.dataset.action ?? ''))
-        this.game.sound.menuChime()
+        this.game.sound.menuChime(button.dataset.action === 'save-settings' ? 'save' : 'tap')
       switch (button.dataset.action) {
         case 'settings':
           this.tab = 'video'
@@ -131,6 +132,12 @@ export class Interface {
           this.session.title()
           break
       }
+    })
+    this.host.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'mouse') return
+      const target = (event.target as Element).closest('button:not(:disabled), summary')
+      if (target && !(event.relatedTarget instanceof Node && target.contains(event.relatedTarget)))
+        this.game.sound.menuChime('hover')
     })
     this.host.addEventListener('input', (event) => {
       const input = event.target
@@ -342,11 +349,6 @@ export class Interface {
   update(dt: number, active: PerspectiveCamera = this.camera.camera, entry = 1) {
     const g = this.game
     const state = g.flow.state
-    if (state.mode === 'opening') this.film.blur = 0
-    else {
-      const menu = state.panel !== 'home' || state.mode === 'pause' || state.mode === 'insight' || state.mode === 'won' || state.mode === 'lost'
-      this.film.blur = damp(this.film.blur, state.panel === 'settings' ? 0.2 : menu ? 1 : 0, menu ? 7.5 : 11, dt)
-    }
     this.display.update(g, active, dt, entry, this.session.settings)
     this.hudTime -= dt
     if (this.hudTime > 0) return

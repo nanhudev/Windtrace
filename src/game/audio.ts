@@ -71,11 +71,16 @@ export class Sound {
     this.wind?.gain.setTargetAtTime(this.windStrength * this.ambienceVolume, now, 0.13)
   }
 
-  menuChime() {
-    if (this.uiVolume <= 0) return
+  menuChime(gesture: 'tap' | 'hover' | 'save' = 'tap') {
+    if (this.uiVolume <= 0 || this.muted || this.volume <= 0) return
+    if (gesture === 'hover') {
+      if (this.ctx?.state === 'running') this.tone(760, 463, 0.052, 0.025, 'triangle', 0, 0, 'menu')
+      return
+    }
     this.init()
-    this.tone(590, 402, 0.13, 0.064, 'triangle', 0, 0, 'menu')
-    this.tone(1060, 1035, 0.23, 0.039, 'sine', 0.021, 0, 'menu')
+    this.tone(610, 374, 0.091, 0.066, 'triangle', 0, 0, 'menu')
+    this.tone(gesture === 'save' ? 1284 : 1010, gesture === 'save' ? 1271 : 984,
+      gesture === 'save' ? 0.26 : 0.16, 0.037, 'sine', 0.026, 0, 'menu')
   }
 
   previewVolume(key: VolumeSetting) {

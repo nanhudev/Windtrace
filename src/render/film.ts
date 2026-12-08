@@ -5,7 +5,7 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, blur, slash;
+uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, slash;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -34,16 +34,6 @@ vec3 srgb(vec3 x) {
 
 void main() {
   vec3 color = texture2D(frame, v).rgb;
-  if (blur > .005) {
-    float z = depth(v);
-    float radius = (5. + 5. * smoothstep(1.5, 21., z)) * blur * density;
-    vec3 focus = color * 2.;
-    for (int i=0; i<8; i++) {
-      float angle = float(i) * .785398;
-      focus += texture2D(frame, v + pixel * vec2(cos(angle),sin(angle)) * radius).rgb;
-    }
-    color = focus * .10;
-  }
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
@@ -57,7 +47,7 @@ void main() {
         float dz = z - depth(v + offset);
         occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
       }
-      color *= 1. - .29 * occlusion / 8. * (1. - blur * .8);
+      color *= 1. - .29 * occlusion / 8.;
     }
     vec2 spread = pixel * density * 4.;
     vec2 x = vec2(spread.x, 0.);
@@ -101,7 +91,6 @@ export class Film {
   private mat: T.ShaderMaterial
   contactAO = true
   vignette = 0.23
-  blur = 0
   scale = 1
   w = 1
   h = 1
@@ -138,7 +127,6 @@ export class Film {
         mono: { value: 0 },
         vignette: { value: 0.23 },
         impact: { value: 0 },
-        blur: { value: 0 },
         slash: { value: 0 },
         contactAO: { value: 1 },
         nearZ: { value: 0.13 },
@@ -181,7 +169,6 @@ export class Film {
     u.vignette.value = this.vignette
     u.contactAO.value = this.contactAO ? 1 : 0
     u.impact.value = impact
-    u.blur.value = this.blur
     u.slash.value = slash ? 1 : 0
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
