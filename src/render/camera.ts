@@ -78,8 +78,9 @@ export class ChaseCamera {
       yawCos = Math.cos(this.yaw),
       armPitch = this.pitch + TUNE.camera.framingTilt * chase,
       pitchCos = Math.cos(armPitch),
+      sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
       shoulder = 0.67 + cinema * TUNE.combat.cameraShoulder,
-      distance = this.zoom - TUNE.combat.cameraPush * cinema
+      distance = this.zoom + 0.17 * sprint * chase - TUNE.combat.cameraPush * cinema
     this.boom
       .set(
         yawSin * pitchCos * distance + yawCos * shoulder,
@@ -90,7 +91,8 @@ export class ChaseCamera {
       .add(this.lag)
 
     const targetFov = clamp(
-      this.fov + speed * (0.42 - eye * 0.24) - cinema * TUNE.combat.cameraFovPulse,
+      this.fov + speed * (0.42 - eye * 0.24)
+        + sprint * (2.6 - 1.45 * eye) * (1 - cinema) - cinema * TUNE.combat.cameraFovPulse,
       72,
       90,
     )

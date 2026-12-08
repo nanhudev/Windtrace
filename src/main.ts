@@ -123,14 +123,15 @@ async function boot() {
         }
       }
       const alpha = clamp(acc / TUNE.step, 0, 1)
-      position.lerpVectors(physics.previous, physics.pos, alpha)
-      game.hero.root.position.copy(position)
+      const poseAlpha = game.mode === 'play' && game.stop <= 0 ? alpha : 1
+      position.lerpVectors(physics.previous, physics.pos, poseAlpha)
+      game.hero.poseHistory?.display(poseAlpha)
       for (const e of game.enemies) {
         e.rig.root.visible = e.state !== 'dead'
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
-      game.fragments.render(game.mode === 'play' && game.stop <= 0 ? alpha : 1)
-      const speed = Math.hypot(physics.vel.x, physics.vel.z)
+      game.fragments.render(poseAlpha)
+      const speed = game.hero.locomotion!.speed
       if (game.mode === 'play' && game.stop <= 0)
         visualTime += dt * game.worldRate
       if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
@@ -195,6 +196,7 @@ async function boot() {
       game.mode === 'play' ? game.pulse : 0,
     )
     qa?.afterFrame(game, ui, film, raw, frames)
+    game.hero.poseHistory?.restore()
     if (qa?.complete()) film.renderer.setAnimationLoop(null)
   })
 }

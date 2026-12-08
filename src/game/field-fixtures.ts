@@ -404,6 +404,44 @@ export async function fieldChecks(g: Run) {
     died && g.mode === 'play' && g.hp === 100 && g.fieldCount === 1,
     { died, mode: g.mode, hp: g.hp },
   )
+  start()
+  const p = g.physics
+  const sampleX = 47, sampleZ = 35, deck = height(sampleX, sampleZ) + 2
+  const platform = p.block(sampleX, deck - 0.2, 30, 17, 0.2, 25)
+  const feet = new Vector3(sampleX, deck + 0.022, sampleZ)
+  const capsule = feet.clone().add(new Vector3(0, 0.86, 0))
+  p.pos.copy(feet)
+  p.previous.copy(feet)
+  p.body.setTranslation(capsule, true)
+  p.body.setNextKinematicTranslation(capsule)
+  p.world.step()
+  const gait = g.hero.locomotion!
+  const sole = new Vector3()
+  let samples = 0, worstSlip = 0
+  g.input.keys.add('KeyW')
+  tick(160, (i) => {
+    if (i < 46) return
+    for (const foot of gait.feet) {
+      if (!foot.planted) continue
+      samples++
+      foot.ankle.localToWorld(sole.set(0, -0.092, 0.132))
+      worstSlip = Math.max(worstSlip, sole.distanceTo(foot.plant))
+    }
+  })
+  const runningSpeed = gait.speed
+  const steps = g.stepCount
+  g.input.keys.delete('KeyW')
+  tick(45)
+  const stoppedSpeed = gait.speed
+  const stoppedSteps = g.stepCount
+  tick(30)
+  expect(
+    '高速跑锁住支撑脚，急停后脚步声随实际位移停止',
+    samples >= 30 && worstSlip < 0.03 && runningSpeed > 8 &&
+      steps >= 4 && stoppedSpeed < 0.15 && g.stepCount === stoppedSteps,
+    { samples, worstSlip, runningSpeed, steps, stoppedSpeed },
+  )
+  p.world.removeCollider(platform, true)
   g.title()
   await report('V02-systems', {
     passed: cases.filter((t) => t.pass).length,

@@ -5,6 +5,9 @@ import { Scabbard, sheathPhases } from './scabbard'
 import { daylight } from '../render/daylight'
 import { WIND_SLASH_STAGE, clamp, damp, deltaAngle } from '../core/config'
 import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
+import { Locomotion } from './locomotion'
+import { PoseHistory } from './pose-history'
+import type { Physics } from '../core/physics'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
 export type Pose =
   | 'idle'
@@ -87,6 +90,8 @@ export class Rig {
   root = new T.Group()
   carry = new Carry()
   scabbard?: Scabbard
+  locomotion?: Locomotion
+  poseHistory?: PoseHistory
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
   private bandages: number[][] = []
   get exposed() {
@@ -134,6 +139,8 @@ export class Rig {
   }
   resetAction() {
     this.motion.reset()
+    this.locomotion?.reset()
+    if (this.poseHistory) this.poseHistory.ready = false
     this.impactPitch.reset()
     this.impactRoll.reset()
     this.turnPose = this.runBlend = this.cloak = 0
@@ -189,6 +196,8 @@ export class Rig {
       'ThighL',
       'ShinR',
       'ShinL',
+      'FootR',
+      'FootL',
     ]) {
       const bone = this.nodes[name]
       if (bone)
@@ -213,6 +222,14 @@ export class Rig {
               ? 1.01
               : 1.04,
     )
+    if (kind === 'traveler') {
+      this.locomotion = new Locomotion(this.root, this.nodes)
+      const bones: T.Object3D[] = [this.root]
+      this.model.traverse((node) => {
+        if (!(node instanceof T.Mesh)) bones.push(node)
+      })
+      this.poseHistory = new PoseHistory(bones)
+    }
   }
   // Two-bone reach. Hand target and blade direction are in the actor's local coordinates.
   private reach(angle: number, elevation: number, reach: number, pose: Pose) {
@@ -238,6 +255,10 @@ export class Rig {
         0.87 + ext * (0.32 + Math.sin(elevation) * 0.36),
         0.13 + ext * (cs * 0.47 - 0.044),
       )
+      if (idle && this.locomotion) {
+        B.y += 0.034 * this.locomotion.armSwing
+        B.z -= 0.072 * this.locomotion.armSwing
+      }
     }
     this.root.localToWorld(B)
     D.subVectors(B, A)
@@ -287,6 +308,7 @@ export class Rig {
     stage = 0,
     turn = 0,
     land = 0,
+    physics?: Physics,
   ) {
     this.scabbard?.captureTransition(this.carry)
     this.clock += dt
@@ -295,6 +317,7 @@ export class Rig {
     this.root.rotation.set(0, yaw, 0)
     const n = this.nodes,
       beast = this.kind === 'beast'
+    const move = pose === 'walk' || pose === 'idle'
     this.runBlend = damp(
       this.runBlend,
       clamp(speed / (beast ? 5 : 6.8), 0, 1),
@@ -302,8 +325,9 @@ export class Rig {
       dt,
     )
     const w = this.runBlend * (grounded ? 1 : 0.17)
-    this.run.weight = w
-    this.idle.weight = 1 - w
+    const locomotion = physics && this.locomotion
+    this.run.weight = locomotion && (move || pose === 'guard') ? 0 : w
+    this.idle.weight = 1 - this.run.weight
     this.run.timeScale = 0.66 + speed * 0.095
     for (const bind of this.neutralArms)
       bind.bone.quaternion.copy(bind.rotation)
@@ -414,6 +438,7 @@ export class Rig {
         n.Pelvis.rotation.y += m.hip.value
         n.Pelvis.rotation.z += 0.1 * m.shoulder.value
         n.Pelvis.position.x = 0.063 * m.hip.value
+        n.Pelvis.position.z = 0
         n.Chest.rotation.y += m.shoulder.value
         n.Chest.rotation.x += m.lean.value
         n.Chest.rotation.z -= 0.15 * m.shoulder.value
@@ -478,9 +503,11 @@ export class Rig {
         n.Chest.rotation.z = 0.17
         n.Head.rotation.x = 0.24
       }
+      if (locomotion && physics)
+        locomotion.update(dt, physics, turn, this.carry, move || pose === 'guard', move)
       this.cloak = damp(
         this.cloak,
-        clamp(speed / 9 + (grounded ? 0 : 0.4) + land * 2, 0, 1.3),
+        clamp((locomotion?.speed ?? speed) / 9 + (grounded ? 0 : 0.4) + land * 2, 0, 1.3),
         6,
         dt,
       )
@@ -509,6 +536,20 @@ export class Rig {
         n.Scarf.rotation.y += drift * 0.97
         n.ScarfTip.rotation.y +=
           drift * 0.62 - this.motion.cloth.velocity * 0.032
+      }
+      if (locomotion) {
+        n.Cape.rotation.x += locomotion.clothLift
+        n.Cape.rotation.y += locomotion.clothTurn
+        n.Cape.rotation.z += locomotion.turnLean * 0.55
+        n.Scarf.rotation.x += locomotion.clothLift * 1.23
+        n.Scarf.rotation.y += locomotion.clothTurn * 1.32
+        n.ScarfTip.rotation.x += locomotion.clothLift * 0.62
+        n.ScarfTip.rotation.y -= locomotion.clothTurn * 0.44
+        if (move) {
+          a -= locomotion.armSwing * 0.14
+          e -= locomotion.weight * 0.09
+          roll += locomotion.armSwing * 0.14
+        }
       }
       const rate = fighting
         ? phase < 0.14
@@ -594,6 +635,7 @@ export class Rig {
       this.prevTip.copy(this.tip)
       this.initialized = true
     }
+    this.poseHistory?.capture()
   }
   dispose() {
     this.mixer.stopAllAction()

@@ -72,7 +72,6 @@ export class Run {
   hurt = 0.0
   guardFX = 0
   executeNotice = 0
-  foot = 0
   stepCount = 0
   private uid = 0
   private lastFace = Math.PI
@@ -166,7 +165,6 @@ export class Run {
       this.hurt =
       this.guardFX =
       this.executeNotice =
-      this.foot =
       this.stepCount =
         0
     this.hp = TUNE.health
@@ -545,18 +543,14 @@ export class Run {
         Math.max(0, s.stage),
         (deltaAngle(this.lastFace, p.facing) / Math.max(0.002, actor)) * 0.08,
         p.land,
+        p,
       )
       this.lastFace = p.facing
-      if (p.grounded) {
-        this.foot += speed * actor
-        if (this.foot > 1.94) {
-          this.foot %= 1.94
-          this.sound.step(
-            track(p.pos.x, p.pos.z) < 1.5 ||
-              p.pos.y - height(p.pos.x, p.pos.z) > 0.2,
-          )
-          if (++this.stepCount % 3 === 0) this.sound.cloak()
-        }
+      for (const foot of this.hero.locomotion!.contacts) {
+        this.sound.step(
+          track(foot.x, foot.z) < 1.5 || foot.y - height(foot.x, foot.z) > 0.16,
+        )
+        if (++this.stepCount % 3 === 0) this.sound.cloak()
       }
     }
     if (windSlash && s.active && !wasActive) {

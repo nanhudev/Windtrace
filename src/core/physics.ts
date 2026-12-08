@@ -8,6 +8,7 @@ export async function initPhysics() {
 const solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
   scenery = RAPIER.QueryFilterFlags.ONLY_FIXED
 const actorContacts = 0x00040001
+const down = { x: 0, y: -1, z: 0 }
 // Group 1 is the traversable world. Group 8 adds the visible scenery hulls.
 export const corpseContacts = 0x00020009
 export class Physics {
@@ -83,7 +84,7 @@ export class Physics {
     hz: number,
     yaw = 0,
   ) {
-    this.world.createCollider(
+    return this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(hx, hy, hz)
         .setTranslation(x, y, z)
         .setRotation({
@@ -197,6 +198,22 @@ export class Physics {
       (c) => !c.parent()?.isDynamic(),
     )
     return hit ? hit.timeOfImpact : length
+  }
+  footGround(point: Vector3, normal: Vector3) {
+    const y = this.pos.y + 0.39
+    const hit = this.world.castRayAndGetNormal(
+      new RAPIER.Ray({ x: point.x, y, z: point.z }, down),
+      0.81,
+      false,
+      solid | scenery,
+      actorContacts,
+      this.collider,
+      this.body,
+    )
+    if (!hit || hit.normal.y < 0.66) return false
+    point.y = y - hit.timeOfImpact + 0.008
+    normal.copy(hit.normal)
+    return true
   }
   cameraDistance(from: Vector3, dir: Vector3, length: number, radius = 0.21) {
     this.cameraBall.radius = radius
