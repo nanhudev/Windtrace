@@ -73,7 +73,7 @@ export async function fieldChecks(g: Run) {
     weapon = g.hero.nodes.Weapon,
     guard = new Vector3(0, 0, 0.129)
   const fit = weapon
-    .localToWorld(guard)
+    .localToWorld(guard.clone())
     .distanceTo(mouth.getWorldPosition(new Vector3()))
   expect(
     '归鞘刀镡贴合鞘口',
