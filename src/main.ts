@@ -336,7 +336,8 @@ async function boot() {
         scene,
         active,
         nowT,
-        game.mode === 'title' || game.mode === 'opening' ? 0 : game.film,
+        game.mode === 'title' || game.mode === 'opening' ? 0 :
+          game.film * (session.settings.reducedFlash ? .55 : 1),
         game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
         gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
         game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,

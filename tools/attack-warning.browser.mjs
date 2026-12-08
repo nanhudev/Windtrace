@@ -5,8 +5,12 @@ import { verifyDuel } from './duel.browser.mjs'
 
 const { browser, page } = await launch()
 page.setDefaultTimeout(35_000)
+const errors = []
+page.on('pageerror', (error) => errors.push(error.message))
 page.on('console', (message) => {
-  if (message.type() === 'error') console.error(message.text())
+  if (message.type() !== 'error' && !/INVALID_(VALUE|OPERATION|ENUM)|shader error/i.test(message.text())) return
+  errors.push(message.text())
+  console.error(message.text())
 })
 
 const waitForStage = (stage) =>
@@ -281,7 +285,8 @@ try {
   assert.equal(uniqueKills.length, spawned)
   assert.equal(visited.length, 6)
   assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
-  if (failures.length) throw new AggregateError(failures, 'The first trial failed')
+  assert.deepEqual(errors, [], 'Chrome reported console, WebGL or JavaScript errors')
+  if (failures.length) throw new AggregateError(failures, 'The combat checks failed')
 } finally {
   await browser.close()
 }

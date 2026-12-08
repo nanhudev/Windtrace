@@ -293,7 +293,7 @@ export function beforeTick(g: Run) {
     dist > (g.sword.counterLeft > 0 ? 1.38 : 1.68) && Math.abs(dy) < 0.85,
   )
   if (evadeAt >= 0 && g.elapsed >= evadeAt) {
-    press(g.dodgeCooldown <= TUNE.step ? 'ShiftLeft' : 'Space')
+    press(g.windStepCharge >= 0.985 ? 'ShiftLeft' : 'Space')
     evadeAt = -1
   }
   if (guardAt >= 0 && g.elapsed >= guardAt) {
