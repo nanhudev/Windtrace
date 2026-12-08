@@ -7,10 +7,13 @@ import {
   MeshStandardMaterial,
   Quaternion,
   Scene,
+  SkinnedMesh,
   Vector3,
 } from 'three'
+import { buildEnemy } from '../src/actors/enemy-models'
 import { initPhysics, Physics } from '../src/core/physics'
 import {
+  bakeBody,
   bisect,
   findCut,
   type ContactPlane,
@@ -360,5 +363,40 @@ test('Severed limbs flex, keep their joint anchors and settle against a visible 
   } finally {
     fragments.clear()
     physics.world.free()
+  }
+})
+
+test('Sculpted enemy skins are closed across joints and sever in their current pose', () => {
+  for (const kind of ['roamer', 'guardian', 'duelist', 'beast', 'wisp'] as const) {
+    const foe = buildEnemy(kind)
+    foe.position.set(5,2,-6)
+    foe.rotation.y = .7
+    foe.scale.setScalar(1.22)
+    const body = foe.getObjectByName('SculptedBody')!
+    assert.ok(body instanceof SkinnedMesh)
+    const edges = new Map<string, number>()
+    const index = body.geometry.index!
+    for (let i = 0; i < index.count; i += 3)
+      for (let j = 0; j < 3; j++) {
+        const a = index.getX(i+j), b = index.getX(i+(j+1)%3)
+        const edge = Math.min(a,b) + '/' + Math.max(a,b)
+        edges.set(edge, (edges.get(edge) ?? 0) + 1)
+      }
+    assert.ok([...edges.values()].every(count => count === 2), kind)
+    assert.equal(body.geometry.attributes.position.count - edges.size + index.count/3, 2, kind)
+
+    const chest = foe.getObjectByName('Chest')!
+    chest.position.x += .82
+    chest.rotation.z = .25
+    const x = .87, centerY = kind === 'beast' ? .87 : 1.28
+    const sweep = quad(centerY,.05)
+    for (const point of Object.values(sweep)) point.x = x + .15*point.x
+    const strike = findCut(foe,worldSweep(foe,sweep),foe.localToWorld(v(x,centerY)))
+    assert.ok(strike, kind)
+    const halves = bakeBody(foe, strike)
+    for (const parts of halves) {
+      assert.ok(parts.some(part => part.capTriangles > 0), kind)
+      for (const part of parts) part.geometry.dispose()
+    }
   }
 })
