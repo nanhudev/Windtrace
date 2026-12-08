@@ -8,6 +8,7 @@ import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
 import { track } from '../world/terrain'
 import type { WorldMapModule } from '../maps/types'
+import type { FaunaPulse } from '../world/fauna'
 import { Sword, swordContact, windSlashHit } from './combat'
 import { ContactFeedback, impactProfiles, type ImpactKind } from './impact'
 import { camps, closestCamp, fixedPosts, Growth, totalFoes } from './field'
@@ -239,6 +240,7 @@ export class Run {
   debug = false
   events: { t: number; name: string; id?: number }[] = []
   onEvent = (_name: string) => {}
+  onFaunaPulse?: (kind: FaunaPulse, at: Readonly<Vector3>, facing: number) => void
   practice = false
   deathTime = 0
   get strideReady() { return this.strideMeters >= techniqueTune.strideDistance }
@@ -1340,6 +1342,7 @@ export class Run {
   private repulseWind() {
     const p = this.physics.pos, { radius, damage } = windTune.repulse
     this.effects.wind.shockwave(p, radius)
+    if (!this.practice) this.onFaunaPulse?.('repulse', p, this.cast.facing)
     this.effects.wind.particles(p, this.cast.facing, radius, 'leaves')
     this.sound.windBurst()
     this.pulse = Math.max(this.pulse, .3)
@@ -1375,6 +1378,12 @@ export class Run {
     if (detonate) {
       this.effects.wind.detonate(cast.origin, cast.facing)
       this.sound.windBurst(true)
+      if (!this.practice && this.onFaunaPulse) {
+        skillDirection.set(Math.sin(cast.facing), 0, Math.cos(cast.facing))
+        skillPoint.copy(cast.origin).addScaledVector(skillDirection, 6)
+        skillPoint.y = this.physics.height(skillPoint.x, skillPoint.z)
+        this.onFaunaPulse('aftershock', skillPoint, cast.facing)
+      }
       this.pulse = Math.max(this.pulse, .8)
       this.stop = Math.max(this.stop, spec.hitstop)
       this.emit('release-detonate')
@@ -1390,6 +1399,7 @@ export class Run {
       this.effects.wind.particles(cast.origin, cast.facing, 5.9, 'slash')
       this.sound.windTear()
       this.pulse = Math.max(this.pulse, .55)
+      if (!this.practice) this.onFaunaPulse?.('release', cast.origin, cast.facing)
       this.emit('release-cut')
     }
     for (const e of this.enemies) {
@@ -1701,6 +1711,7 @@ export class Run {
       this.cueGuard('perfect')
       this.emit('parry', e.id)
       this.learnWindSlash()
+      if (!projectile) e.showParry()
       const broke = this.strainEnemy(e, duelRules.parryPosture[e.kind], vec)
       if (!broke && !projectile) e.deflect(vec)
       this.advanceTrial('parry', e)

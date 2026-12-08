@@ -79,6 +79,8 @@ export class Enemy {
   get ranged() { return this.kind === 'wisp' }
   trialTier = -1
   private postureHold = 0
+  private parryRecovery = 0
+  private parrySide = 1
   private finishable = false
   private formal = false
   private warned = false
@@ -174,7 +176,7 @@ export class Enemy {
     this.enter('returning', 1)
     this.landed = true
     this.attackLive = false
-    this.liftTime = this.windSlow = 0
+    this.liftTime = this.windSlow = this.parryRecovery = 0
   }
   enter(s: State, duration: number) {
     if (this.state === 'broken' && s !== 'broken') {
@@ -238,6 +240,13 @@ export class Enemy {
     return this.posture === 1 && this.break(direction, true)
   }
 
+  showParry() {
+    const blade = this.rig.tip, hilt = this.rig.base
+    const localX = (blade.x - hilt.x) * Math.cos(this.face) - (blade.z - hilt.z) * Math.sin(this.face)
+    this.parrySide = localX < -.04 ? -1 : 1
+    this.parryRecovery = .44
+  }
+
   deflect(direction: Vector3) {
     this.landed = true
     this.air = 0
@@ -289,6 +298,7 @@ export class Enemy {
     this.rig.updateEnemy(dt, this.pos, this.face, {
       state: this.state, beat: this.beat, phase: this.phase, age: this.timer, travelled, feint: this.feint,
       turn, hit: poseHit, hitPower: hit, second: this.second, air: this.air, physics,
+      parry: this.parryRecovery / .44, parrySide: this.parrySide,
     })
   }
   private steer(dx: number, dz: number, dt: number, physics: Physics, others: Enemy[]) {
@@ -384,6 +394,7 @@ export class Enemy {
       this.posture = Math.max(0, this.posture - real * duelRules.postureDecay)
     this.ready = Math.max(0, this.ready - dt)
     this.hitPower = damp(this.hitPower, 0, 12, dt)
+    this.parryRecovery = Math.max(0, this.parryRecovery - dt)
     if (this.state === 'dead') {
       if (this.released && this.timer >= this.duration + 0.15) this.removed = true
       else if (!this.released) {

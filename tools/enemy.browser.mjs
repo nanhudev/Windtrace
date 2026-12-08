@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
 
-const { browser, page } = await launch({ width: 768, height: 480 })
+const software = process.env.WINDTRACE_SOFTWARE_GPU === '1'
+const { browser, page } = await launch(software ? {width:480,height:270} : { width: 768, height: 480 })
+if (software) await page.addInitScript(() => {
+  localStorage.setItem('windtrace.preferences.v1',JSON.stringify({quality:0,resolutionScale:.7}))
+})
 const errors = []
 page.on('pageerror', (error) => errors.push(error.message))
 page.on('console', (message) => {
@@ -12,7 +16,7 @@ page.on('console', (message) => {
 
 try {
   await page.goto(url + '/?qa=traveler')
-  await page.waitForFunction(() => !!window.travelerReview)
+  await page.waitForFunction(() => !!window.travelerReview, undefined, {timeout:90000})
   const combat = await page.evaluate(async () => {
     const { g, step, render, film } = window.travelerReview
     const { attacks } = await import('/src/game/enemy-attacks.ts')
@@ -97,16 +101,19 @@ try {
       g.spawn('beast', 2, 6.7),
     ]
     const contacts = []
-    let simultaneous = 0, crowdRadius = [], closest = 10
+    let simultaneous = 0, crowdRadius = [], outerSlots = [], closest = 10
     for (let i = 0; i < 1500; i++) {
       const events = g.events.length
       g.hp = 100
       step(1)
       const active = lineup.filter((enemy) => enemy.attackLive).length
       simultaneous = Math.max(simultaneous, active)
-      if (i === 600)
-        crowdRadius = lineup.filter((enemy) => !g.director.order(enemy).primary).map((enemy) =>
-          Math.hypot(enemy.pos.x - g.physics.pos.x, enemy.pos.z - g.physics.pos.z))
+      if (i === 600) {
+        const outer = lineup.filter((enemy) => !g.director.order(enemy).primary)
+        const distanceFromPlayer = point => Math.hypot(point.x-g.physics.pos.x,point.z-g.physics.pos.z)
+        crowdRadius = outer.map(enemy=>distanceFromPlayer(enemy.pos))
+        outerSlots = outer.map(enemy=>distanceFromPlayer(g.director.order(enemy).anchor))
+      }
       for (const e of lineup) for (const other of lineup) if (e.id < other.id)
         closest = Math.min(closest, Math.hypot(e.pos.x - other.pos.x, e.pos.z - other.pos.z))
       if (g.events.slice(events).some((event) => event.name === 'hurt')) contacts.push(g.worldTime)
@@ -137,8 +144,44 @@ try {
     render()
     const eye = g.input.firstPerson
     const edge = g.effects.signals.edgeVisible
+    start()
+    g.physics.reset(0,9.7)
+    const actor = g.spawn('roamer',0,2.8)
+    actor.face=0
+    actor.rig.carry.draw('manual')
+    actor.rig.carry.advance(1)
+    actor.enter('recover',1)
+    actor.pose(0)
+    const at=actor.pos.clone(), neutral=new at.constructor()
+    const initial=actor.rig.tip.y, pelvis=actor.rig.nodes.Pelvis.position.y
+    actor.showParry()
+    let parryLift=0
+    for(let i=0;i<24;i++){step(1);parryLift=Math.max(parryLift,actor.rig.tip.y-initial)}
+    actor.break(undefined,true)
+    step(66)
+    const kneel=pelvis-actor.rig.nodes.Pelvis.position.y
+    const forwardKnee=actor.rig.nodes.ShinR.getWorldPosition(at).z
+    const backKnee=actor.rig.nodes.ShinL.getWorldPosition(neutral).z
+
+    start()
+    g.physics.reset(0,9.7)
+    const golem=g.spawn('guardian',0,2.8)
+    golem.pose(0)
+    const boot = golem.rig.nodes.FootR.getWorldPosition(at).y
+    golem.wind(attacks.guardian[2])
+    let raisedBoot=0
+    for(let i=0;i<72;i++){step(1);raisedBoot=Math.max(raisedBoot,golem.rig.nodes.FootR.getWorldPosition(neutral).y-boot)}
+    const normalMaps=new Set(), ormMaps=new Set()
+    for (const e of [actor,golem]) e.rig.model.traverse(node=>{
+      if(node.material?.userData.enemyFinishAtlas){
+        normalMaps.add(node.material.normalMap)
+        ormMaps.add(node.material.roughnessMap)
+      }
+    })
+    const pose = {parryLift,kneel,asymmetry:Math.abs(forwardKnee-backKnee),raisedBoot,
+      atlas:[...normalMaps,...ormMaps].map(texture=>[texture.image.width,texture.image.height]),mapCount:normalMaps.size+ormMaps.size}
     const gl = film.renderer.getContext().getError()
-    return { defenses, crescent, arcades, simultaneous, crowdRadius, closest, spacing, eye, edge, gl, step: TUNE.step }
+    return { defenses, crescent, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, edge, gl, pose, step: TUNE.step }
   })
   console.log(JSON.stringify(combat))
   assert.ok(combat.defenses.every((row) => row.parries === 1 && row.hp === 100), JSON.stringify(combat.defenses))
@@ -147,13 +190,19 @@ try {
   assert.ok(combat.crescent.phase && combat.crescent.fired && combat.crescent.reflected && combat.crescent.damage === 38 && combat.crescent.hp === 100, JSON.stringify(combat.crescent))
   assert.ok(combat.spacing.length >= 2 && Math.min(...combat.spacing) >= .48 - 1e-6)
   assert.ok(combat.simultaneous === 1 && combat.closest >= .68)
-  assert.ok(combat.crowdRadius.length >= 1 && combat.crowdRadius.every((distance) => distance >= 3.7 && distance <= 5.6))
+  // The slot is stable while a hit can move the player before a circling enemy catches up.
+  assert.ok(combat.outerSlots.length >= 1 && combat.outerSlots.every(distance=>distance >= 3.7 && distance <= 5.1))
+  assert.ok(combat.crowdRadius.every((distance,i)=>Math.abs(distance-combat.outerSlots[i])<=1.05))
   assert.equal(combat.arcades.archAlerts, 3)
   assert.equal(combat.arcades.archOutside, 0)
   assert.ok(combat.arcades.archAttackers <= 2 && combat.arcades.archGap >= .68)
   assert.equal(combat.eye, true)
   assert.equal(combat.edge, true)
   assert.equal(combat.gl, 0)
+  assert.ok(combat.pose.parryLift > .22 && combat.pose.kneel > .24 && combat.pose.asymmetry > .18,JSON.stringify(combat.pose))
+  assert.ok(combat.pose.raisedBoot > .15,JSON.stringify(combat.pose))
+  assert.equal(combat.pose.mapCount,2)
+  assert.deepEqual(combat.pose.atlas,[[544,544],[544,544]])
   assert.deepEqual(errors, [])
   await writeFile('QA/enemy-overhaul.json', JSON.stringify(combat, null, 2))
 } finally {

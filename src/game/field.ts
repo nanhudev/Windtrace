@@ -74,6 +74,21 @@ export const camps: readonly Camp[] = [
     posts: [['duelist', 25.5, -38.4, 0]],
   },
 ]
+// Refuge points keep startled animals on this side of the cliffs and out of the main path.
+export const meadowHabitats = {
+  flocks: [
+    [-3.1, -6.8, -9.4, -5.2], [-8.7, -9.2, -17.1, -7.5], [-15.8, -15.2, -23.2, -17.4],
+    [5.5, -25.6, -.6, -31.8], [11.4, -29.2, 19.1, -23.6], [16.7, -11.2, 23.1, -7.8],
+  ],
+  blooms: [
+    [-2.45, -4.5, false], [3.4, -8.6, false], [-8.7, -12, false], [-14.2, -12.9, true],
+    [-16.1, -16.2, true], [10.2, -24.8, false], [12.7, -8.3, false], [-20.4, -17.1, true],
+  ],
+  deer: [
+    [-8, -20, -12.4, -25.9, .72], [16, -21, 23.6, -18.8, .64],
+    [-23, -7, -27.1, -12.4, .84], [-25.7, -8.4, -29.6, -12.6, .61],
+  ],
+} as const
 export const journeyOrder = [0, 3, 1, 2, 4, 5] as const
 export const scoutHealth = 42
 export const fixedPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))

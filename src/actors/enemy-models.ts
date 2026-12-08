@@ -7,32 +7,53 @@ type Ring = [number, number, number, number?, number?]
 const tones: Finish[] = ['cloth', 'slate', 'hide', 'steel']
 const templates = new Map<EnemyKind, T.Group>()
 
+const tileSize = 256, gutter = 8, pitch = tileSize + 2 * gutter, atlasSize = 2 * pitch
+const tau = Math.PI * 2
+
 function makeFinish() {
-  const tile = 128, stride = tile + 4, width = stride * tones.length
-  const normals = new Uint8Array(width * stride * 4), orm = new Uint8Array(normals.length)
-  const relief = (kind: number, x: number, y: number) => {
-    const u = x * 2 * Math.PI / tile, v = y * 2 * Math.PI / tile
-    if (kind === 0) return .8 * Math.cos(21 * u) * Math.sin(19 * v) + .33 * Math.sin(42 * u + 38 * v)
-    const grain = Math.sin(31 * u + 23 * v) * Math.cos(29 * v - 17 * u)
-    if (kind === 1) {
-      const vein = Math.abs(Math.sin(4 * u + 2 * v + .43 * Math.sin(9 * v - 3 * u)))
-      return .48 * Math.sin(7 * u - 6 * v) + .18 * grain - 2.6 * Math.exp(-vein * 34)
-    }
-    if (kind === 2) return .52 * Math.cos(18 * u + 3 * Math.sin(12 * v)) * Math.sin(25 * v) + .27 * grain
-    return .13 * Math.sin(41 * u + 2 * v) + .21 * Math.cos(17 * v) * Math.sin(11 * u)
-  }
-  for (let kind = 0; kind < tones.length; kind++)
-    for (let sy = 0; sy < stride; sy++)
-      for (let sx = 0; sx < stride; sx++) {
-        const x = sx - 2, y = sy - 2
-        const dx = 3 * (relief(kind,x+1,y-1) - relief(kind,x-1,y-1)) + 10 * (relief(kind,x+1,y) - relief(kind,x-1,y)) + 3 * (relief(kind,x+1,y+1) - relief(kind,x-1,y+1))
-        const dy = 3 * (relief(kind,x-1,y+1) - relief(kind,x-1,y-1)) + 10 * (relief(kind,x,y+1) - relief(kind,x,y-1)) + 3 * (relief(kind,x+1,y+1) - relief(kind,x+1,y-1))
-        const v = relief(kind,x,y), n = Math.hypot(dx,dy,34), i = 4 * (sy * width + stride * kind + sx)
-        normals.set([128-127*dx/n, 128-127*dy/n, 128+127*34/n, 255], i)
-        orm.set([T.MathUtils.clamp(237 + 20*v, 156, 255), T.MathUtils.clamp([221,217,185,88][kind] + 20*v, 62, 249), kind === 3 ? 189 : 3, 255], i)
+  const normals = new Uint8Array(atlasSize * atlasSize * 4), orm = new Uint8Array(normals.length)
+  const field = new Float32Array(tileSize * tileSize)
+  const moss = new Float32Array(field.length)
+  const wrap = (x: number) => x & (tileSize - 1)
+  const heightAt = (x: number, y: number) => field[wrap(y) * tileSize + wrap(x)]
+  const grain = (u: number, v: number) => Math.sin(61 * u + 48 * v) * Math.cos(57 * v - 29 * u)
+  for (let kind = 0; kind < tones.length; kind++) {
+    for (let y = 0; y < tileSize; y++) for (let x = 0; x < tileSize; x++) {
+      const u = x * tau / tileSize, v = y * tau / tileSize, i = y * tileSize + x
+      const fine = grain(u,v)
+      if (kind === 0) {
+        const folds = Math.sin(3 * u + .41 * Math.sin(2 * v) + .24 * Math.sin(7 * v))
+        const warp = Math.cos(49 * u + .38 * Math.sin(5 * v)), weft = Math.sin(55 * v + .28 * Math.sin(6 * u))
+        field[i] = .84 * warp * weft + .32 * fine + 1.15 * folds
+      } else if (kind === 1) {
+        const crack = Math.exp(-42 * Math.abs(Math.sin(4 * u + 3 * v + .39 * Math.sin(9 * v - 3 * u))))
+        const hairline = Math.exp(-29 * Math.abs(Math.sin(7 * u - v + .31 * Math.cos(4 * u + 11 * v))))
+        const stipple = Math.sin(17 * u - 7 * v) * Math.cos(13 * v + 9 * u)
+        const growth = T.MathUtils.smoothstep(Math.sin(2*u+v)*Math.cos(2*v) + .27*stipple,.17,.86)
+        moss[i] = growth * (1 - crack * .50)
+        field[i] = .83 * stipple + (.24 + .46 * growth) * fine - 2.9 * crack - .65 * hairline
+      } else if (kind === 2) {
+        field[i] = .60 * Math.cos(40*u+3*Math.sin(9*v)) * Math.sin(48*v) + .29 * fine + .35*Math.sin(4*u+6*v)
+      } else {
+        const hammering = Math.sin(11*u + 13*v) * Math.cos(17*u - 8*v)
+        const brushing = Math.sin(73 * u + 3 * v + .5*Math.sin(6*v))
+        field[i] = .27 * brushing + .31 * hammering + .14 * fine
       }
+    }
+    const left = (kind % 2) * pitch, top = Math.floor(kind / 2) * pitch
+    for (let sy = 0; sy < pitch; sy++) for (let sx = 0; sx < pitch; sx++) {
+      const x = sx - gutter, y = sy - gutter, h = heightAt(x,y)
+      const dx = 3 * (heightAt(x+1,y-1) - heightAt(x-1,y-1)) + 10 * (heightAt(x+1,y) - heightAt(x-1,y)) + 3 * (heightAt(x+1,y+1) - heightAt(x-1,y+1))
+      const dy = 3 * (heightAt(x-1,y+1) - heightAt(x-1,y-1)) + 10 * (heightAt(x,y+1) - heightAt(x,y-1)) + 3 * (heightAt(x+1,y+1) - heightAt(x+1,y-1))
+      const norm = Math.hypot(dx,dy,33), index = 4 * ((top+sy)*atlasSize+left+sx)
+      const mossMask = kind === 1 ? moss[wrap(y) * tileSize + wrap(x)] : 0
+      normals.set([128-127*dx/norm,128-127*dy/norm,128+127*33/norm,255],index)
+      const roughness = kind===3 ? 75+40*h : kind===1 ? 197+23*h+43*mossMask : kind===0 ? 221+10*h : 184+20*h
+      orm.set([T.MathUtils.clamp(235 + 20*h,144,255),T.MathUtils.clamp(roughness,57,250),kind===3?216:2,255*mossMask],index)
+    }
+  }
   function texture(data: Uint8Array) {
-    const t = new T.DataTexture(data,width,stride)
+    const t = new T.DataTexture(data,atlasSize,atlasSize)
     t.generateMipmaps = true
     t.minFilter = T.LinearMipmapLinearFilter
     t.magFilter = T.LinearFilter
@@ -41,10 +62,12 @@ function makeFinish() {
     return t
   }
   const finish = texture(orm)
-  return new T.MeshStandardMaterial({
-    color:0xffffff, vertexColors:true, normalMap:texture(normals), normalScale:new T.Vector2(.68,.68),
+  const material = new T.MeshStandardMaterial({
+    color:0xffffff, vertexColors:true, normalMap:texture(normals), normalScale:new T.Vector2(.80,.80),
     aoMap:finish, roughnessMap:finish, metalnessMap:finish, roughness:1, metalness:1, side:T.DoubleSide,
   })
+  material.userData.enemyFinishAtlas = true
+  return material
 }
 
 let skin: T.MeshStandardMaterial | undefined
@@ -61,14 +84,15 @@ function sculpt(parent:T.Object3D, geometry:T.BufferGeometry, tint:number, finis
   for(let i=0;i<a.count;i++) {
     const shade=light ? 1 : .86+.12*Math.sin(a.getY(i)*16+a.getX(i)*11)*Math.cos(a.getZ(i)*9)+.11*Math.cos(a.getY(i)*25+a.getZ(i)*21)
     colors.set([base.r*shade,base.g*shade,base.b*shade],i*3)
-    if (uv) uv.setXY(i,(tile*132+2.5+127*uv.getX(i))/528,(2.5+127*uv.getY(i))/132)
+    if (uv) uv.setXY(i,((tile%2)*pitch+gutter+.5+(tileSize-1)*uv.getX(i))/atlasSize,
+      (Math.floor(tile/2)*pitch+gutter+.5+(tileSize-1)*uv.getY(i))/atlasSize)
   }
   geometry.setAttribute('color',new T.BufferAttribute(colors,3))
-  let material=skin ??= makeFinish()
+  let material: T.MeshStandardMaterial
   if(light) {
     if(!lamps.has(tint)) lamps.set(tint,new T.MeshStandardMaterial({color:tint,emissive:tint,emissiveIntensity:1.1,roughness:.58}))
     material=lamps.get(tint)!
-  }
+  } else material=skin ??= makeFinish()
   const mesh=new T.Mesh(geometry,material)
   parent.add(mesh)
   return mesh

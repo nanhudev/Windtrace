@@ -62,6 +62,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
+  if (fauna) game.onFaunaPulse = (kind, at, facing) => fauna.pulse(kind, at, facing)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -326,7 +327,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       game.mode === 'play' && game.dodgeTime > 0,
       gust,
     )
-    fauna?.update(dt, physics.pos, game.mode === 'play')
+    const wildActive = game.mode === 'play' && !game.practice
+    fauna?.update(dt, physics.pos, wildActive, wildActive && game.dodgeTime > 0, gust)
     if (map) {
       map.update(game.mode === 'play' ? dt * game.worldRate : 0, sceneTime, position, physics.vel, active, {
         grounded: physics.grounded, motion: physics.traversal ?? ordinaryMotion, mode: 'walk',

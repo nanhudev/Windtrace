@@ -100,6 +100,7 @@ export class Rig {
   private travelerLook?: Pick<ReturnType<typeof buildTraveler>, 'eyes' | 'eyeGlow'>
   private enemyMotion?: EnemyMotion
   private enemyHit = { value: 0 }
+  private enemyStance = { value: 0 }
   private runeLights: { material: T.MeshStandardMaterial; base: number }[] = []
   private weaponSocket = 'BladeTip'
   private impactPitch = new Spring(34, 0.67)
@@ -161,8 +162,8 @@ export class Rig {
             mat = original.clone()
             materials.set(original, mat)
             this.ownedMaterials.add(mat)
-            daylight(mat, 'enemy', this.enemyHit)
-            if (kind === 'guardian' && original.emissiveIntensity > 0 && original.emissive.getHex() !== 0)
+            daylight(mat, 'enemy', this.enemyHit, this.enemyStance)
+            if ((kind === 'guardian' || kind === 'duelist') && original.emissiveIntensity > 0 && original.emissive.getHex() !== 0)
               this.runeLights.push({ material: mat as T.MeshStandardMaterial, base: original.emissiveIntensity })
           }
           return mat
@@ -288,9 +289,14 @@ export class Rig {
     this.carry.advance(dt)
     this.enemyMotion!.update(dt, frame, this.carry)
     this.scabbard?.update(this.carry, dt)
+    const elite = this.kind === 'guardian' || this.kind === 'duelist'
+    const charging = frame.state === 'windup' ? frame.phase : 0
+    const pressure = frame.state === 'broken' || frame.state === 'dead' ? .05 :
+      frame.state === 'idle' || frame.state === 'patrol' ? .20 : 1
+    this.enemyStance.value = elite ? pressure * (.18 + charging * (frame.beat.danger ? .83 : .36) + (frame.second ? .22 : 0)) : 0
     for (const { material, base } of this.runeLights) {
-      const light = frame.state === 'idle' ? .15 : frame.state === 'intro' ? .15 + .85 * frame.phase : 1
-      material.emissiveIntensity = base * light
+      const light = frame.state === 'intro' ? .24 + frame.phase * .81 : .21 + .79 * pressure
+      material.emissiveIntensity = base * light * (1 + charging * .51 + (frame.second ? .22 : 0))
     }
     const attack = frame.state === 'swing' || frame.state === 'windup'
     const tail = attack && frame.beat.style === 'tail'
