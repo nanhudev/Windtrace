@@ -1,0 +1,18 @@
+{
+  "before": {
+    "hp": 0,
+    "parries": 0,
+    "taken": 8,
+    "wave": 1,
+    "elapsed": 12.541666666666595,
+    "earlyGuard": true
+  },
+  "after": {
+    "mode": "play",
+    "hp": 100,
+    "wave": 1,
+    "upgrades": [],
+    "kills": 0,
+    "parries": 0
+  }
+}

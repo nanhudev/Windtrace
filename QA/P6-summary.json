@@ -1,0 +1,40 @@
+{
+  "scenario": "acceptance",
+  "wall": 37.725299999905,
+  "frames": 3215,
+  "paused": true,
+  "unpaused": true,
+  "parryShot": true,
+  "eliteShot": true,
+  "spinShot": 1,
+  "performance": {
+    "samples": 1749,
+    "seconds": 19.8,
+    "meanFPS": 88.35,
+    "p50ms": 8.700000000000728,
+    "p95ms": 17.5,
+    "p99ms": 25.19999999999709,
+    "above33ms": 9,
+    "resolution": [
+      1920,
+      1080
+    ],
+    "pixelRatio": 2,
+    "viewport": [
+      1280,
+      720
+    ],
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+    "draws": 301,
+    "triangles": 406330
+  },
+  "phases": [
+    "title",
+    "challenge",
+    "won",
+    "death",
+    "lost",
+    "retry"
+  ],
+  "displayFPS": 85.3363675152894
+}
