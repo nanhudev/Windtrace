@@ -3,7 +3,7 @@ import type { EnemyKind } from '../actors/enemy'
 
 export type AttackStyle =
   | 'sweep' | 'thrust' | 'leap' | 'cross-leap' | 'tail'
-  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'crescent'
+  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'crescent' | 'wind-arrow'
 
 export type EnemyBeat = {
   style: AttackStyle
@@ -49,6 +49,9 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
     { name: '拖锤低位大横扫', beats: [beat('drag', 0.51, 0.46, 0.92, 0.29, 3.27, 2.6, 1.24, true)] },
     { name: '震地重踏', beats: [beat('stomp', 0.39, 0.34, 0.83, 0.26, 2.36, 1.8, 1.02, true)] },
   ],
+  wisp: [
+    { name: '风翎追矢', beats: [beat('wind-arrow', .61, .37, .88, .26, 12.2, 0, .88)] },
+  ],
   duelist: [
     { name: '居合突袭二连', beats: [
       beat('iai', 0.52, 0.31, 0.12, 0.23, 3.25, 7.5, 1.15),
@@ -66,6 +69,7 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
 
 export function pickAttack(kind: EnemyKind, serial: number, distance: number, behind: boolean, second: boolean) {
   const choices = attacks[kind]
+  if (kind === 'wisp') return choices[0]
   if (kind === 'roamer') return choices[distance > 2.05 || serial % 3 === 1 ? 1 : 0]
   if (kind === 'beast') return choices[behind && distance < 2.02 ? 2 : serial % 2]
   if (kind === 'guardian') return choices[distance < 2.22 && (behind || serial % 4 === 2) ? 2 : serial % 2]

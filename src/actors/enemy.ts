@@ -2,6 +2,7 @@ import { Vector3, type Mesh } from 'three'
 import { distantSilhouette } from './distant'
 import { Rig, type Kind } from './rig'
 import { height } from '../world/terrain'
+import { scoutHealth } from '../game/field'
 import { TUNE, clamp, deltaAngle, damp } from '../core/config'
 import type { Physics } from '../core/physics'
 import { attacks, cueLead, impactStart, impactEnd, pickAttack, type EnemyAttack } from '../game/enemy-attacks'
@@ -15,6 +16,8 @@ export const foes = {
     r: 0.48, h: 1.44, damage: 15, death: 0.42 },
   guardian: { name: '石甲守卫', rank: 'elite', hp: 121, speed: 2.56, reach: 2.83,
     r: 0.68, h: 2.8, damage: 25, death: 0.88 },
+  wisp: { name: '风翎斥候', rank: 'normal', hp: scoutHealth, speed: 3.05, reach: 12.2,
+    r: .39, h: 1.96, damage: 13, death: .82 },
   duelist: { name: '残塔草原剑士', rank: 'boss', hp: 212, speed: 4.73, reach: 2.98,
     r: 0.44, h: 2.13, damage: 18, death: 1.3 },
 } as const
@@ -67,6 +70,7 @@ export class Enemy {
   attackIndex = 0
   attackLive = false
   private parriedBeats = 0
+  private poise = 0
   private warned = false
   private charged = false
   private nextPhase = false
@@ -105,12 +109,13 @@ export class Enemy {
     return true
   }
   get active() {
-    return this.state === 'swing' && !this.landed && this.beat.style !== 'crescent' &&
+    return this.state === 'swing' && !this.landed && !this.rangedBeat &&
       this.secondsToImpact <= impactStart && this.secondsToImpact >= -impactEnd
   }
+  get rangedBeat() { return this.beat.style === 'crescent' || this.beat.style === 'wind-arrow' }
   get radial() { return this.beat.style === 'tail' || this.beat.style === 'stomp' }
   get posture() {
-    return this.state === 'broken' ? 1 - this.phase : this.parriedBeats / this.attack.beats.length
+    return this.state === 'broken' ? 1 - this.phase : Math.max(this.poise, this.parriedBeats / this.attack.beats.length)
   }
   get armored() {
     return this.kind === 'guardian' && this.state !== 'broken' || this.kind === 'duelist' &&
@@ -176,11 +181,13 @@ export class Enemy {
     if (this.state === 'dead') return false
     this.wake()
     this.hp = Math.max(0, this.hp - n)
-    const armor = (this.kind === 'guardian' || this.armored) && power <= 6 && this.state !== 'broken'
-    this.knock.set(kx, 0, kz).multiplyScalar(power * (armor ? 0.22 : 0.72))
+    const plated = this.spec.rank !== 'normal'
+    const releasing = this.beat.red && (this.state === 'swing' || this.state === 'windup' && this.phase > .60)
+    const armor = (plated || releasing) && power < 6 && this.state !== 'broken'
+    this.knock.set(kx, 0, kz).multiplyScalar(power * (armor ? .22 : .93))
     this.hitDirection.set(kx, 0, kz)
-    this.hitPower = armor ? 0.32 : clamp(power / 5, 0.5, 1.4)
-    this.materialFlash = 0.08
+    this.hitPower = armor ? .37 : clamp(power / 4.6, .56, 1.4)
+    this.materialFlash = .085
     if (!this.hp) {
       this.attackLive = false
       this.enter('dead', this.spec.death)
@@ -188,6 +195,13 @@ export class Enemy {
     }
     if (this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * 0.5)
       this.nextPhase = true
+    if (plated && this.state !== 'broken' && this.state !== 'awaken') {
+      this.poise += Math.max(.16, n / this.spec.hp * 1.7)
+      if (power >= 6 || this.poise >= 1) {
+        this.break(this.hitDirection, true)
+        return false
+      }
+    }
     if (this.state !== 'broken' && this.state !== 'awaken' && !armor) {
       this.attackLive = false
       this.enter('stagger', power > 5 ? 0.26 : 0.15)
@@ -195,6 +209,7 @@ export class Enemy {
     return false
   }
   break(direction?: Vector3, forcePosture = false) {
+    this.poise = 0
     this.landed = true
     this.air = 0
     const shove = this.kind === 'guardian' ? 2.9 : this.kind === 'beast' ? 6.8 : 4.8
@@ -236,6 +251,17 @@ export class Enemy {
         side.addScaledVector(own, (safe - distance) * 1.4 / (safe * distance))
     }
     wanted.add(side.clampLength(0, 1.15)).normalize()
+    if (this.kind === 'beast') {
+      own.subVectors(this.pos, physics.pos).y = 0
+      const distance = own.length(), radius = 1.16
+      if (distance > .001 && distance < radius + .34) {
+        own.divideScalar(distance)
+        const inward = wanted.dot(own)
+        if (inward < 0) wanted.addScaledVector(own, -inward * (1 - clamp((distance-radius)/.34,0,1)))
+        if (distance < radius) wanted.addScaledVector(own, (radius-distance)*1.9)
+        if (wanted.lengthSq() < .0001) return
+      }
+    }
     probe.copy(this.pos).y += Math.min(0.78, this.spec.h * 0.53)
     const step = speed * dt
     const scan = Math.max(step + 0.055, this.spec.r * 1.38)
@@ -340,25 +366,30 @@ export class Enemy {
       this.facePlayer(dx, dz, this.kind === 'guardian' ? 3.6 : 8, dt)
       const behind = Math.cos(deltaAngle(this.face, Math.atan2(dx, dz))) < 0.26
       const move = pickAttack(this.kind, this.serial, distance, behind, this.second)
-      if (order.primary && this.ready <= 0 && distance <= move.beats[0].reach + 0.16 &&
+      const ranged = this.kind === 'wisp'
+      const clear = !ranged || distance < move.beats[0].reach + .16 && !physics.blocked(
+        probe.copy(this.pos).addScaledVector(up,.84), sample.set(dx/distance,0,dz/distance), distance-.36)
+      if (clear && order.primary && this.ready <= 0 && distance <= move.beats[0].reach + 0.16 &&
           Math.abs(player.y - this.pos.y) < 1.4 && order.reserve(move)) {
         this.wind(move)
       } else {
         const center = order.primary ? player : order.anchor
         const vx = center.x - this.pos.x, vz = center.z - this.pos.z, length = Math.hypot(vx, vz)
-        const stay = order.primary ? this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
+        const stay = order.primary ? ranged ? (clear ? 6.2 : 2.4) : this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
         if (length > stay + 0.07) {
           const speed = Math.min((length - stay) * 4, this.spec.speed * (order.primary ? 1 : 0.72))
           this.steer(vx * speed / length, vz * speed / length, dt, physics, others)
         } else if (order.primary && distance < stay * 0.67) {
-          this.steer(-dx * 1.4, -dz * 1.4, dt, physics, others)
+          this.steer(-dx / distance * this.spec.speed, -dz / distance * this.spec.speed, dt, physics, others)
+        } else if (ranged && order.primary && !clear) {
+          this.steer(dz / distance * this.spec.speed, -dx / distance * this.spec.speed, dt, physics, others)
         }
       }
     } else if (this.state === 'windup') {
       const b = this.beat
       if (this.phase < 0.63) this.facePlayer(dx, dz, b.style === 'cross-leap' ? 5.3 : 7.1, dt)
       if (!this.charged) { this.charged = true; this.charge = true }
-      if (b.style !== 'crescent' && this.secondsToCue <= 1e-9) this.announceCue()
+      if (!this.rangedBeat && this.secondsToCue <= 1e-9) this.announceCue()
       if (b.style === 'thrust' && this.phase < 0.4)
         this.steer(-Math.sin(this.face) * 1.29, -Math.cos(this.face) * 1.29, dt, physics, others)
       if (b.style === 'cross-leap' && this.phase < 0.6)
@@ -369,12 +400,12 @@ export class Enemy {
     } else if (this.state === 'swing') {
       const b = this.beat
       const drive = Math.sin(PI * Math.min(1, this.phase * 1.56)) * b.drive
-      const close = distance >= this.spec.r + 0.36
+      const close = distance >= (this.kind === 'beast' ? 1.23 : this.spec.r + .36)
       if (close && this.phase < 0.64)
         this.steer(Math.sin(this.face) * drive, Math.cos(this.face) * drive, dt, physics, others)
       if (b.style === 'leap' || b.style === 'cross-leap')
         this.air = Math.sin(PI * this.phase) * (b.style === 'leap' ? 0.37 : 0.25)
-      if (b.style === 'crescent' && !this.landed && this.secondsToImpact <= 0) {
+      if (this.rangedBeat && !this.landed && this.secondsToImpact <= 0) {
         this.landed = true
         this.shot = true
       }

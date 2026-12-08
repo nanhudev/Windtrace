@@ -237,6 +237,6 @@ export class HUD {
     this.boss.hidden = !boss
     if (boss) health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)
     else this.bossMeter = freshMeter(0)
-    this.enemies.update(g, camera, dt, strategy)
+    this.enemies.update(g, camera, dt, strategy, boss)
   }
 }

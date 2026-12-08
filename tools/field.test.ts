@@ -7,7 +7,7 @@ import { techniqueTune } from '../src/game/techniques'
 import { camps, totalFoes, Growth } from '../src/game/field'
 
 test('fixed posts award experience and level up at the authored thresholds', () => {
-  assert.equal(totalFoes, 13)
+  assert.equal(totalFoes, 15)
   assert.equal(camps.length, 6)
   const g = new Growth()
   const clear = (index: number) => {

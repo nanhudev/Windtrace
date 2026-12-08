@@ -1,5 +1,5 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, closestCamp, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
+import { bossId, camps, closestCamp, Growth, legacyFoeCount, scoutHealth, thresholds, totalFoes, type SkillId } from '../game/field'
 import { isTechnique, type Technique } from '../game/techniques'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
@@ -74,9 +74,10 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     !whole(xp) || !whole(totalXp) || xp > totalXp ||
     (level <= storedCurve.length && xp >= storedCurve[level - 1]) ||
     !whole(parries) || !whole(counters) ||
-    !Array.isArray(foes) || foes.length !== totalFoes || !foes.every((n: unknown) => whole(n, 10000))
+    !Array.isArray(foes) || (foes.length !== totalFoes && foes.length !== legacyFoeCount) || !foes.every((n: unknown) => whole(n, 10000))
   ) return null
-  const killed = foes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
+  const currentFoes = foes.length === totalFoes ? foes : [...foes, ...Array(totalFoes - foes.length).fill(scoutHealth)]
+  const killed = currentFoes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
   const defeated = legacy ? killed : s.defeated
   const pendingUpgrades = legacy ? 0 : s.pendingUpgrades
   const owned = legacy ? (parries > 0 ? ['wind-slash'] : []) : s.owned
@@ -94,7 +95,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
     ...(Array.isArray(s.techniques) ? { techniques: [...growth.learned] } : {}),
-    tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...foes], completed,
+    tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
 
   }
 }

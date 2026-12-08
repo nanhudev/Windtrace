@@ -62,6 +62,8 @@ export class EnemyMotion {
   private weaponA = -0.58
   private weaponE = -0.64
   private handZ = 0.14
+  private pitch = 0
+  private roll = 0
   private feet: { side: number; front: number; upper: string; lower: string; end: string; anchor: T.Vector3; planted: boolean }[]
   constructor(
     private kind: EnemyKind, private root: T.Object3D,
@@ -133,6 +135,14 @@ export class EnemyMotion {
     if (attacking) {
       const u = wind ? charge : 1 - travel
       switch (beat.style) {
+        case 'wind-arrow':
+          waist -= .085 * u
+          chestYaw += .46 * u
+          chest -= .16 * u
+          angle = -.44 * u
+          elev = .92 * u + .10
+          handZ = .23 + .31 * travel
+          break
         case 'thrust':
           waist -= u * 0.09
           chestYaw -= 0.59 * u
@@ -218,6 +228,21 @@ export class EnemyMotion {
     chestRoll -= side * 0.42
     headRoll += side * 0.18
     this.model.position.y = f.air
+    if (wolf && f.physics && f.air < .025 && !dead && !broken) {
+      const pos = this.root.position, yaw = this.root.rotation.y
+      const fx = Math.sin(yaw)*.52, fz = Math.cos(yaw)*.52
+      const rx = Math.cos(yaw)*.30, rz = -Math.sin(yaw)*.30
+      const ground = f.physics
+      const h = (x:number,z:number) => {
+        place.set(pos.x+x,pos.y,pos.z+z)
+        return ground.footGround(place,normal,pos.y) ? place.y : pos.y
+      }
+      this.pitch = T.MathUtils.lerp(this.pitch, clamp(Math.atan2(h(-fx,-fz)-h(fx,fz),1.04),-.33,.33),this.blend)
+      this.roll = T.MathUtils.lerp(this.roll, clamp(Math.atan2(h(rx,rz)-h(-rx,-rz),.60),-.33,.33),this.blend)
+      chest += this.pitch
+      chestRoll += this.roll
+    }
+    this.set('WindCrown',.15*Math.sin(this.idle*2.4),this.idle*2.7,this.idle*.88)
     this.set('Pelvis', 0.015 + chest * 0.26, wobble, chestRoll * 0.39, waist)
     this.set('Chest', chest, chestYaw, chestRoll, wolf ? waist : 0)
     this.set('Head', head, headYaw, headRoll)

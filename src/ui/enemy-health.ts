@@ -47,7 +47,7 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat') {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat', boss?: Enemy) {
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
@@ -83,7 +83,7 @@ export class EnemyHealth {
       const distance = this.direction.length()
       const meter = existing ?? this.mount(enemy)
       this.warning(meter.arc, enemy, camera, attacking && distance < 26)
-      if (strategy === 'hidden' || distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
+      if (enemy === boss || strategy === 'hidden' || distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
         meter.box.hidden = true
         continue
       }

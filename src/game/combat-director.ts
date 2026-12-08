@@ -17,6 +17,7 @@ export class CombatDirector {
   private active: Enemy[] = []
   private nearest = new Set<number>()
   private now = 0
+  private player = new Vector3()
   private lastImpact = -Infinity
   private limit = 1
   clear() {
@@ -26,9 +27,10 @@ export class CombatDirector {
   }
   update(now: number, player: Vector3, enemies: Enemy[], practice: boolean) {
     this.now = now
+    this.player.copy(player)
     this.active = enemies.filter((e) => e.alert && e.pos.distanceToSquared(player) < 23 ** 2)
     this.active.sort((a, b) => a.pos.distanceToSquared(player) - b.pos.distanceToSquared(player))
-    this.limit = !practice && this.active.some((e) => e.spec.rank !== 'normal') ? 2 : 1
+    this.limit = !practice && this.active.some((e) => e.spec.rank !== 'normal' || e.kind === 'wisp') ? 2 : 1
     this.nearest.clear()
     const live = new Set(this.active.map((e) => e.id))
     for (const id of this.slots.keys()) if (!live.has(id)) this.slots.delete(id)
@@ -37,6 +39,8 @@ export class CombatDirector {
       if (!enemy || !enemy.attackLive) this.reserved.delete(id)
     }
     for (const e of this.active) if (e.attackLive) this.nearest.add(e.id)
+    const scout = this.active.find(e => e.kind === 'wisp' && e.state === 'chase' && e.ready <= .1)
+    if (scout && this.nearest.size < this.limit) this.nearest.add(scout.id)
     for (const e of this.active) {
       if (this.nearest.size < this.limit && e.state !== 'broken' && e.state !== 'awaken')
         this.nearest.add(e.id)
@@ -57,7 +61,7 @@ export class CombatDirector {
         slot = { angle, anchor: new Vector3() }
         this.slots.set(e.id, slot)
       }
-      const d = 4.61 + 0.58 * Math.sin(now * 1.2 + e.slot)
+      const d = (e.kind === 'wisp' ? 7.1 : 4.61) + 0.58 * Math.sin(now * 1.2 + e.slot)
       const orbit = slot.angle + 0.13 * Math.sin(now * 1.45 + e.slot)
       slot.anchor.set(player.x + Math.sin(orbit) * d, player.y, player.z + Math.cos(orbit) * d)
     }
@@ -72,7 +76,9 @@ export class CombatDirector {
   private reserve(enemy: Enemy, move: EnemyAttack) {
     if (!this.nearest.has(enemy.id) || this.active.filter((e) => e.attackLive && e !== enemy).length >= this.limit)
       return false
-    const times = attackReservations(move).map((t) => this.now + t)
+    const travel = enemy.kind === 'wisp'
+      ? Math.max(0, enemy.pos.distanceTo(this.player) - 1.48) / 8.2 : 0
+    const times = attackReservations(move).map((t) => this.now + t + travel)
     const margin = impactSpacing + 2 * maxWindowDrift
     for (const [id, other] of this.reserved) {
       if (id === enemy.id) continue

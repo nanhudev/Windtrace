@@ -490,9 +490,16 @@ export class Effects {
     mesh.visible = true
     this.dust(p, 24, 1.4)
   }
-  crescent() {
-    const mesh = new T.Mesh(this.waveShape, new T.MeshBasicMaterial({
-      color: new T.Color(2.9, 0.34, 0.12), transparent: true,
+  private arrowShape = (() => {
+    const g = new T.BufferGeometry()
+    const p = [0,0,.46,-.087,0,-.03,0,0,-1.2,.087,0,-.03,0,-.087,-.03,0,.087,-.03]
+    g.setAttribute('position',new T.Float32BufferAttribute(p,3))
+    g.setIndex([0,1,2,0,2,3,0,4,2,0,2,5])
+    return g
+  })()
+  crescent(arrow = false) {
+    const mesh = new T.Mesh(arrow ? this.arrowShape : this.waveShape, new T.MeshBasicMaterial({
+      color: arrow ? new T.Color(.48,2.25,1.53) : new T.Color(2.9,0.34,0.12), transparent: true,
       blending: T.AdditiveBlending, side: T.DoubleSide, depthWrite: false,
     }))
     this.scene.add(mesh)

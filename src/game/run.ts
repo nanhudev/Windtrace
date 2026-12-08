@@ -5,10 +5,10 @@ import { TUNE, WIND_SLASH_STAGE, clamp, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
-import { Enemy, type EnemyKind } from '../actors/enemy'
+import { Enemy, foes, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from './combat'
-import { camps, closestCamp, Growth, totalFoes } from './field'
+import { camps, closestCamp, fixedPosts, Growth, totalFoes } from './field'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
@@ -41,6 +41,7 @@ type Crescent = {
   life: number
   reflected: boolean
   warned: boolean
+  arrow: boolean
 }
 const up = new Vector3(0, 1, 0)
 const freshStroke = (): TechniqueStroke => ({
@@ -395,25 +396,21 @@ export class Run {
     }
     this.sound.init()
     if (practice) this.spawn('roamer', -0.45, 0.52)
-    else
-      camps.forEach((c, camp) =>
-        c.posts.forEach(([kind, x, z, patrol]) => {
-          const health = saved?.foes[this.uid]
-          if (health === 0) {
-            this.defeated.add(++this.uid)
-            return
-          }
-          let px = x,
-            pz = z
-          for (let i = 1; i <= 32 && !this.physics.freeSpawn(px, pz); i++) {
-            const r = 0.35 * Math.sqrt(i)
-            px = x + Math.cos(i * 2.39996) * r
-            pz = z + Math.sin(i * 2.39996) * r
-          }
-          const enemy = this.spawn(kind, px, pz, camp, patrol)
-          if (health !== undefined) enemy.hp = Math.min(enemy.hp, health)
-        }),
-      )
+    else for (const {camp, post: [kind, x, z, patrol]} of fixedPosts) {
+      const health = saved?.foes[this.uid]
+      if (health === 0) {
+        this.defeated.add(++this.uid)
+        continue
+      }
+      let px = x, pz = z
+      for (let i = 1; i <= 150 && !this.physics.enemySpawn(px, pz, foes[kind].r); i++) {
+        const r = .42 * Math.sqrt(i)
+        px = x + Math.cos(i * 2.39996) * r
+        pz = z + Math.sin(i * 2.39996) * r
+      }
+      const enemy = this.spawn(kind, px, pz, camp, patrol)
+      if (health !== undefined) enemy.hp = Math.min(enemy.hp, health)
+    }
     this.kills = this.defeated.size
     this.safePosition.copy(this.physics.pos)
     this.safeClock = 0
@@ -542,12 +539,12 @@ export class Run {
     let remaining = Infinity
     for (const e of this.enemies) {
       if (!e.cueShown || e.landed) continue
-      if (e.beat.style === 'crescent') remaining = Math.min(remaining, this.crescentImpact(e))
+      if (e.rangedBeat) remaining = Math.min(remaining, this.crescentImpact(e))
       else if (e.pos.distanceToSquared(this.physics.pos) <= Math.max(3, e.beat.reach + 0.8) ** 2)
         remaining = Math.min(remaining, e.secondsToImpact)
     }
     for (const wave of this.crescents)
-      if (wave.warned && !wave.reflected) remaining = Math.min(remaining, this.crescentTravelTime(wave.pos, wave.dir))
+      if (wave.warned && !wave.reflected) remaining = Math.min(remaining, this.crescentTravelTime(wave.pos, wave.dir, wave.arrow))
     if (remaining > TUNE.combat.whiteLead + TUNE.step * 2) return 0
     const slowPart = Math.min(Math.max(0, remaining), this.slow * TUNE.combat.slow)
     const impact = Math.max(0, remaining) + slowPart * (1 / TUNE.combat.slow - 1) + this.stop
@@ -705,8 +702,10 @@ export class Run {
     root.visible = false
     e.released = true
     this.effects.remove(e.id)
+    const teal = e.kind === 'beast' || e.kind === 'wisp'
+    this.fragments.dissolveFrom(first, teal ? 0x74c5ac : 0xe9b968, e.pos.y)
+    this.effects.dust(e.pos, 12, 1.15, teal ? 0x74c5ac : 0xe9b968)
     if (e.kind === 'beast') {
-      this.fragments.dissolveFrom(first)
       this.effects.dust(e.pos, 19, 1.2, 0x74c5ac)
       this.sound.enemyWake(e.kind, this.enemyPan(e))
     } else if (e.kind === 'duelist') {
@@ -1065,35 +1064,43 @@ export class Run {
     contact.copy(p).y += e.radial ? 0.19 : 0.86
     return true
   }
-  private crescentTravelTime(from: Vector3, direction: Vector3) {
+  private crescentTravelTime(from: Vector3, direction: Vector3, arrow = false) {
+    const reach = arrow ? .64 : crescentReach
     const dx = this.physics.pos.x - from.x, dz = this.physics.pos.z - from.z
-    if (dx * dx + dz * dz < crescentReach ** 2) return 0
+    if (dx * dx + dz * dz < reach ** 2) return 0
     const along = dx * direction.x + dz * direction.z
     const side = dx * direction.z - dz * direction.x
-    if (along < 0 || Math.abs(side) >= crescentReach) return Infinity
-    return Math.max(0, along - Math.sqrt(crescentReach ** 2 - side * side)) / crescentSpeed
+    if (along < 0 || Math.abs(side) >= reach) return Infinity
+    return Math.max(0, along - Math.sqrt(reach ** 2 - side * side)) / (arrow ? 8.2 : crescentSpeed)
   }
   private crescentImpact(e: Enemy) {
     waveHeading.set(Math.sin(e.face), 0, Math.cos(e.face))
     waveSpawn.copy(e.pos).addScaledVector(waveHeading, crescentStart)
-    return e.secondsToImpact + this.crescentTravelTime(waveSpawn, waveHeading)
+    return e.secondsToImpact + this.crescentTravelTime(waveSpawn, waveHeading, e.kind === 'wisp')
   }
   private launchCrescent(e: Enemy) {
     const dir = new Vector3(Math.sin(e.face), 0, Math.cos(e.face))
     const pos = e.pos.clone().addScaledVector(dir, crescentStart)
     pos.y = height(pos.x, pos.z) + 0.73
-    const mesh = this.effects.crescent()
+    const arrow = e.kind === 'wisp'
+    if (arrow) dir.subVectors(this.physics.pos, pos).setY(0).normalize()
+    const mesh = this.effects.crescent(arrow)
     mesh.position.copy(pos)
     mesh.rotation.y = e.face
-    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: 1.45, reflected: false, warned: e.cueShown })
+    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: arrow ? 2.45 : 1.45, reflected: false, warned: e.cueShown, arrow })
     this.sound.windSlash()
-    this.emit('crescent', e.id)
+    this.emit(arrow ? 'wind-arrow' : 'crescent', e.id)
   }
   private advanceCrescents(dt: number) {
     if (dt <= 0) return
     for (let i = this.crescents.length - 1; i >= 0; i--) {
       const wave = this.crescents[i], owner = wave.owner
-      const travel = (wave.reflected ? 17.9 : crescentSpeed) * dt
+      if (wave.arrow && !wave.reflected && !wave.warned) {
+        windDirection.subVectors(this.physics.pos,wave.pos).setY(0)
+        if (windDirection.lengthSq() > .81 && wave.dir.dot(windDirection.normalize()) > .16)
+          wave.dir.lerp(windDirection, Math.min(1,dt*3.8)).normalize()
+      }
+      const travel = (wave.reflected ? 17.9 : wave.arrow ? 8.2 : crescentSpeed) * dt
       const ended = this.physics.blocked(wave.pos, wave.dir, travel + 0.045)
       wave.pos.addScaledVector(wave.dir, travel)
       wave.pos.y = height(wave.pos.x, wave.pos.z) + 0.74
@@ -1102,22 +1109,22 @@ export class Run {
       wave.life -= dt
       const target = wave.reflected ? owner.pos : this.physics.pos
       if (!wave.reflected && !ended) {
-        const secondsToCue = this.crescentTravelTime(wave.pos, wave.dir) - TUNE.combat.whiteLead
+        const secondsToCue = this.crescentTravelTime(wave.pos, wave.dir, wave.arrow) - TUNE.combat.whiteLead
         if (!wave.warned && secondsToCue <= 0) {
           wave.warned = true
-          this.sound.cue('duelist', this.enemyPan(owner), true)
-          this.emit('crescent-cue', owner.id)
+          this.sound.cue(owner.kind, this.enemyPan(owner), !wave.arrow)
+          this.emit(wave.arrow ? 'wind-arrow-cue' : 'crescent-cue', owner.id)
         }
         wave.tail.copy(wave.pos).sub(wave.dir)
-        if (wave.warned) this.effects.warn(-owner.id, wave.tail, wave.pos, secondsToCue, true, true)
+        if (wave.warned) this.effects.warn(-owner.id, wave.tail, wave.pos, secondsToCue, true, !wave.arrow)
       }
-      const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : crescentReach)
+      const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : wave.arrow ? .64 : crescentReach)
       let consumed = ended || wave.life <= 0 || owner.state === 'dead'
       if (!consumed && close && Math.abs(target.y + 0.75 - wave.pos.y) < 1.15) {
         if (wave.reflected) {
           const along = new Vector3(-wave.dir.z, 0.44, wave.dir.x).multiplyScalar(1.1)
           const back = wave.pos.clone().addScaledVector(wave.dir, -travel - 0.43)
-          this.damage(owner, 38, 7, { point: wave.pos, sweep: {
+          this.damage(owner, wave.arrow ? 27 : 38, 7, { point: wave.pos, sweep: {
             a0: back.clone().sub(along), b0: back.clone().add(along),
             a1: wave.pos.clone().sub(along), b1: wave.pos.clone().add(along),
           } }, false)
@@ -1444,14 +1451,18 @@ export class Run {
       }
       if (e.active && !frozen && this.stop <= 0 && this.couldHit(e)) this.enemyContact(e)
       let cue = e.secondsToCue
-      if (e.beat.style === 'crescent' && Number.isFinite(cue)) {
+      if (e.rangedBeat && Number.isFinite(cue)) {
         const approach = this.crescentImpact(e) - TUNE.combat.whiteLead
         if (approach <= 0 && e.announceCue()) {
           this.sound.cue(e.kind, pan, true)
-          this.emit('crescent-cue', e.id)
+          this.emit(e.kind === 'wisp' ? 'wind-arrow-cue' : 'crescent-cue', e.id)
         }
         cue = e.cueShown ? approach : Math.max(TUNE.step, Math.min(cue, approach))
       }
+      if (world > 0 && e.state === 'swing' && !e.rangedBeat && !e.radial && e.kind !== 'beast' &&
+          e.phase < .77 && e.pos.distanceToSquared(p.pos) < 18 ** 2)
+        this.effects.trails.add(e.rig.base, e.rig.tip, -e.id, e.beat.red ? 2 : 0,
+          e.beat.red ? 'ember' : e.kind === 'duelist' ? 'jade' : 'default')
       this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.cueShown, e.beat.red)
       if (this.mode !== 'play') break
     }

@@ -8,6 +8,7 @@ export async function initPhysics() {
 const solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
   scenery = RAPIER.QueryFilterFlags.ONLY_FIXED
 const actorContacts = 0x00040001
+const enemyGroundOffsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1]]
 const down = { x: 0, y: -1, z: 0 }
 // Group 1 is the traversable world. Group 8 adds the visible scenery hulls.
 export const corpseContacts = 0x00020009
@@ -16,6 +17,8 @@ export class Physics {
   character = this.world.createCharacterController(0.018)
   private cameraBall = new RAPIER.Ball(0.21)
   private spawnBall = new RAPIER.Ball(0.62)
+  private enemyGroundSample = new Vector3()
+  private enemyGroundNormal = new Vector3()
   private enemyBall = new RAPIER.Ball(0.3)
   private upright = { x: 0, y: 0, z: 0, w: 1 }
   crowd: { pos: Vector3; spec: { r: number; h: number }; state: string }[] = []
@@ -269,6 +272,21 @@ export class Physics {
       anchor.z += contact.normal1.z * push
     }
     return false
+  }
+  enemySpawn(x: number, z: number, radius: number) {
+    const base = height(x, z)
+    const width = Math.max(.26, radius * .76)
+    const point = this.enemyGroundSample, normal = this.enemyGroundNormal
+    for (const [dx,dz] of enemyGroundOffsets) {
+      point.set(x+dx*width, base, z+dz*width)
+      if (!this.footGround(point, normal, base) || Math.abs(point.y-base) > .23 || normal.y < .78) return false
+    }
+    this.enemyBall.radius = Math.max(.3, radius*.88)
+    for (const lift of [this.enemyBall.radius+.075, .85])
+      if (this.world.intersectionWithShape(
+        { x, y:base+lift, z }, this.upright, this.enemyBall, scenery | solid, corpseContacts,
+      )) return false
+    return true
   }
   freeSpawn(x: number, z: number) {
     return !this.world.intersectionWithShape(
