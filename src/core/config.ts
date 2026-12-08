@@ -1,7 +1,7 @@
 export const TUNE = {
   step:1/120, maxFrame:.10,
   move:{speed:9.4, groundAccel:74, airAccel:25, brake:85, turn:18, jump:8.6, gravity:25, coyote:.095, buffer:.14},
-  camera:{fov:75, distance:5.3, pitch:.21, sensitivity:.00235, minPitch:-.25, maxPitch:1.10},
+  camera:{fov:75, distance:5.3, pitch:.285, sensitivity:.00235, minPitch:-.25, maxPitch:1.10},
   combat:{inputBuffer:.19, guardWindow:.15, guardRecovery:.48, hitstop:.035, parryStop:.075, slow:.27, slowDuration:.78, counterGrace:.88, stagger:.17, breakTime:1.25,
     attacks:[{duration:.34,open:.15,close:.70,chain:.57,guardCancel:.71,damage:23,push:.30},
              {duration:.40,open:.17,close:.72,chain:.60,guardCancel:.72,damage:27,push:.48},

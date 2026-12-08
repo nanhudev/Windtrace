@@ -13,7 +13,7 @@ void main(){vec3 c=texture2D(frame,v).rgb;float z=depth(v);float occ=0.;
  if(quality>.5){vec2 k=pixel*3.4;c+=.043*(glow(v+vec2(k.x,k.y))+glow(v+vec2(-k.x,k.y))+glow(v+vec2(k.x,-k.y))+glow(v-k));}
  float lum=luma(c);vec3 graded=mix(vec3(lum),c,1.03)*vec3(1.025,1.,.963);graded+=vec3(.002,.005,.006)*exp(-lum*3.);
  float hot=smoothstep(.60,1.12,c.r)*smoothstep(.27,.83,c.r-c.b)*smoothstep(.18,.55,c.g/max(.01,c.r));
- float grey=max(0.,(lum-.21)*1.19+.20);vec3 bw=mix(vec3(grey*.96,grey*.985,grey),vec3(1.64,.71,.13)*min(2.3,lum+.20),hot*.94);
+ float grey=.008+pow(max(0.,lum),1.13)*1.12;vec3 bw=mix(vec3(grey*.96,grey*.985,grey),vec3(1.64,.71,.13)*min(2.3,lum+.20),hot*.94);
  c=mix(graded,bw,mono);float edge=pow(clamp(16.*v.x*v.y*(1.-v.x)*(1.-v.y),0.,1.),.32);c*=mix(1.,edge,vignette+mono*.17);
  c=srgb(filmic(c*.93));float grain=fract(sin(dot(gl_FragCoord.xy+floor(time*24.)*.49,vec2(12.9898,78.233)))*43758.5453)-.5;c+=grain*(.011+mono*.011);
  c+=impact*.025;gl_FragColor=vec4(c,1.);}

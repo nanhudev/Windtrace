@@ -45,7 +45,7 @@ function humanoid(kind){
  if(kind==='guardian'){m.loft(head,stone,[[-.15,.19,.18],[.01,.28,.21],[.27,.23,.18],[.38,.10,.11]],7);m.loft(chest,stone,[[.23,.33,.22],[.38,.43,.28],[.54,.32,.22]],8)
   for(const s of [-1,1])m.loft(pairs[s<0?'R':'L'].arm,stone,[[-.17,.17,.17],[-.05,.23,.22],[.17,.11,.15,s*.05,0]],6)}
  else {
-  const hood=m.node('Hood',head);const shape=[[0,.250,.213,0,-.008],[.20,.28,.245,0,-.027],[.36,.212,.202,.018,-.059],[.48,.103,.128,.04,-.116],[.50,.025,.064,.075,-.19]]
+  const hood=m.node('Hood',head);const shape=[[0,.250,.213,0,-.008],[.20,.28,.245,0,-.027],[.36,.212,.202,.018,-.059],[.48,.103,.128,.04,-.116],[.49,.025,.064,.075,-.32]]
   m.loft(hood,cloak,shape,11,(p,i,j,a)=>[p[0],p[1]+(j===0?.115*Math.cos(a):0),p[2]+(j===1?.035*Math.cos(a):0)])
   // Angular inset with ochre piping and a forward brow.
   const outline=[[-.191,.194,.234],[-.121,.294,.259],[.038,.32,.283],[.166,.244,.242],[.166,.111,.212],[.05,-.003,.189],[-.093,.043,.2],[-.17,.117,.218]]
@@ -53,6 +53,12 @@ function humanoid(kind){
   if(kind==='duelist'){for(const s of [-1,1])m.loft(head,gold,[[.24,.052,.055,s*.19,0],[.43,.047,.04,s*.28,-.03],[.57,.008,.009,s*.31,-.065]],6)}
   if(kind==='roamer'){for(const s of [-1,1])m.loft(head,wood,[[.25,.058,.05,s*.15,-.07],[.44,.043,.04,s*.21,-.14],[.64,.009,.01,s*.29,-.18]],5)}
  }
+ // A short shoulder capelet overlaps the long mantle; its irregular hem casts a separate shadow.
+ const short=m.node('Yoke',chest,[0,.455,-.018]);for(let i=0;i<N;i++){const a=.78+(Math.PI*2-1.56)*i/N,b=.78+(Math.PI*2-1.56)*(i+1)/N;
+  const v=(ang,outer,hem=0)=>[Math.sin(ang)*(outer?.395:.19),outer?-.205+.055*Math.cos(ang)+hem:.075,Math.cos(ang)*(outer?.268:.156)-(outer?.03:0)];
+  m.quad(short,dark,v(a,false),v(a,true),v(b,true),v(b,false));m.quad(short,gold,v(a,true,.018),v(a,true,.037),v(b,true,.037),v(b,true,.018))}
+ const pouch=m.node('TravelPouch',pelvis,[-.31,-.045,-.155]);m.loft(pouch,wood,[[-.16,.104,.069],[-.11,.124,.085],[.052,.108,.089],[.082,.084,.066]],7);m.loft(pouch,gold,[[-.046,.126,.086],[-.023,.124,.087]],7)
+ const seam=m.node('ScarfKnot',chest,[.14,.465,-.198]);m.loft(seam,red,[[-.055,.065,.046],[.015,.085,.055],[.070,.048,.042]],7)
  const sheath=m.node('Sheath',pelvis,[.233,-.02,-.04]);m.doc.nodes[sheath].rotation= [Math.sin(.53),0,.07,Math.sqrt(1-Math.sin(.53)**2-.07**2)]
  m.loft(sheath,wood,[[-.98,.021,.03,.065,0],[-.84,.040,.051,.042,0],[-.09,.05,.06],[.09,.049,.058]],6);m.loft(sheath,gold,[[.045,.05,.061],[.101,.05,.06]],6)
  katana(m,pairs.R.hand,{steel,light,gold,dark,wood,red,stone},kind)

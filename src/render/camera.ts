@@ -6,7 +6,7 @@ export class ChaseCamera {
  camera=new PerspectiveCamera(75,1,.13,320);distance:number=TUNE.camera.distance;fov:number=TUNE.camera.fov;impact=0;private actual=this.distance;private aim=new Vector3();private arm=new Vector3();private target=new Vector3(); private ready=false
  reset(){this.ready=false;this.impact=0}
  update(dt:number,position:Vector3,speed:number,input:Input,physics:Physics,cinema:number){
-  this.target.copy(position);this.target.y+=1.35
+  this.target.copy(position);this.target.y+=1.23;this.target.x+=Math.cos(input.yaw)*.63;this.target.z-=Math.sin(input.yaw)*.63
   if(!this.ready){this.aim.copy(this.target);this.ready=true}else{this.aim.x=damp(this.aim.x,this.target.x,38,dt);this.aim.z=damp(this.aim.z,this.target.z,38,dt);this.aim.y=damp(this.aim.y,this.target.y,20,dt)}
   this.arm.set(Math.sin(input.yaw)*Math.cos(input.pitch),Math.sin(input.pitch),Math.cos(input.yaw)*Math.cos(input.pitch))
   const wanted=this.distance-.24*cinema,limit=Math.max(.42,Math.min(wanted,physics.cast(this.aim,this.arm,wanted+.28)-.25))

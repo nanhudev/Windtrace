@@ -19,9 +19,9 @@ export function maps(kind){
   h[y*n+x]=kind==='linen'?(.12*Math.sin(x*Math.PI/2)+.10*Math.cos(y*Math.PI/2)+.03*w+.035*grain):
   kind==='iron'?(.036*Math.sin((x+y)*Math.PI/2)+.025*grain):
   kind==='bark'?(.27*w+.12*Math.sin(TAU*x/n*23+3*f)+.055*grain):
-  kind==='grass'?(.10*w+.08*f+.11*grain):(.15*w*f+.10*Math.sin(TAU*(x+y)/n*13)+.13*grain)}
+  kind==='grass'?(.027*w+.022*f+.055*grain):(.15*w*f+.10*Math.sin(TAU*(x+y)/n*13)+.13*grain)}
  const v=(x,y)=>h[((y+n)%n)*n+((x+n)%n)]
- const out={base:png(n,n,(x,y)=>{let t=v(x,y),b=234+t*57;return[b+2,b,b-3]}),normal:png(n,n,(x,y)=>{const dx=(v(x-1,y)-v(x+1,y))*.85,dy=(v(x,y-1)-v(x,y+1))*.85,len=Math.hypot(dx,dy,1);return[128+dx/len*125,128+dy/len*125,128+125/len]}),orm:png(n,n,(x,y)=>[234+v(x,y)*54,221+v(x,y)*78,255])};mapCache.set(kind,out);return out
+ const out={base:png(n,n,(x,y)=>{let t=v(x,y),b=(kind==='linen'?243:239)+t*(kind==='linen'?17:kind==='grass'?20:39);return[b+2,b,b-3]}),normal:png(n,n,(x,y)=>{const dx=(v(x-1,y)-v(x+1,y))*.85,dy=(v(x,y-1)-v(x,y+1))*.85,len=Math.hypot(dx,dy,1);return[128+dx/len*125,128+dy/len*125,128+125/len]}),orm:png(n,n,(x,y)=>[234+v(x,y)*54,221+v(x,y)*78,255])};mapCache.set(kind,out);return out
 }
 export function quat(x,y,z){const a=Math.cos(x/2),b=Math.sin(x/2),c=Math.cos(y/2),d=Math.sin(y/2),e=Math.cos(z/2),f=Math.sin(z/2);return[b*c*e+a*d*f,a*d*e-b*c*f,a*c*f+b*d*e,a*c*e-b*d*f]}
 function linear(hex){return [0,2,4].map(i=>{const c=parseInt(hex.slice(i,i+2),16)/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4})}
