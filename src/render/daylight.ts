@@ -31,18 +31,34 @@ export function groundSun(x: number, z: number) {
 }
 
 // Stable hardware PCF taps keep penumbras smooth while the camera moves.
-const shadowChunk = T.ShaderChunk.shadowmap_pars_fragment.replace(
-  /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5,[\s\S]*?\) \* 0\.2;/,
-  'shadow = (' +
-    Array.from(
-      { length: 8 },
-      (_, i) =>
-        'texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(' +
-        i +
-        ',8,.23)*radius, shadowCoord.z))',
-    ).join(' + ') +
-    ') * 0.125;',
-)
+const pcfTaps = /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5,[\s\S]*?\) \* 0\.2;/
+function shadowFilter(receiverPlane: boolean) {
+  const taps = Array.from({ length: 8 }, (_, i) => {
+    const offset = `vogelDiskSample(${i},8,.23)*radius`
+    const depth = receiverPlane ? `shadowCoord.z+dot(depthSlope,${offset})` : 'shadowCoord.z'
+    return `texture(shadowMap,vec3(shadowCoord.xy+${offset},${depth}))`
+  })
+  const slope = receiverPlane ? `
+    // Keep each tap on the receiver's plane. Hardware PCF then needs bias
+    // only for interpolation within one texel, even on a glancing wall.
+    vec3 dx=dFdx(shadowCoord.xyz), dy=dFdy(shadowCoord.xyz);
+    float area=dx.x*dy.y-dx.y*dy.x;
+    vec2 depthSlope=vec2(0.);
+    if (abs(area)>1.e-12) {
+      depthSlope=clamp(vec2(dy.y*dx.z-dx.y*dy.z,dx.x*dy.z-dy.x*dx.z)/area,-2.,2.);
+    }
+    float interpolationBias=.86*dot(texelSize,abs(depthSlope));
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      shadowCoord.z+=interpolationBias;
+    #else
+      shadowCoord.z-=interpolationBias;
+    #endif
+  ` : ''
+  return T.ShaderChunk.shadowmap_pars_fragment.replace(pcfTaps,
+    slope + 'shadow = (' + taps.join(' + ') + ') * 0.125;')
+}
+const shadowChunk = shadowFilter(false)
+const landscapeShadows = shadowFilter(true)
 const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight );',
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
@@ -131,7 +147,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       reflectedLight.indirectSpecular = mix(vec3(steelSky), reflectedLight.indirectSpecular, .26);
       reflectedLight.directSpecular /= 1. + .26 * steelSun;` : ''
     s.fragmentShader = s.fragmentShader
-      .replace('#include <shadowmap_pars_fragment>', shadowChunk)
+      .replace('#include <shadowmap_pars_fragment>', style === 'terrain' ? landscapeShadows : shadowChunk)
       .replace(
         '#include <lights_fragment_begin>',
         'float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);\n' + directSun,
