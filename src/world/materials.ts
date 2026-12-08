@@ -83,7 +83,7 @@ export function surfaceMaps(kind: SurfaceKind): Maps {
       }
       return {
         height: relief, color: [light * red * 255, light * green * 255, light * blue * 255],
-        roughness: rough, ao: 1 - voids * .79, metalness: 1,
+        roughness: rough, ao: 1 - voids * .79,
       }
     },
   }, false)
