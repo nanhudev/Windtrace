@@ -20,7 +20,7 @@ export const settingRanges = {
 export type RangeSetting = keyof typeof settingRanges
 const switchDefaults = {
   invertY: false, reducedFlash: false, autoOpening: true, autoSheath: true,
-  cloudShadows: true, contactAO: true, showFps: false, muted: false,
+  cloudShadows: true, contactAO: true, autoResolution: true, showFps: false, muted: false,
 }
 export type SwitchSetting = keyof typeof switchDefaults
 export const settingChoices = {

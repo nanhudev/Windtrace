@@ -18,8 +18,9 @@ type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
 const maxContacts = 32
 type Particle = {
-  home?: { from: T.Vector3; phase: number; last: boolean; gilded: boolean }
-  fromParry?: boolean
+  home: { from: T.Vector3; phase: number; last: boolean; gilded: boolean }
+  homing: boolean
+  fromParry: boolean
   p: T.Vector3
   v: T.Vector3
   t: number
@@ -37,7 +38,12 @@ export class Effects {
   private shineTime = 0
   private ring: T.LineLoop
   private ringTime = 0
-  particles: Particle[] = []
+  private particles: Particle[] = Array.from({ length: 360 }, () => ({
+    p: V(), v: V(), color: new T.Color(), t: 0, max: 0, size: 0, homing: false, fromParry: false,
+    home: { from: V(), phase: 0, last: false, gilded: false },
+  }))
+  private sparkCursor = 0
+  private activeSparks = 0
   readonly trails = new BladeTrails()
   readonly windSlash = new WindSlashWave()
   sparks: T.InstancedMesh
@@ -50,12 +56,23 @@ export class Effects {
   private flare: T.CanvasTexture
   private cutSeams: CutSeam[]
   private shockMesh = new T.RingGeometry(0.86, 1, 72)
-  private shockwaves: { mesh: T.Mesh<T.RingGeometry, T.MeshBasicMaterial>; age: number; radius: number }[] = []
+  private shockwaves = Array.from({ length: 16 }, () => ({
+    mesh: new T.Mesh(this.shockMesh, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })),
+    age: 0, radius: 0,
+  }))
+  private shockCursor = 0
   private waveShape: T.ShapeGeometry
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
+  private debugPositions = new T.BufferAttribute(new Float32Array((6 + 26 * maxContacts) * 3), 3).setUsage(T.DynamicDrawUsage)
+  private debugCount = 0
   constructor(public scene: T.Object3D) {
     this.techniques = new TechniqueEffects(scene)
+    for (const { mesh } of this.shockwaves) {
+      mesh.visible = false
+      mesh.rotation.x = -Math.PI / 2
+      scene.add(mesh)
+    }
     const blade = new T.Shape()
     blade.moveTo(-1.12, -0.33)
     blade.quadraticCurveTo(-0.48, 0.92, 1.18, 0.28)
@@ -104,6 +121,8 @@ export class Effects {
       }),
       360,
     )
+    this.sparks.instanceColor = new T.InstancedBufferAttribute(new Float32Array(360 * 3), 3).setUsage(T.DynamicDrawUsage)
+    this.sparks.instanceMatrix.setUsage(T.DynamicDrawUsage)
     this.sparks.count = 0
     this.sparks.frustumCulled = false
     scene.add(this.sparks)
@@ -312,6 +331,7 @@ export class Effects {
     )
     this.halo.visible = false
     scene.add(this.halo)
+    this.debugGeo.setAttribute('position', this.debugPositions)
     this.debug = new T.LineSegments(
       this.debugGeo,
       new T.LineBasicMaterial({ color: 0x38ffff, depthTest: false }),
@@ -395,6 +415,27 @@ export class Effects {
     }
     this.shadows.delete(id)
   }
+  warmTextures(renderer: T.WebGLRenderer) {
+    renderer.initTexture(this.warningFlare)
+    renderer.initTexture(this.warningCross)
+    renderer.initTexture(this.flare)
+    for (const seam of this.cutSeams) renderer.initTexture(seam.sprite.material.map!)
+  }
+  private spark(where: T.Vector3, life: number, size: number) {
+    let index = this.sparkCursor
+    if (this.activeSparks < this.particles.length) {
+      while (this.particles[index].t > 0) index = (index + 1) % this.particles.length
+      this.activeSparks++
+    }
+    this.sparkCursor = (index + 1) % this.particles.length
+    const p = this.particles[index]
+    p.t = p.max = life
+    p.p.copy(where)
+    p.size = size
+    p.homing = p.fromParry = false
+    return p
+  }
+
   whiteSparks(point: T.Vector3, count: number) {
     this.burst(point, count, 0.78, false, true)
   }
@@ -402,15 +443,12 @@ export class Effects {
     for (let i = 0; i < 24; i++) {
       const side = (Math.random() - 0.5) * 3.8
       const life = 0.17 + Math.random() * 0.21
-      this.particles.push({
-        p: at.clone().addScaledVector(up, 0.15).addScaledVector(direction, Math.random() * 0.5),
-        v: new T.Vector3(direction.z * side, 1.3 + Math.random(), -direction.x * side)
-          .addScaledVector(direction, -1.4 - Math.random() * 3.5),
-        t: life,
-        max: life,
-        size: 0.026 + Math.random() * 0.041,
-        color: jade ? new T.Color(0.25, 2.9, 1.95) : new T.Color(0.84, 1.25, 0.94),
-      })
+      const p = this.spark(at, life, .026 + Math.random() * .041)
+      p.p.addScaledVector(up, .15).addScaledVector(direction, Math.random() * .5)
+      p.v.set(direction.z * side, 1.3 + Math.random(), -direction.x * side)
+        .addScaledVector(direction, -1.4 - Math.random() * 3.5)
+      if (jade) p.color.setRGB(.25, 2.9, 1.95)
+      else p.color.setRGB(.84, 1.25, .94)
     }
   }
   burst(p: T.Vector3, n: number, power: number, gold: boolean, white = false) {
@@ -419,43 +457,37 @@ export class Effects {
         vy = 0.1 + Math.random() * 0.86,
         sp = (1 + Math.random() * 5) * power,
         max = 0.14 + Math.random() * 0.31
-      this.particles.push({
-        fromParry: gold,
-        p: p.clone(),
-        v: new T.Vector3(Math.cos(a), vy, Math.sin(a)).multiplyScalar(sp),
-        t: max,
-        max,
-        size: (0.045 + Math.random() * 0.12) * power,
-        color: gold
-          ? new T.Color(3.9, 1.1 + Math.random() * 1.5, 0.16)
-          : white ? new T.Color(2.45, 2.68, 2.8)
-          : new T.Color(1.4 + Math.random(), 1.15, 0.63),
-      })
+      const item = this.spark(p, max, (.045 + Math.random() * .12) * power)
+      item.fromParry = gold
+      item.v.set(Math.cos(a), vy, Math.sin(a)).multiplyScalar(sp)
+      if (gold) item.color.setRGB(3.9, 1.1 + Math.random() * 1.5, .16)
+      else if (white) item.color.setRGB(2.45, 2.68, 2.8)
+      else item.color.setRGB(1.4 + Math.random(), 1.15, .63)
     }
   }
   dust(p: T.Vector3, n: number, strength = 1, tint = 0x997d59) {
-    const count = Math.min(n, Math.max(0, 340 - this.particles.length))
+    const count = Math.min(n, Math.max(0, 340 - this.activeSparks))
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2, r = Math.random() * 0.48
       const life = 0.36 + Math.random() * 0.34
       const x = Math.sin(angle), z = Math.cos(angle)
-      this.particles.push({
-        p: p.clone().add(new T.Vector3(x * r, 0.085 + 0.03 * Math.random(), z * r)),
-        v: new T.Vector3(x * 1.37, 1.2 + Math.random() * 1.48, z * 1.37).multiplyScalar(strength),
-        t: life, max: life, size: (0.074 + Math.random() * 0.10) * strength,
-        color: new T.Color(tint).multiplyScalar(0.8 + Math.random() * 0.46),
-      })
+      const item = this.spark(p, life, (.074 + Math.random() * .10) * strength)
+      item.p.set(p.x + x * r, p.y + .085 + .03 * Math.random(), p.z + z * r)
+      item.v.set(x * 1.37, 1.2 + Math.random() * 1.48, z * 1.37).multiplyScalar(strength)
+      item.color.setHex(tint).multiplyScalar(.8 + Math.random() * .46)
     }
   }
   shock(p: T.Vector3, radius: number, tint: number) {
-    const mesh = new T.Mesh(this.shockMesh, new T.MeshBasicMaterial({
-      color: tint, transparent: true, depthWrite: false, side: T.DoubleSide,
-    }))
+    const wave = this.shockwaves.find(slot => !slot.mesh.visible) ?? this.shockwaves[this.shockCursor]
+    this.shockCursor = (this.shockCursor + 1) % this.shockwaves.length
+    const { mesh } = wave
+    wave.age = 0
+    wave.radius = radius
+    mesh.material.color.setHex(tint)
+    mesh.material.opacity = .68
     mesh.position.copy(p).y += 0.045
-    mesh.rotation.x = -Math.PI / 2
     mesh.scale.setScalar(0.25)
-    this.scene.add(mesh)
-    this.shockwaves.push({ mesh, age: 0, radius })
+    mesh.visible = true
     this.dust(p, 24, 1.4)
   }
   crescent() {
@@ -480,24 +512,13 @@ export class Effects {
     tangent.normalize()
     for (let i = 0; i < (stage >= 2 ? 2 : 1); i++) {
       const life = 0.11 + Math.random() * 0.12
-      this.particles.push({
-        p: fleck.lerpVectors(root, tip, 0.74 + Math.random() * 0.25).clone(),
-        v: tangent
-          .clone()
-          .multiplyScalar(1.7 + Math.random() * 2.0)
-          .addScaledVector(up, 0.4 + Math.random()),
-        t: life,
-        max: life,
-        size: 0.034 + Math.random() * 0.025,
-        color:
-          tone === 'ember' ? new T.Color(4.4, 1.43, 0.25)
-          : tone === 'jade' ? new T.Color(0.19, 3.5, 1.94)
-          : stage === WIND_SLASH_STAGE
-            ? new T.Color(1.72, 0.66, 3.92)
-          : stage === 3 || (stage === 2 && i === 1)
-            ? new T.Color(3.5, 1.7, 0.45)
-            : new T.Color(0.84, 2.5, 2.65),
-      })
+      const p = this.spark(fleck.lerpVectors(root, tip, .74 + Math.random() * .25), life, .034 + Math.random() * .025)
+      p.v.copy(tangent).multiplyScalar(1.7 + Math.random() * 2).addScaledVector(up, .4 + Math.random())
+      if (tone === 'ember') p.color.setRGB(4.4, 1.43, .25)
+      else if (tone === 'jade') p.color.setRGB(.19, 3.5, 1.94)
+      else if (stage === WIND_SLASH_STAGE) p.color.setRGB(1.72, .66, 3.92)
+      else if (stage === 3 || (stage === 2 && i === 1)) p.color.setRGB(3.5, 1.7, .45)
+      else p.color.setRGB(.84, 2.5, 2.65)
     }
   }
   slashContact(
@@ -520,26 +541,17 @@ export class Effects {
     for (let i = 0; i < count; i++) {
       const life = 0.12 + Math.random() * (execute ? 0.34 : 0.2),
         speed = (2.2 + Math.random() * 5.1) * (windSlash ? 1.42 : 1)
-      const velocity = tangent
-        .clone()
+      const velocity = fleck.copy(tangent)
         .multiplyScalar(speed * (i % 5 === 0 ? -0.54 : 1))
         .addScaledVector(lift, (Math.random() - 0.5) * (windSlash ? 2.05 : 3.4))
         .addScaledVector(up, 0.65 + Math.random() * (windSlash ? 1.3 : 3))
-      this.particles.push({
-        p: point.clone(),
-        v: velocity,
-        t: life,
-        max: life,
-        size: 0.043 + Math.random() * (execute ? 0.083 : 0.069),
-        color:
-          tone === 'ember' ? new T.Color(4.3, 1.55, 0.27)
-          : tone === 'jade' ? new T.Color(0.32, 3.42, 2.35)
-          : windSlash
-            ? new T.Color(2.18, 0.76 + Math.random() * 0.83, 4.12)
-          : stage === 3 || i % 4 === 0
-            ? new T.Color(3.6, 1.64, 0.38)
-            : new T.Color(1.78, 2.15 + Math.random(), 2.85),
-      })
+      const p = this.spark(point, life, .043 + Math.random() * (execute ? .083 : .069))
+      p.v.copy(velocity)
+      if (tone === 'ember') p.color.setRGB(4.3, 1.55, .27)
+      else if (tone === 'jade') p.color.setRGB(.32, 3.42, 2.35)
+      else if (windSlash) p.color.setRGB(2.18, .76 + Math.random() * .83, 4.12)
+      else if (stage === 3 || i % 4 === 0) p.color.setRGB(3.6, 1.64, .38)
+      else p.color.setRGB(1.78, 2.15 + Math.random(), 2.85)
     }
     this.glint(point, stage === 3)
     if (execute) {
@@ -559,7 +571,7 @@ export class Effects {
     this.windSlash.start(origin, facing, tone)
     this.ringTime = Math.min(this.ringTime, 0.055)
     for (const particle of this.particles)
-      if (particle.fromParry) particle.t = Math.min(particle.t, 0.04)
+      if (particle.t > 0 && particle.fromParry) particle.t = Math.min(particle.t, 0.04)
   }
   glint(p: T.Vector3, seat: boolean) {
     this.shineTime = 0.12
@@ -573,16 +585,16 @@ export class Effects {
   absorb(from: T.Vector3, count: number, gilded = false) {
     for (let i = 0; i < count; i++) {
       const max = 0.48 + 0.06 * i
-      this.particles.push({
-        p: from.clone(),
-        v: new T.Vector3(0, 1, 0),
-        t: max,
-        max,
-        size: gilded ? .10 : .068,
-        color: gilded ? new T.Color(3.84, 2.38, .45) :
-          i % 2 ? new T.Color(1.7, 1.24, 0.38) : new T.Color(0.36, 1.93, 1.54),
-        home: { from: from.clone(), phase: i * 2.4, last: i === count - 1, gilded },
-      })
+      const p = this.spark(from, max, gilded ? .10 : .068)
+      p.v.set(0, 1, 0)
+      p.homing = true
+      p.home.from.copy(from)
+      p.home.phase = i * 2.4
+      p.home.last = i === count - 1
+      p.home.gilded = gilded
+      if (gilded) p.color.setRGB(3.84, 2.38, .45)
+      else if (i % 2) p.color.setRGB(1.7, 1.24, .38)
+      else p.color.setRGB(.36, 1.93, 1.54)
     }
   }
   levelUp() {
@@ -590,36 +602,30 @@ export class Effects {
     for (let j = 0; j < 25; j++) {
       const angle = j * 2.39996, radius = Math.sqrt(j / 25) * 1.4, life = .36 + Math.random() * .24
       const x = Math.cos(angle), z = Math.sin(angle)
-      this.particles.push({
-        p: this.player.clone().add(new T.Vector3(x * radius, .19, z * radius)),
-        v: new T.Vector3(x * .79, 3.3 + Math.random() * 2.5, z * .79),
-        t: life, max: life, size: .044 + Math.random() * .055,
-        color: new T.Color(3.6, 2.32 + Math.random() * .55, .42),
-      })
+      const p = this.spark(this.player, life, .044 + Math.random() * .055)
+      p.p.set(p.p.x + x * radius, p.p.y + .19, p.p.z + z * radius)
+      p.v.set(x * .79, 3.3 + Math.random() * 2.5, z * .79)
+      p.color.setRGB(3.6, 2.32 + Math.random() * .55, .42)
     }
   }
   resetField() {
     this.haloTime = this.shineTime = this.ringTime = 0
+    this.activeSparks = this.sparkCursor = 0
+    for (const p of this.particles) p.t = 0
     this.windSlash.clear()
     this.techniques.clear()
     this.shadows.clear()
     for (const seam of this.cutSeams) seam.time = 0
-    for (const { mesh } of this.shockwaves) {
-      mesh.removeFromParent()
-      mesh.material.dispose()
-    }
-    this.shockwaves.length = 0
+    for (const { mesh } of this.shockwaves) mesh.visible = false
+    this.shockCursor = 0
     this.update(0)
   }
   update(dt: number) {
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const wave = this.shockwaves[i]
+    for (const wave of this.shockwaves) {
+      if (!wave.mesh.visible) continue
       wave.age += dt
-      if (wave.age >= 0.46) {
-        wave.mesh.removeFromParent()
-        wave.mesh.material.dispose()
-        this.shockwaves.splice(i, 1)
-      } else {
+      if (wave.age >= 0.46) wave.mesh.visible = false
+      else {
         const remaining = 1 - wave.age / 0.46
         wave.mesh.material.opacity = 0.68 * remaining
         wave.mesh.scale.setScalar(wave.radius * (1 - remaining ** 2))
@@ -673,15 +679,16 @@ export class Effects {
         (1 - k) * (1 - k) * 0.82
     }
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const s = this.particles[i]
+    const drag = Math.exp(-2.6 * dt)
+    for (const s of this.particles) {
+      if (s.t <= 0) continue
       s.t -= dt
       if (s.t <= 0) {
-        if (s.home?.last) this.onAbsorb(s.home.gilded)
-        this.particles.splice(i, 1)
+        if (s.homing && s.home.last) this.onAbsorb(s.home.gilded)
+        this.activeSparks--
         continue
       }
-      if (s.home) {
+      if (s.homing) {
         const u = 1 - s.t / s.max,
           arc = Math.sin(Math.PI * u),
           a = s.home.phase + u * 2
@@ -698,34 +705,47 @@ export class Effects {
       }
       s.p.addScaledVector(s.v, dt)
       s.v.y -= 11 * dt
-      s.v.multiplyScalar(Math.exp(-2.6 * dt))
+      s.v.multiplyScalar(drag)
     }
-    this.sparks.count = Math.min(this.particles.length, 360)
-    for (let i = 0; i < this.sparks.count; i++) {
-      const p = this.particles[i],
-        s = p.size * (0.25 + (0.75 * p.t) / p.max)
+    this.trails.update(dt)
+  }
+  present() {
+    this.sparks.visible = this.activeSparks > 0
+    this.sparks.count = this.activeSparks
+    if (!this.activeSparks) return
+    let i = 0
+    for (const p of this.particles) {
+      if (p.t <= 0) continue
+      const s = p.size * (.25 + .75 * p.t / p.max)
       tmp.position.copy(p.p)
       tmp.quaternion.setFromUnitVectors(up, scratch.copy(p.v).normalize())
       tmp.scale.set(s, s * (1.8 + p.v.length() * 0.17), s)
       tmp.updateMatrix()
       this.sparks.setMatrixAt(i, tmp.matrix)
-      this.sparks.setColorAt(i, p.color)
+      this.sparks.setColorAt(i++, p.color)
     }
-    this.sparks.instanceMatrix.needsUpdate = true
-    if (this.sparks.instanceColor) this.sparks.instanceColor.needsUpdate = true
-    this.trails.update(dt)
+    const matrix = this.sparks.instanceMatrix, color = this.sparks.instanceColor!
+    matrix.clearUpdateRanges()
+    color.clearUpdateRanges()
+    matrix.addUpdateRange(0, i * 16)
+    color.addUpdateRange(0, i * 3)
+    matrix.needsUpdate = color.needsUpdate = true
   }
-  hitboxes(points: T.Vector3[]) {
-    this.debug.visible = points.length > 0
-    if (points.length) {
-      this.debugGeo.setAttribute(
-        'position',
-        new T.Float32BufferAttribute(
-          points.flatMap((p) => p.toArray()),
-          3,
-        ),
-      )
-      this.debugGeo.setDrawRange(0, points.length)
+  debugPoint(x: number, y: number, z: number) {
+    if (this.debugCount < this.debugPositions.count) this.debugPositions.setXYZ(this.debugCount++, x, y, z)
+  }
+  debugSegment(a: T.Vector3, b: T.Vector3) {
+    this.debugPoint(a.x, a.y, a.z)
+    this.debugPoint(b.x, b.y, b.z)
+  }
+  showHitboxes() {
+    this.debug.visible = this.debugCount > 0
+    this.debugGeo.setDrawRange(0, this.debugCount)
+    this.debugPositions.clearUpdateRanges()
+    if (this.debugCount) {
+      this.debugPositions.addUpdateRange(0, this.debugCount * 3)
+      this.debugPositions.needsUpdate = true
     }
+    this.debugCount = 0
   }
 }

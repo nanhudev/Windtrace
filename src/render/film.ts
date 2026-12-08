@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { GpuTimer } from './gpu-timer'
 import { clamp } from '../core/config'
 const vertex =
   'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}'
@@ -83,12 +84,35 @@ void main() {
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
 `
+const gaussian = `
+uniform sampler2D image;
+uniform vec2 stride;
+varying vec2 v;
+void main() {
+  vec3 c = .227027 * texture2D(image, v).rgb;
+  c += .316216 * (texture2D(image, v + stride * 1.384615).rgb + texture2D(image, v - stride * 1.384615).rgb);
+  c += .070270 * (texture2D(image, v + stride * 3.230769).rgb + texture2D(image, v - stride * 3.230769).rgb);
+  gl_FragColor = vec4(c, 1.);
+}`
+
 export class Film {
   renderer: T.WebGLRenderer
   private target: T.WebGLRenderTarget
   private scene = new T.Scene()
   private camera = new T.Camera()
   private mat: T.ShaderMaterial
+  private screen = new T.PlaneGeometry(2, 2)
+  private blurScene = new T.Scene()
+  private blurPass: T.ShaderMaterial
+  private blurred: [T.WebGLRenderTarget, T.WebGLRenderTarget]
+  readonly gpu: GpuTimer
+  blur = 0
+  autoResolution = true
+  resolutionFactor = 1
+  profile = false
+  cpuFrame = 0
+  cpuSimulation = 0
+  private frame = 0
   contactAO = true
   vignette = 0.23
   scale = 1
@@ -107,6 +131,7 @@ export class Film {
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.toneMapping = T.NoToneMapping
     this.renderer.info.autoReset = false
+    this.gpu = new GpuTimer(this.renderer.getContext() as WebGL2RenderingContext)
     this.target = new T.WebGLRenderTarget(4, 4, {
       type: this.renderer.extensions.has('EXT_color_buffer_float')
         ? T.HalfFloatType
@@ -115,6 +140,13 @@ export class Film {
       samples: 0,
     })
     this.target.depthTexture = new T.DepthTexture(4, 4, T.UnsignedIntType)
+    const quarter = () => new T.WebGLRenderTarget(2, 2, { type: this.target.texture.type, depthBuffer: false })
+    this.blurred = [quarter(), quarter()]
+    this.blurPass = new T.ShaderMaterial({
+      depthTest: false, depthWrite: false, vertexShader: vertex, fragmentShader: gaussian,
+      uniforms: { image: { value: this.target.texture }, stride: { value: new T.Vector2() } },
+    })
+    this.blurScene.add(new T.Mesh(this.screen, this.blurPass))
     this.mat = new T.ShaderMaterial({
       depthTest: false,
       depthWrite: false,
@@ -135,7 +167,7 @@ export class Film {
       vertexShader: vertex,
       fragmentShader: film,
     })
-    this.scene.add(new T.Mesh(new T.PlaneGeometry(2, 2), this.mat))
+    this.scene.add(new T.Mesh(this.screen, this.mat))
   }
   resize(w: number, h: number) {
     this.w = w
@@ -145,9 +177,31 @@ export class Film {
       hh = Math.max(2, Math.round(h * ratio))
     this.renderer.setPixelRatio(1)
     this.renderer.setSize(ww, hh, false)
+    this.resizeScene()
+  }
+  private resizeScene() {
+    const ww = Math.max(2, Math.round(this.canvas.width * this.resolutionFactor))
+    const hh = Math.max(2, Math.round(this.canvas.height * this.resolutionFactor))
     this.target.setSize(ww, hh)
+    for (const target of this.blurred) target.setSize(Math.max(2, Math.ceil(ww / 4)), Math.max(2, Math.ceil(hh / 4)))
     this.mat.uniforms.pixel.value.set(1 / ww, 1 / hh)
-    this.mat.uniforms.density.value = ratio
+    this.mat.uniforms.density.value = ww / this.w
+  }
+  setAdaptiveScale(scale: number) {
+    if (this.resolutionFactor === scale) return
+    this.resolutionFactor = scale
+    this.resizeScene()
+  }
+  async warm(scene: T.Scene, camera: T.Camera) {
+    const renderer = this.renderer, old = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.target)
+    const world = renderer.compileAsync(scene, camera)
+    renderer.setRenderTarget(this.blurred[0])
+    const blur = renderer.compileAsync(this.blurScene, this.camera)
+    renderer.setRenderTarget(null)
+    const grade = renderer.compileAsync(this.scene, this.camera)
+    renderer.setRenderTarget(old)
+    await Promise.all([world, blur, grade])
   }
   setResolutionScale(scale: number) {
     if (this.scale === scale) return
@@ -167,16 +221,34 @@ export class Film {
     u.time.value = time
     u.mono.value = clamp(mono, 0, 1)
     u.vignette.value = this.vignette
-    u.contactAO.value = this.contactAO ? 1 : 0
+    u.contactAO.value = this.contactAO && !this.blur ? 1 : 0
     u.impact.value = impact
     u.slash.value = slash ? 1 : 0
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     r.info.reset()
+    const measure = this.profile && ++this.frame % 8 === 0
+    if (measure) this.gpu.begin(0)
     r.setRenderTarget(this.target)
     r.render(scene, cam)
+    if (measure) { this.gpu.end(); this.gpu.begin(1) }
+    u.frame.value = this.target.texture
+    if (this.blur > 0) {
+      const [horizontal, vertical] = this.blurred, pass = this.blurPass.uniforms
+      const radius = this.blur * 1.25
+      pass.image.value = this.target.texture
+      pass.stride.value.set(radius / horizontal.width, 0)
+      r.setRenderTarget(horizontal)
+      r.render(this.blurScene, this.camera)
+      pass.image.value = horizontal.texture
+      pass.stride.value.set(0, radius / vertical.height)
+      r.setRenderTarget(vertical)
+      r.render(this.blurScene, this.camera)
+      u.frame.value = vertical.texture
+    }
     r.setRenderTarget(null)
     r.render(this.scene, this.camera)
+    if (measure) this.gpu.end()
     this.lastDraws = r.info.render.calls
     this.lastTriangles = r.info.render.triangles
   }

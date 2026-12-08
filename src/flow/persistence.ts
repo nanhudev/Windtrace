@@ -1,5 +1,5 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
+import { bossId, camps, closestCamp, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
 import { isTechnique, type Technique } from '../game/techniques'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
@@ -31,6 +31,12 @@ export type JourneySave = {
 
   foes: number[]
   completed: boolean
+}
+
+export function summarizeJourney(save: JourneySave | null) {
+  if (!save) return null
+  return { level: save.level, kills: save.defeated.length, total: totalFoes,
+    region: camps[closestCamp(...save.position)].name, completed: save.completed }
 }
 
 export type JourneyResult = {

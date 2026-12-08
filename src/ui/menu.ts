@@ -1,3 +1,4 @@
+import type { JourneyResult, summarizeJourney } from '../flow/persistence'
 import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
 import { styles, techniques } from '../game/techniques'
@@ -14,7 +15,7 @@ const keys = [
   ['Q / 右键', '防反'], ['E', '武技 / 领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停'],
 ].map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join('')
 export const settingsTabs = {
-  video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'vignette', 'showFps', 'reducedFlash'] },
+  video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'autoResolution', 'vignette', 'showFps', 'reducedFlash'] },
   input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'lookMode', 'invertY', 'shake', 'guardBinding'] },
   audio: { label: '音频', keys: ['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume', 'muted'] },
   story: { label: '游戏与存档', keys: ['autoOpening', 'autoSheath', 'sheathSeconds', 'enemyBars'] },
@@ -77,7 +78,7 @@ function preferences(session: Session, tab: SettingsTab) {
   const content = {
     video: () => slider('quality', '画面质量') + slider('resolutionScale', '分辨率缩放') +
       slider('shadowQuality', '阴影等级') + toggle('cloudShadows', '流动云影') +
-      toggle('contactAO', '接触阴影 AO') + slider('vignette', '胶片暗角') +
+      toggle('contactAO', '接触阴影 AO') + toggle('autoResolution', '动态分辨率') + slider('vignette', '胶片暗角') +
       toggle('showFps', '常驻帧率') + toggle('reducedFlash', '减弱闪白与震动') +
       '<button class="ghost" data-action="fullscreen"' + (document.fullscreenEnabled ? '' : ' disabled') + '>全屏</button>',
     input: () => slider('sensitivity', '鼠标灵敏度') + slider('distance', '第三人称镜头距离') +
@@ -104,6 +105,30 @@ function preferences(session: Session, tab: SettingsTab) {
     <div class="preference-actions">
       ${ghost('defaults', '恢复本页默认')}${ghost('cancel-settings', '取消')}${backAction('save-settings', '保存并返回')}
     </div>`, 'preference-box')
+}
+
+export function titleMarkup(saved: ReturnType<typeof summarizeJourney>, result: JourneyResult | null) {
+  const detail = saved
+    ? `Lv.${saved.level} · 已清剿 ${saved.kills}/${saved.total} · ${saved.region}`
+    : result ? `上次旅途 · ${result.outcome === 'won' ? '通关' : '止步'} · ${result.kills} / ${totalFoes}` : ''
+  return `
+    <div class="title-shade"></div>
+    <header class="mast">
+      <span class="title-seal" aria-hidden="true">風</span>
+      <button class="gear" data-action="settings">${gear}<span>设置</span></button>
+    </header>
+    <main class="title-block">
+      <p class="overline"><i></i> 风息草原</p>
+      <h1>风息之刃</h1>
+      <div class="latin" lang="en">Blade of the Quiet Wind</div>
+      <p class="story">故乡从地图上消失之后，风还记得那条路。</p>
+      <div class="menu-actions">${saved
+        ? action('continue', '继续旅途') + ghost('start', '新启旅途')
+        : action('start', '踏入草原')}</div>
+      ${detail ? `<p class="journey-detail">${detail}</p>` : ''}
+      <div class="title-secondary">${ghost('practice', '防反试炼')}${ghost('replay-opening', '重温序章')}</div>
+    </main>
+    <footer><div class="keys">${keys}</div></footer>`
 }
 
 export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOverlay) {
@@ -162,31 +187,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <p class="caption">踏入草原后，新旅途会覆盖当前存档。</p>
     <div class="menu-actions">${backAction('back', '返回')}${ghost('confirm-new', '确认开启新旅途')}</div>
   `, 'confirmation')
-  if (state.mode === 'title') {
-    const saved = session.getSaveSummary()
-    const result = session.saves.result
-    const detail = saved
-      ? `Lv.${saved.level} · 已清剿 ${saved.kills}/${saved.total} · ${saved.region}`
-      : result ? `上次旅途 · ${result.outcome === 'won' ? '通关' : '止步'} · ${result.kills} / ${totalFoes}` : ''
-    return `
-      <div class="title-shade"></div>
-      <header class="mast">
-        <span class="title-seal" aria-hidden="true">風</span>
-        <button class="gear" data-action="settings">${gear}<span>设置</span></button>
-      </header>
-      <main class="title-block">
-        <p class="overline"><i></i> 风息草原</p>
-        <h1>风息之刃</h1>
-        <div class="latin" lang="en">Blade of the Quiet Wind</div>
-        <p class="story">故乡从地图上消失之后，风还记得那条路。</p>
-        <div class="menu-actions">${saved
-          ? action('continue', '继续旅途') + ghost('start', '新启旅途')
-          : action('start', '踏入草原')}</div>
-        ${detail ? `<p class="journey-detail">${detail}</p>` : ''}
-        <div class="title-secondary">${ghost('practice', '防反试炼')}${ghost('replay-opening', '重温序章')}</div>
-      </main>
-      <footer><div class="keys">${keys}</div></footer>`
-  }
+  if (state.mode === 'title') return titleMarkup(session.getSaveSummary(), session.saves.result)
   if (state.mode === 'pause') {
     const status = session.saves.status
     const saveStatus = !g.practice && session.saves.checkpoint

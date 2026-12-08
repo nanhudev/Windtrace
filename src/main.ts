@@ -1,4 +1,3 @@
-import './ui/style.css'
 import * as T from 'three'
 import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
@@ -8,7 +7,7 @@ import { foregroundFade } from './render/daylight'
 import { FirstPersonRig } from './render/first-person'
 import { EnemyVisibility } from './render/enemy-visibility'
 import { TUNE, clamp, damp, deltaAngle } from './core/config'
-import type { FlowState } from './flow/flow'
+import { FrameBudget } from './render/frame-budget'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
 import { Sound } from './game/audio'
@@ -21,7 +20,7 @@ import { boundaryWind, height } from './world/terrain'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
-async function boot() {
+export async function boot(sound: Sound) {
   const film = new Film(canvas),
     scene = new T.Scene(),
     gameplay = new T.Group(),
@@ -31,7 +30,7 @@ async function boot() {
   await Promise.all([initPhysics(), loadActors()])
   const physics = new Physics(),
     effects = new Effects(gameplay),
-    game = new Run(gameplay, physics, input, effects, new Sound()),
+    game = new Run(gameplay, physics, input, effects, sound),
     session = new Session(game),
     world = new World(scene, film.renderer, physics),
     ui = new Interface(session, camera, film, world),
@@ -43,25 +42,23 @@ async function boot() {
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
-  let frozenFrame: FlowState | undefined
   const resize = () => {
-    frozenFrame = undefined
     film.resize(innerWidth, innerHeight)
     camera.resize(innerWidth, innerHeight)
     titleCam.aspect = innerWidth / innerHeight
     titleCam.updateProjectionMatrix()
     opening.resize(innerWidth, innerHeight)
   }
-  window.addEventListener('resize', resize)
   resize()
-  const metrics: number[] = []
+  const budget = new FrameBudget()
+  let wake = () => {}
+  let warmedSeed: number | undefined
   let frames = 0,
     nowT = 0,
     visualTime = 0,
     prev = performance.now(),
     acc = 0,
-    previousMode = game.mode,
-    measure = 0
+    previousMode = game.mode
   const position = new T.Vector3(),
     heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5),
     openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
@@ -91,6 +88,16 @@ async function boot() {
   }
   titleView(0)
   game.flow.subscribe((state, previous) => {
+    wake()
+    if (state.mode !== previous.mode) budget.reset()
+    if (state.mode === 'opening' || state.mode === 'play') {
+      if (game.seed !== warmedSeed) {
+        warmedSeed = game.seed
+        game.hero.batch.sync()
+        for (const enemy of game.enemies) enemy.rig.batch.sync()
+        void film.warm(scene, camera.camera)
+      }
+    }
     if (state.mode === 'opening') {
       acc = 0
       game.sound.resetCinema()
@@ -129,31 +136,27 @@ async function boot() {
   }
   document.getElementById('loading')!.hidden = true
   if (inspectTraveler) return
-  film.renderer.setAnimationLoop((stamp) => {
-    const state = game.flow.state
-    const still = !qa && state.mode !== 'title' && state.mode !== 'play' && state.mode !== 'opening' &&
-      state.panel !== 'settings'
-    if (still && state === frozenFrame) {
-      prev = stamp
-      return
-    }
-    if (!qa && game.mode !== 'play' && game.mode !== 'opening' && stamp - prev < 15) return
+  let running = false
+  let frameTime = 0
+  const cameraOptions = { drawn: false, target: null as T.Vector3 | null }
+  const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
+  const frame = (stamp: number) => {
+    if (!qa && game.mode === 'title' && stamp - prev < 15) return
+    const started = performance.now()
+    film.profile = game.debug
     const raw = (stamp - prev) / 1000
     prev = stamp
     const dt = clamp(raw, 0, TUNE.maxFrame)
     nowT += dt
     frames++
-    if (raw > 0 && raw < 1) {
-      metrics.push(raw * 1000)
-      if (metrics.length > 240) metrics.shift()
+    if (game.mode === previousMode && (game.mode === 'play' || game.mode === 'title')) {
+      if (budget.sample(raw * 1000, film.autoResolution && !qa && game.mode === 'play'))
+        film.setAdaptiveScale(budget.scale)
+      ui.fps = budget.fps
+      ui.p95 = budget.p95
     }
-    measure += dt
-    if (measure > 0.45) {
-      measure = 0
-      const a = [...metrics].sort((a, b) => a - b)
-      ui.fps = 1000 / (a.reduce((s, v) => s + v, 0) / (a.length || 1) || 16.67)
-      ui.p95 = a[Math.floor(a.length * 0.95)] || 0
-    }
+    if (freeze()) frameTime ||= nowT
+    else frameTime = 0
     let active: T.PerspectiveCamera,
       sceneryTime = visualTime,
       scenerySpeed = 0,
@@ -248,6 +251,8 @@ async function boot() {
       const shake = session.settings.shake
       if (session.settings.reducedFlash || shake === 0) camera.impact = 0
       else if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse * shake)
+      cameraOptions.drawn = game.hero.carry.state !== 'sheathed'
+      cameraOptions.target = game.cameraTarget
       camera.update(
         dt,
         position,
@@ -256,7 +261,7 @@ async function boot() {
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
         game.hitDirection,
-        { drawn: game.hero.carry.state !== 'sheathed', target: game.cameraTarget },
+        cameraOptions,
       )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
@@ -269,36 +274,20 @@ async function boot() {
         game.hero.update(dt, position, heading, 0, true, 0)
       }
       if (game.debug) {
-        const pts = [
-          game.hero.prevBase,
-          game.hero.prevTip,
-          game.hero.base,
-          game.hero.tip,
-          game.hero.prevTip,
-          game.hero.tip,
-        ]
+        effects.debugSegment(game.hero.prevBase, game.hero.prevTip)
+        effects.debugSegment(game.hero.base, game.hero.tip)
+        effects.debugSegment(game.hero.prevTip, game.hero.tip)
         for (const e of game.enemies) {
-          pts.push(e.rig.base, e.rig.tip)
+          effects.debugSegment(e.rig.base, e.rig.tip)
           const y = e.pos.y + e.spec.h * 0.5
           for (let j = 0; j < 12; j++) {
-            const a = (j / 12) * 6.283,
-              b = ((j + 1) / 12) * 6.283
-            pts.push(
-              new T.Vector3(
-                e.pos.x + Math.cos(a) * e.spec.r,
-                y,
-                e.pos.z + Math.sin(a) * e.spec.r,
-              ),
-              new T.Vector3(
-                e.pos.x + Math.cos(b) * e.spec.r,
-                y,
-                e.pos.z + Math.sin(b) * e.spec.r,
-              ),
-            )
+            const a = j * Math.PI / 6, b = (j + 1) * Math.PI / 6
+            effects.debugPoint(e.pos.x + Math.cos(a) * e.spec.r, y, e.pos.z + Math.sin(a) * e.spec.r)
+            effects.debugPoint(e.pos.x + Math.cos(b) * e.spec.r, y, e.pos.z + Math.sin(b) * e.spec.r)
           }
         }
-        effects.hitboxes(pts)
-      } else if (effects.debug.visible) effects.hitboxes([])
+        effects.showHitboxes()
+      } else if (effects.debug.visible) effects.showHitboxes()
     }
     previousMode = game.mode
     const sceneTime = qa?.review(active, position, sceneryTime) ?? sceneryTime
@@ -324,6 +313,10 @@ async function boot() {
       game.hero.batch?.sync()
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
+    effects.present()
+    film.cpuSimulation = performance.now() - started
+    const backdrop = game.flow.state
+    film.blur = freeze() ? backdrop.mode !== 'opening' && backdrop.panel === 'settings' ? .27 : 1 : 0
     try {
       if (game.mode !== 'title' && game.mode !== 'opening')
         enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
@@ -331,7 +324,7 @@ async function boot() {
       film.render(
         scene,
         active,
-        nowT,
+        frameTime || nowT,
         game.mode === 'title' || game.mode === 'opening' ? 0 : game.film,
         game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
         gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
@@ -342,13 +335,30 @@ async function boot() {
       game.hero.poseHistory?.restore()
       for (const enemy of game.enemies) enemy.rig.poseHistory?.restore()
     }
-    frozenFrame = still ? state : undefined
+    film.cpuFrame = performance.now() - started
     qa?.afterFrame(game, ui, film, raw, frames)
-    if (qa?.complete()) film.renderer.setAnimationLoop(null)
+    if (freeze() || qa?.complete()) {
+      running = false
+      film.renderer.setAnimationLoop(null)
+    }
+  }
+  wake = () => {
+    if (running) return
+    running = true
+    prev = performance.now()
+    film.renderer.setAnimationLoop(frame)
+  }
+  window.addEventListener('resize', () => { resize(); wake() })
+  canvas.addEventListener('webglcontextrestored', wake)
+  session.settingsManager.subscribe(() => {
+    if (!film.autoResolution) {
+      budget.scale = 1
+      film.setAdaptiveScale(1)
+    }
+    wake()
   })
+  game.hero.batch.sync()
+  effects.warmTextures(film.renderer)
+  void film.warm(scene, titleCam)
+  wake()
 }
-boot().catch((error) => {
-  console.error(error)
-  const box = document.querySelector<HTMLElement>('#loading span')!
-  box.textContent = '未能启动游戏：' + String(error?.message || error)
-})

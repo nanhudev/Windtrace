@@ -1,11 +1,37 @@
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build, defineConfig, type Plugin, type ResolvedConfig } from 'vite'
 import { qaCapture } from './tools/qa-plugin.mjs'
-const actors=createHash('sha256')
-for(const name of ['roamer','guardian','duelist','beast'])
-  actors.update(readFileSync(new URL('./public/assets/'+name+'.glb',import.meta.url)))
+function streamRapier(root: string): Plugin {
+  return {
+    name: 'windtrace-stream-rapier',
+    apply: 'build',
+    resolveId(id) {
+      if (id === 'windtrace:stream-rapier') return resolve(root, 'src/core/rapier-stream.ts')
+    },
+    transform(code, id) {
+      if (!id.replaceAll('\\', '/').endsWith('/@dimforge/rapier3d-compat/dist/rapier.mjs')) return
+      const inline = /\{module_or_path:[\w$]+\.toByteArray\("(AGFzbQ[A-Za-z0-9+/=]+)"\)\.buffer\}/
+      const wasm = inline.exec(code)
+      if (!wasm) throw new Error('Rapier WASM layout changed; update the streaming adapter')
+      const ref = this.emitFile({ type: 'asset', name: 'rapier.wasm', source: Buffer.from(wasm[1], 'base64') })
+      return "import { streamingModule } from 'windtrace:stream-rapier';\n" +
+        code.replace(wasm[0], '{module_or_path:yield streamingModule(new URL(import.meta.ROLLUP_FILE_URL_' + ref + '))}')
+    },
+  }
+}
+function fontAssets(): Plugin {
+  return {
+    name: 'windtrace-font-assets',
+    apply: 'build',
+    buildStart() {
+      for (const name of ['windtrace-cjk.woff2', 'OFL.txt']) {
+        const fileName = 'fonts/' + name
+        this.emitFile({ type: 'asset', fileName, source: readFileSync(new URL('./public/' + fileName, import.meta.url)) })
+      }
+    },
+  }
+}
 function mapPreview(): Plugin {
   let config: ResolvedConfig
   return {
@@ -30,6 +56,7 @@ function mapPreview(): Plugin {
         mode: config.mode,
         base: './',
         publicDir: false,
+        plugins: [streamRapier(config.root)],
         build: {
           target: 'es2022',
           outDir: resolve(config.root, config.build.outDir),
@@ -38,7 +65,8 @@ function mapPreview(): Plugin {
           chunkSizeWarningLimit: 4600,
           rollupOptions: {
             input: resolve(config.root, 'map-preview.html'),
-            output: { manualChunks: { physics: ['@dimforge/rapier3d-compat'], three: ['three'] } },
+            output: { assetFileNames: asset => asset.names.includes('rapier.wasm')
+              ? 'assets/[name]-[hash][extname]' : 'map-lab-assets/[name]-[hash][extname]', manualChunks: { physics: ['@dimforge/rapier3d-compat'], three: ['three'] } },
           },
         },
       })
@@ -46,12 +74,12 @@ function mapPreview(): Plugin {
   }
 }
 export default defineConfig({
-  define:{'import.meta.env.VITE_ACTOR_STAMP':JSON.stringify(actors.digest('hex').slice(0,12))},
   base: './',
-  plugins: [qaCapture(), mapPreview()],
+  plugins: [qaCapture(), streamRapier(process.cwd()), fontAssets(), mapPreview()],
   server: { host: '127.0.0.1', port: 4187, strictPort: true },
   preview: { host: '127.0.0.1', port: 4187, strictPort: true },
   build: {
+    copyPublicDir: false,
     target: 'es2022',
     chunkSizeWarningLimit: 4600,
     rollupOptions: {

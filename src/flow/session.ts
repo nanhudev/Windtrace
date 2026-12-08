@@ -1,7 +1,6 @@
 import type { Run } from '../game/run'
-import { camps, closestCamp, totalFoes } from '../game/field'
 import type { Technique } from '../game/techniques'
-import { JourneyStore } from './persistence'
+import { JourneyStore, summarizeJourney } from './persistence'
 
 import { SettingsManager } from './settings'
 import { availableStorage, type BrowserStorage } from './storage'
@@ -62,10 +61,7 @@ export class Session {
 
   getSaveSummary() {
     if (this.game.mode === 'title') this.saves.refresh()
-    const save = this.saves.checkpoint
-    if (!save) return null
-    const region = camps[closestCamp(...save.position)].name
-    return { level: save.level, kills: save.defeated.length, total: totalFoes, region, completed: save.completed }
+    return summarizeJourney(this.saves.checkpoint)
   }
 
   newJourney(confirmed = false) {

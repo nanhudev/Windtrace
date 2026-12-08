@@ -186,10 +186,10 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
   background: radial-gradient(ellipse at 54% 45%, #111c172b 38%, #0b1512a6 100%),
     linear-gradient(90deg,#142018d9 0%,#15211993 42%,#1623193b 80%);
 }
-@supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
+@supports ((backdrop-filter: brightness(.72)) or (-webkit-backdrop-filter: brightness(.72))) {
   #ui:is(.mode-pause,.mode-insight,.mode-won,.mode-lost) .scrim {
-    -webkit-backdrop-filter: blur(12px) saturate(.78) brightness(.72);
-    backdrop-filter: blur(12px) saturate(.78) brightness(.72);
+    -webkit-backdrop-filter: saturate(.78) brightness(.72);
+    backdrop-filter: saturate(.78) brightness(.72);
     background: radial-gradient(ellipse at 53% 44%,transparent 43%,#08120d77 100%),
       linear-gradient(90deg,#15231b94 0%,#16211b52 43%,#10191516 78%);
   }

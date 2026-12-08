@@ -89,6 +89,12 @@ export class EnemyVisibility {
     }
     material.customProgramCacheKey = () => original.customProgramCacheKey() + '-view-coverage'
     cache.set(original, material)
+    const release = () => {
+      original.removeEventListener('dispose', release)
+      cache.delete(original)
+      material.dispose()
+    }
+    original.addEventListener('dispose', release)
     return material
   }
 }
