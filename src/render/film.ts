@@ -7,6 +7,7 @@ uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
 uniform float density, time, mono, vignette, quality, nearZ, farZ, impact;
 varying vec2 v;
+#include <tonemapping_pars_fragment>
 
 float luma(vec3 color) {
   return dot(color, vec3(.2126, .7152, .0722));
@@ -20,12 +21,12 @@ float hash(vec2 p, float seed) {
   q += dot(q, q.yzx + 19.19);
   return fract((q.x + q.y) * q.z);
 }
+float highlightWeight(vec3 color) {
+  return smoothstep(1.15, 2.8, luma(color));
+}
 vec3 highlight(vec2 uv) {
   vec3 color = texture2D(frame, uv).rgb;
-  return color * smoothstep(.78, 2.05, luma(color));
-}
-vec3 filmic(vec3 x) {
-  return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.);
+  return color * highlightWeight(color);
 }
 vec3 srgb(vec3 x) {
   return mix(12.92 * x, 1.055 * pow(max(x, 0.), vec3(1. / 2.4)) - .055, step(.0031308, x));
@@ -48,37 +49,32 @@ void main() {
       }
       color *= 1. - .38 * occlusion / 8.;
     }
-    vec2 spread = pixel * density * 5.;
+    vec2 spread = pixel * density * 4.;
     vec2 x = vec2(spread.x, 0.);
     vec2 y = vec2(0., spread.y);
     halo = .25 * (highlight(v + x) + highlight(v - x) + highlight(v + y) + highlight(v - y));
   }
 
+  // Subtract the source itself so halation spreads only onto darker neighbors.
+  vec3 spill = max(vec3(0.), halo - color * highlightWeight(color));
+  color += spill * vec3(.060, .046, .032);
   float light = luma(color);
-  float shadows = 1. - smoothstep(.07, .43, light);
-  float highlights = smoothstep(.26, 1.4, light);
-  vec3 graded = mix(vec3(light), color, mix(.88, 1.02, highlights));
-  graded *= vec3(1.) + shadows * vec3(-.08, .025, .11) + highlights * vec3(.11, .038, -.085);
-  graded += shadows * vec3(.0005, .0012, .0016);
-  float bleed = max(0., luma(halo) - light * .58);
-  graded += halo * .072 + bleed * vec3(.14, .041, .016);
+  float hot = smoothstep(1.18, 2.45, color.r) * smoothstep(.43, 1.18, color.r - color.b)
+    * smoothstep(.18, .55, color.g / max(.01, color.r));
+  vec3 desaturated = mix(vec3(light), color, hot * .94);
+  vec3 exposed = mix(color * 1.58, desaturated * 1.39, mono);
+  vec3 mapped = NeutralToneMapping(max(vec3(0.), exposed));
+  float printLight = luma(mapped);
+  float chroma = max(mapped.r, max(mapped.g, mapped.b)) - min(mapped.r, min(mapped.g, mapped.b));
+  mapped = mix(mapped, vec3(printLight), .10 * smoothstep(.13, .50, chroma) * (1. - mono));
+  mapped *= 1. + .12 * (1. - smoothstep(.02, .23, printLight));
+  vec3 display = srgb(mapped);
 
-  vec3 action = color + halo * .13;
-  float hot = smoothstep(1.18, 2.45, action.r) * smoothstep(.43, 1.18, action.r - action.b)
-    * smoothstep(.18, .55, action.g / max(.01, action.r));
-  float actionLight = luma(action);
-  float grey = .008 + pow(max(0., actionLight), 1.13) * 1.12;
-  vec3 bw = mix(vec3(.96, .985, 1.) * grey, vec3(1.82, .51, .055) * min(2.3, actionLight + .20), hot * .94);
-  float exposure = mix(1.045, 1.03, mono);
-  vec3 display = srgb(filmic(max(vec3(0.), mix(graded, bw, mono)) * exposure));
-
-  vec2 lens = (v * 2. - 1.) * vec2(.94, 1.08);
-  float edge = smoothstep(.53, 1.48, length(lens));
-  display *= 1. - edge * (vignette * .70 + mono * .10);
+  vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
+  float edge = smoothstep(.68, 1.46, length(lens));
+  display *= 1. - edge * (vignette * .48 + mono * .04);
   float frameNumber = mod(floor(time * 24.), 1024.);
-  float grain = hash(floor(gl_FragCoord.xy), frameNumber) - .5;
-  float midtone = luma(display);
-  display += grain * (mix(.004, .014, 4. * midtone * (1. - midtone)) + mono * .003);
+  display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) / 255.;
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
 `
