@@ -740,15 +740,6 @@ export class Run {
         )
         this.emit('cue', e.id)
       }
-      const warning =
-        e.state === 'windup'
-          ? e.warned
-            ? 1
-            : 0.15 + 0.3 * e.phase
-          : e.state === 'swing' && e.phase < 0.4
-            ? 1 - e.phase * 1.6
-            : 0
-      this.effects.warn(e.id, e.rig.tip, warning)
       if (e.pos.distanceToSquared(p.pos) < 32 ** 2)
         this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
       else this.effects.hideShadow(e.id)
@@ -770,6 +761,7 @@ export class Run {
         )
       )
         this.enemyContact(e)
+      this.effects.warn(e.id, e.pos, e.spec.h, e.rig.tip, e.secondsToCue)
       if (this.mode !== 'play') break
     }
     for (let j = this.enemies.length - 1; j >= 0; j--) {
