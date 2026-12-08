@@ -127,10 +127,11 @@ export function steelMaps(chips: readonly { at: number }[]) {
     let color = [190 + polish, 192 + polish, 191 + polish]
     color = tint(color, [89, 117, 111], engraving * 0.46)
     color = tint(color, [97, 63, 47], rust)
+    const finish = Math.max(.18, Math.min(.28,
+      .255 - .047 * honed - .009 * tip + .013 * spine + .025 * (brush - .5) + .021 * line))
     return {
       color, glow,
-      roughness: mix(0.316 - honed * 0.145 - tip * 0.035 + 0.046 * spine
-        + 0.06 * (brush - 0.5) + 0.04 * line + 0.11 * scratch, 0.65, rust),
+      roughness: mix(finish, 0.65, rust),
       metalness: 1 - rust,
       relief: brush * 0.094 + speckle * 0.027 - scratch * 0.18 - engraving * 0.19
         + line * 0.025 - rust * (0.08 + 0.46 * speckle),

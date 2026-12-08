@@ -87,7 +87,7 @@ async function verifyTrial() {
       if (!check.renderNext) return
       check.renderNext = false
       render.apply(this, args)
-      if (check.marker?.isSprite && check.hold !== 'parry') {
+      if (check.marker?.isMesh && check.hold !== 'parry') {
         const p = check.marker.position.clone().project(args[1])
         check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
       } else check.point = null
@@ -118,14 +118,14 @@ async function verifyTrial() {
       tick.call(this, dt)
       if (!this.practice || this.mode !== 'play') return
       const enemy = this.enemies[0]
-      const marker = enemy && this.scene.getObjectByName('attack-warning-' + enemy.id)
+      const marker = enemy && this.effects.signals.marker(enemy.id)
       if (check.next === 'charge' && marker?.visible && enemy.secondsToCue > 0) {
         check.chargeAt ??= this.elapsed
         if (this.elapsed - check.chargeAt >= 0.07)
           hold('charge', 'flash', marker, enemy.rig.tip)
       } else if (check.next === 'flash' && enemy?.flash && marker?.visible) {
         check.flashAt = this.elapsed
-        check.flashTexture = marker.material.map.name
+        check.flashTexture = marker.material.uniforms.mode.value
         check.cuesAtFlash = check.cues
         hold('flash', 'parry', marker, enemy.rig.tip)
       } else if (check.next === 'parry') {
@@ -138,6 +138,8 @@ async function verifyTrial() {
           check.cueDismissed = !marker?.visible
           // Set the target below the execution threshold while exercising the real input path.
           enemy.hp = 10
+          enemy.consumeFinish()
+          this.trialEnemy = null
           const p = this.physics.pos
           check.reachEnemy = this.spawn('roamer', p.x, p.z - 5.6)
           check.reachEnemy.enter('broken', 20)
@@ -184,7 +186,7 @@ async function verifyTrial() {
   const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
   const activeGuardToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
   assert.equal(details.guardWindow, 0.21)
-  assert.equal(details.flashTexture, 'White parry cross')
+  assert.equal(details.flashTexture, 1)
   assert.equal(details.cuesAtFlash, 1)
   assert.ok(flashToParryMs >= 220 && flashToParryMs <= 250, 'Unexpected flash-to-contact time: ' + flashToParryMs)
   assert.ok(activeGuardToParryMs > 150 && activeGuardToParryMs < 210, 'Unexpected timing inside the active parry interval: ' + activeGuardToParryMs)

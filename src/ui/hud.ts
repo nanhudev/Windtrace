@@ -2,10 +2,9 @@ import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps, journeyOrder } from '../game/field'
 import { duelRules } from '../game/duel'
-import { techniqueTune } from '../game/techniques'
 import type { Run } from '../game/run'
 import type { EnemyBars, Settings } from '../flow/settings'
-import { windSlashHelp } from './menu'
+import { countdownRing, setRing, WeaponHUD } from './weapon-hud'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
 
 const clamp01 = (value: number) => clamp(value, 0, 1)
@@ -35,7 +34,6 @@ export class HUD {
   private growth: HTMLElement
   private level: HTMLElement
   private pending: HTMLElement
-  private mastery: HTMLElement
   private trial: HTMLElement
   private posture: HTMLElement
   private breath: HTMLElement
@@ -46,14 +44,15 @@ export class HUD {
   private clock: HTMLElement
   private guidance: HTMLElement
   private direction: HTMLElement
-  private medallion: HTMLElement
   private heading = new Vector3()
   private zone: HTMLElement
   private zoneTitle: HTMLElement
   private zoneSubtitle: HTMLElement
   private hint: HTMLElement
   private prompt: HTMLElement
-  private seal: HTMLElement
+  private parryClock: HTMLElement
+  private parryRing: SVGCircleElement
+  private weapons: WeaponHUD
   private boss: HTMLElement
   private bossMeter = freshMeter(0)
   private enemies: EnemyHealth
@@ -66,21 +65,22 @@ export class HUD {
         <div class="duel-posture" aria-label="主角架势"><i></i></div>
         <div class="duel-breath"></div>
         <div class="growth"><i></i><small data-level></small></div>
-        <span class="learned-mark" title="${windSlashHelp}" aria-label="已领悟大斜斩" hidden>斩</span>
         <div class="insight-hint" hidden></div>
-        <div class="mastery-hint" hidden></div>
         <div class="trial-stats" hidden></div>
       </div>
       <div class="locale"><strong></strong><small><span data-count></span><time></time></small>
         <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
       </div>
-      <div class="zone" aria-live="polite"><i></i><strong></strong><em lang="en"></em><i></i></div>
+      <div class="zone" aria-live="polite" hidden><i></i><strong></strong><em lang="en"></em><i></i></div>
       <div class="boss-line" hidden><span>草原剑士</span><div class="life-line"><i></i><b></b></div><div class="duel-posture" aria-label="剑士架势"><i></i></div></div>
       <div class="enemy-meters"></div>
       <div class="duel-timing" aria-live="polite" hidden></div>
-      <div class="battle-hint"></div>
+      <div class="battle-hint">
+        <div class="parry-clock" aria-label="反击时机" hidden>${countdownRing}</div>
+        <div class="battle-copy"></div>
+      </div>
       <div class="view-prompt"></div>
-      <div class="wind-seal" aria-label="E 弹反斜斩" hidden><span>斩</span><small><kbd>E</kbd> 大斜斩</small></div>
+      <div class="weapon-hud" aria-label="风息武技"></div>
       <div class="lowlife"></div>`
     const element = (selector: string) => root.querySelector<HTMLElement>(selector)!
     this.life = element('.vital .life-line')
@@ -88,7 +88,6 @@ export class HUD {
     this.growth = element('.growth')
     this.level = element('[data-level]')
     this.pending = element('.insight-hint')
-    this.mastery = element('.mastery-hint')
     this.trial = element('.trial-stats')
     this.posture = element('.vital .duel-posture')
     this.breath = element('.duel-breath')
@@ -99,13 +98,14 @@ export class HUD {
     this.clock = element('.locale time')
     this.guidance = element('[data-waypoint]')
     this.direction = element('.wayfinder-arrow')
-    this.medallion = element('.learned-mark')
     this.zone = element('.zone')
     this.zoneTitle = element('.zone strong')
     this.zoneSubtitle = element('.zone em')
     this.hint = element('.battle-hint')
     this.prompt = element('.view-prompt')
-    this.seal = element('.wind-seal')
+    this.parryClock = element('.parry-clock')
+    this.parryRing = this.parryClock.querySelector('.countdown-fill')!
+    this.weapons = new WeaponHUD(element('.weapon-hud'))
     this.boss = element('.boss-line')
     this.enemies = new EnemyHealth(element('.enemy-meters'))
   }
@@ -114,6 +114,7 @@ export class HUD {
     this.lastRun = undefined
     this.enemies.reset()
     this.boss.hidden = true
+    this.zone.hidden = true
   }
 
   update(g: Run, camera: PerspectiveCamera, dt: number, entry: number, settings: Readonly<Settings>) {
@@ -162,8 +163,9 @@ export class HUD {
     this.bindings = previousView !== this.eyeView ? 2.2 : Math.max(0, this.bindings - dt)
     this.prompt.textContent = 'Tab / 中键  锁定    V  ' + (this.eyeView ? '第三人称' : '第一人称') + '    Esc  暂停'
     this.prompt.style.opacity = clamp01(this.bindings / .55).toFixed(2)
-    this.medallion.hidden = !g.learnedWindSlash
-    this.seal.hidden = !g.canWindSlash
+    this.weapons.update(g)
+    this.parryClock.hidden = !g.sword.canCounter
+    if (g.sword.canCounter) setRing(this.parryRing, g.sword.counterLeft / TUNE.combat.counterGrace, true)
     const message = g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 / E · 追击</span>' :
       g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · 反击</span>' +
       (g.canWindSlash ? '<span>E · 大斜斩</span>' : '') :
@@ -181,27 +183,18 @@ export class HUD {
               ' 防反 · 按住架刀' : ''
     if (this.hint.dataset.message !== message) {
       this.hint.dataset.message = message
-      this.hint.innerHTML = message
+      this.hint.querySelector('.battle-copy')!.innerHTML = message
       this.hint.classList.toggle('show', !!message)
     }
   }
 
   private markTechniques(g: Run) {
-    const pending = g.growth.pending, learned = g.growth.learned
+    const pending = g.growth.pending
     this.pending.hidden = g.practice || pending === 0
     if (!this.pending.hidden) {
       const message = (g.canChooseTechnique ? 'E 领悟' : '待领悟') + ' ' + pending + ' 次'
       if (this.pending.textContent !== message) this.pending.textContent = message
     }
-    const states: string[] = []
-    if (learned.has('resonance')) states.push('剑意 ' + g.swordIntent + ' / 2')
-    if (learned.has('stride')) states.push(g.strideReady ? '逐风就绪' :
-      '逐风 ' + g.strideMeters.toFixed(1) + ' / ' + techniqueTune.strideDistance + ' m')
-    const mastery = states.join('　')
-    this.mastery.hidden = !mastery
-    this.mastery.classList.toggle('ember', g.swordIntent === 2)
-    if (this.mastery.textContent !== mastery) this.mastery.textContent = mastery
-
     this.trial.hidden = !g.practice
     if (!this.trial.hidden) {
       const accuracy = g.trialAccuracy === null ? '—' : g.trialAccuracy + '%'
@@ -213,7 +206,7 @@ export class HUD {
 
   private markZone(g: Run, dt: number, entry: number) {
     if (entry < .92) {
-      this.zone.style.opacity = '0'
+      this.zone.hidden = true
       return
     }
     const name = g.practice ? g.trial.lesson.name : g.area
@@ -231,6 +224,7 @@ export class HUD {
     this.zoneTime = Math.max(0, this.zoneTime - dt)
     const fade = Math.min(clamp01((2.4 - this.zoneTime)/.32),
       clamp01((this.zoneTime - (g.practice ? 1.2 : 0))/.50))
+    this.zone.hidden = fade === 0
     this.zone.style.opacity = fade.toFixed(3)
   }
 

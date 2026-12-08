@@ -392,6 +392,8 @@ export class CombatSignals {
     return true
   }
 
+  get edgeVisible() { return this.edges.some(mesh => mesh.visible) }
+
   hideTactical() {
     this.lock.visible = false
     for (const mesh of this.edges) mesh.visible = false

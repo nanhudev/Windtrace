@@ -215,14 +215,14 @@ export class Enemy {
     }
     if (this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * 0.5)
       this.nextPhase = true
-    if (this.state !== 'broken' && this.state !== 'awaken' && !armor) {
+    if (!this.formal && this.state !== 'broken' && this.state !== 'awaken' && !armor) {
       this.attackLive = false
       this.enter('stagger', power > 5 ? 0.26 : 0.15)
     }
     return false
   }
   addPosture(amount: number, direction?: Vector3) {
-    if (this.hp <= 0 || this.state === 'broken') return false
+    if (this.formal || this.hp <= 0 || this.state === 'broken') return false
     this.postureHold = duelRules.postureRest
     this.posture = Math.min(1, this.posture + amount)
     return this.posture === 1 && this.break(direction, true)

@@ -7,10 +7,12 @@ import { report, screenshot } from '../core/capture'
 import { TUNE, deltaAngle } from '../core/config'
 import { turnCamera } from './replay-input'
 import { walkingRoute } from './replay-route'
+import { journeyOrder } from './field'
 let mode = '',
   done = false,
   clock = 0,
   guardAt = -1,
+  evadeAt = -1,
   strikeAt = -1,
   nextCut = 0
 let frames = 0,
@@ -40,7 +42,6 @@ const saved = new Set<string>(),
   lastPos = new Vector3(),
   aimDir = new Vector3(),
   probe = new Vector3()
-const order = [0, 1, 4, 3, 2, 5]
 let observed: Run | undefined
 const filmFocus = new Vector3(),
   filmView = new Vector3(),
@@ -179,7 +180,12 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
     if (name === 'cue' || name === 'crescent-cue') {
       guardAt = g.elapsed + TUNE.step
     }
+    if (name === 'danger-cue') {
+      const source = g.enemies.find(e => e.id === event.id)
+      if (source) evadeAt = g.elapsed + Math.max(0, source.secondsToImpact / g.worldRate - .07)
+    }
     if (name === 'parry') strikeAt = g.elapsed + 0.088
+    if (name === 'perfect-dodge') strikeAt = g.elapsed + 0.13
     if (name === 'kill')
       kills.push({ id: event.id, time: g.elapsed, area: g.area })
     if (name === 'sever') {
@@ -220,7 +226,7 @@ export function beforeTick(g: Run) {
   }
   const p = g.physics.pos,
     live = g.enemies.filter((e) => e.state !== 'dead')
-  const sector = order.find((c) => live.some((e) => e.camp === c))
+  const sector = journeyOrder.find((c) => live.some((e) => e.camp === c))
   const priority = live.filter(
     (e) => e.alert && (e.kind !== 'duelist' || sector === 5),
   )
@@ -286,6 +292,10 @@ export function beforeTick(g: Run) {
     'KeyW',
     dist > (g.sword.counterLeft > 0 ? 1.38 : 1.68) && Math.abs(dy) < 0.85,
   )
+  if (evadeAt >= 0 && g.elapsed >= evadeAt) {
+    press(g.dodgeCooldown <= TUNE.step ? 'ShiftLeft' : 'Space')
+    evadeAt = -1
+  }
   if (guardAt >= 0 && g.elapsed >= guardAt) {
     if (++guardSerial % 2) press('KeyQ')
     else tap(g, 2)
@@ -302,6 +312,8 @@ export function beforeTick(g: Run) {
       (e.state === 'windup' || e.state === 'swing') &&
       e.pos.distanceToSquared(p) < 20,
   )
+  if (!warning && g.hp <= 55 && g.defense.charges > 0 && g.defense.breathing === 0 &&
+      g.sword.stage < 0 && g.sword.stun === 0) press('KeyH')
   if (
     g.elapsed > nextCut &&
     dist < 2.35 &&
@@ -512,7 +524,7 @@ export function afterFrame(
     g.start(g.seed + 1)
     routeId = -1
     lastMove = nextCut = sideUntil = 0
-    guardAt = strikeAt = -1
+    guardAt = evadeAt = strikeAt = -1
     return
   }
   if (

@@ -7,7 +7,8 @@ import { EntryShot } from './render/entry-shot'
 import { foregroundFade } from './render/daylight'
 import { FirstPersonRig } from './render/first-person'
 import { EnemyVisibility } from './render/enemy-visibility'
-import { TUNE, clamp, deltaAngle } from './core/config'
+import { TUNE, clamp, damp, deltaAngle } from './core/config'
+import type { FlowState } from './flow/flow'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
 import { Sound } from './game/audio'
@@ -40,7 +41,9 @@ async function boot() {
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
+  let frozenFrame: FlowState | undefined
   const resize = () => {
+    frozenFrame = undefined
     film.resize(innerWidth, innerHeight)
     camera.resize(innerWidth, innerHeight)
     titleCam.aspect = innerWidth / innerHeight
@@ -60,13 +63,29 @@ async function boot() {
   const position = new T.Vector3(),
     heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5),
     openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
-  const titleView = (t: number) => {
+  let titleSpace = 0
+  const titleView = (t: number, dt = 0) => {
+    const state = game.flow.state
+    const settings = state.mode === 'title' && state.panel === 'settings'
+    titleSpace = damp(titleSpace, settings ? 1 : 0, 13, dt)
+    if (titleSpace < .001 && !settings) titleSpace = 0
+    const narrow = clamp((1.65 - titleCam.aspect) / .65, 0, 1)
+    const portrait = Math.max(0, 1 / titleCam.aspect - 1)
+    const portraitDistance = narrow * 2.8 + portrait * 5.1
+    const sideOffset = .292 + .013 * narrow + .04 * clamp(portrait / .6, 0, 1)
     titleCam.position.set(
-      1.59 + 0.14 * Math.sin(t * 0.12),
-      heroTitle.y + 1.45 + 0.035 * Math.sin(t * 0.3),
-      8.91 + 0.09 * Math.sin(t * 0.14),
+      1.59 + 0.14 * Math.sin(t * 0.12) + .31 * titleSpace,
+      heroTitle.y + 1.45 + 0.035 * Math.sin(t * 0.3) + .07 * titleSpace,
+      8.91 + 0.09 * Math.sin(t * 0.14) + (1.18 + portraitDistance) * titleSpace,
     )
-    titleCam.lookAt(heroTitle.x - 1.24, heroTitle.y + 1.21, heroTitle.z + 0.1)
+    titleCam.lookAt(heroTitle.x - 1.24 * (1 - titleSpace), heroTitle.y + 1.21, heroTitle.z + 0.1)
+    const lens = 48 + (camera.fov - TUNE.camera.fov) * .72 * titleSpace
+    const lensChanged = titleCam.fov !== lens
+    titleCam.fov = lens
+    if (titleSpace > 0)
+      titleCam.setViewOffset(innerWidth, innerHeight, -sideOffset * titleSpace * innerWidth, 0, innerWidth, innerHeight)
+    else if (titleCam.view?.enabled) titleCam.clearViewOffset()
+    else if (lensChanged) titleCam.updateProjectionMatrix()
   }
   titleView(0)
   game.flow.subscribe((state, previous) => {
@@ -109,6 +128,13 @@ async function boot() {
   document.getElementById('loading')!.hidden = true
   if (inspectTraveler) return
   film.renderer.setAnimationLoop((stamp) => {
+    const state = game.flow.state
+    const still = !qa && state.mode !== 'title' && state.mode !== 'play' && state.mode !== 'opening' &&
+      state.panel !== 'settings'
+    if (still && state === frozenFrame) {
+      prev = stamp
+      return
+    }
     if (!qa && game.mode !== 'play' && game.mode !== 'opening' && stamp - prev < 15) return
     const raw = (stamp - prev) / 1000
     prev = stamp
@@ -167,13 +193,7 @@ async function boot() {
       )
       effects.shadow(0, heroTitle, height(0, 5), 1.31)
       effects.update(0)
-      titleView(t)
-      const titleFov = game.flow.state.mode === 'title' && game.flow.state.panel === 'settings'
-        ? 48 + (camera.fov - TUNE.camera.fov) * 0.72 : 48
-      if (titleCam.fov !== titleFov) {
-        titleCam.fov = titleFov
-        titleCam.updateProjectionMatrix()
-      }
+      titleView(t, dt)
       sceneryTime = visualTime
       active = titleCam
       position.copy(heroTitle)
@@ -326,6 +346,7 @@ async function boot() {
       game.hero.poseHistory?.restore()
       for (const enemy of game.enemies) enemy.rig.poseHistory?.restore()
     }
+    frozenFrame = still ? state : undefined
     qa?.afterFrame(game, ui, film, raw, frames)
     if (qa?.complete()) film.renderer.setAnimationLoop(null)
   })

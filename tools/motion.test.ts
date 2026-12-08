@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { Mesh, Texture, Vector3, type Object3D } from 'three'
+import { buildTraveler } from '../src/actors/traveler-procedural'
+import { Mesh, Vector3, type Object3D } from 'three'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
 import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
@@ -77,12 +77,6 @@ test('interleaved blade and echo trails use their own physical sockets and expir
   assert.equal(geo.drawRange.count, 0)
 })
 
-function mountNodes() {
-  const file = readFileSync(new URL('../public/assets/traveler.glb', import.meta.url))
-  const jsonLength = file.readUInt32LE(12)
-  return JSON.parse(file.toString('utf8', 20, 20 + jsonLength)).nodes
-}
-
 function partVertices(root: Object3D, name: string) {
   const part = root.getObjectByName(name)
   assert.ok(part instanceof Mesh)
@@ -91,12 +85,10 @@ function partVertices(root: Object3D, name: string) {
 }
 
 test('procedural traveler blade and collar clear the fitted bore along the full axial slide', () => {
-  const mounts = mountNodes()
-  const node = (name: string) => mounts.find((n: { name: string }) => n.name === name)
-  const tip = node('BladeTip').translation
-  const texture = new Texture()
-  const maps = { base: texture, normal: texture, orm: texture }
-  const weapon = buildTravelerWeapon(tip[2], maps, maps)
+  const {scene}=buildTraveler()
+  const node=(name:string)=>scene.getObjectByName(name)!
+  const tip=node('BladeTip').position.toArray()
+  const weapon=buildTravelerWeapon(tip[2])
   const shell = partVertices(weapon.saya, 'SayaLiner')
   const rings = [...new Set(shell.map((p) => p.y))]
     .sort((a, b) => a - b)
@@ -114,11 +106,11 @@ test('procedural traveler blade and collar clear the fitted bore along the full 
     return [Math.cos(angle), Math.sin(angle)]
   })
   const apothem = Math.cos(Math.PI / sides)
-  assert.equal(node('Weapon').mesh, undefined)
-  assert.equal(node('Sheath').mesh, undefined)
-  assert.deepEqual(node('BladeBase').translation, [0, 0, 0.16])
+  assert.ok(!node('Weapon').getObjectByProperty('isMesh',true))
+  assert.ok(!node('Sheath').getObjectByProperty('isMesh',true))
+  assert.deepEqual(node('BladeBase').position.toArray(), [0, 0, 0.16])
   assert.deepEqual(tip, [0.064, 0, 1.7])
-  assert.deepEqual(node('Mouth').translation, [0, 0.104, 0])
+  assert.deepEqual(node('Mouth').position.toArray(), [0, 0.104, 0])
   const steel = [
     ...partVertices(weapon.katana, 'ChippedSteel'),
     ...partVertices(weapon.katana, 'CollarAndPommel').filter(p => p.z > 0),

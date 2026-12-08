@@ -199,6 +199,14 @@ export class Run {
   practice = false
   deathTime = 0
   get strideReady() { return this.strideMeters >= techniqueTune.strideDistance }
+
+  private get windStepCooldown() {
+    return TUNE.dodge.cooldown * (this.growth.learned.has('swallow') ? techniqueTune.dodgeCooldown : 1)
+  }
+
+  get windStepCharge() {
+    return clamp(1 - this.dodgeCooldown / this.windStepCooldown, 0, 1)
+  }
   get canChooseTechnique() {
     return this.mode === 'play' && !this.practice && this.growth.pending > 0 &&
       this.deathTime === 0 && this.ending === 0 && !this.canWindSlash &&
@@ -643,7 +651,7 @@ export class Run {
     ).normalize()
     this.dodgeTime = TUNE.dodge.duration
     const learned = this.growth.learned
-    this.dodgeCooldown = TUNE.dodge.cooldown * (learned.has('swallow') ? techniqueTune.dodgeCooldown : 1)
+    this.dodgeCooldown = this.windStepCooldown
     this.dodgeOrigin.copy(p.pos)
     this.dodgeFacing = p.facing
     this.dodgedPrecisely = false
@@ -659,7 +667,7 @@ export class Run {
     this.emit('wind-step')
   }
   private damage(e: Enemy, n: number, force: number, strike: Strike, execute: boolean) {
-    if (e.state === 'dead') return
+    if (e.state === 'dead' || (e === this.trialEnemy && this.trial.wait > 0)) return
     if (this.practice && e === this.trialEnemy) n = Math.min(n, e.hp - 1)
     const rearX = this.physics.pos.x - e.pos.x, rearZ = this.physics.pos.z - e.pos.z
     const behind = rearX * Math.sin(e.face) + rearZ * Math.cos(e.face) < -0.45

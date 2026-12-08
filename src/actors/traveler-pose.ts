@@ -5,6 +5,7 @@ import { WIND_SLASH_STAGE, clamp, damp } from '../core/config'
 import { Carry } from './carry'
 import type { Physics } from '../core/physics'
 import { Footwork } from './footwork'
+import { height } from '../world/terrain'
 import { TravelerFabric } from './fabric'
 import { solveLimb, worldRotation } from './limbs'
 import { Scabbard, sheathFocus } from './scabbard'
@@ -51,6 +52,8 @@ export class TravelerPose {
   private shoulders: [Vector3, Vector3]
   private previousPosition = v()
   private velocity = v()
+  private groundContact = v()
+  private groundNormal = v()
   private ready = false
 
   constructor(
@@ -82,6 +85,11 @@ export class TravelerPose {
 
   setFootGround(physics: Physics) {
     this.footwork.ground = physics
+    this.scabbard.setGround(at=>{
+      this.groundContact.copy(at)
+      return physics.footGround(this.groundContact,this.groundNormal,this.root.position.y)
+        ? this.groundContact.y : height(at.x,at.z)
+    })
   }
   get footContacts() {
     return this.footwork.contacts
@@ -232,8 +240,13 @@ export class TravelerPose {
     } else if (guard) {
       grip.set(-.078, 1.192 + .012 * Math.sin(this.time * 4), .375)
       angle = -1.48 + .61 * m.wrist.value
-      elevation = .29 - .66 * m.wrist.value
+      elevation = .36 - .66 * m.wrist.value
       bankAngle = .45
+    } else if(dash>.10) {
+      grip.set(-.35,.86-.13*dash,.17)
+      angle=-2.10
+      elevation=-.15
+      bankAngle=-2.28
     }
     direction.set(Math.sin(angle) * Math.cos(elevation), Math.sin(elevation), Math.cos(angle) * Math.cos(elevation))
     aim.setFromUnitVectors(forward, direction).multiply(rollQ.setFromAxisAngle(forward, bankAngle))
@@ -267,6 +280,13 @@ export class TravelerPose {
       n.Weapon.getWorldQuaternion(aim)
       worldRotation(n.HandL, aim, gripWeight)
     } else if (c.state === 'sheathed') {
+      if(dash>.05) {
+        n.Weapon.getWorldPosition(rear)
+        root.localToWorld(pole.set(-.75,.92,-.05))
+        solveLimb(n.ArmR,n.ForeR,n.HandR,rear,pole,dash*.86,root.scale.x)
+        n.Weapon.getWorldQuaternion(aim)
+        worldRotation(n.HandR,aim.multiply(rollQ.setFromAxisAngle(forward,Math.PI)),dash*.80)
+      }
       const touch = Math.max(0, Math.cos(this.time * .68) - .76) / .24 * (1 - .68 * run) * .72
       root.localToWorld(pole.set(.69, 1, -.10))
       solveLimb(n.ArmL, n.ForeL, n.HandL, this.scabbard.mouth, pole, touch * (1 - death), root.scale.x)

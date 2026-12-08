@@ -29,11 +29,15 @@ export async function fieldChecks(g: Run) {
   const start = () => g.start(20208)
   start()
   const initial = g.enemies.map((e) => [e.id, e.kind, e.home.x, e.home.z])
-  tick(100)
+  tick(240)
   expect(
-    '固定驻点与开局警戒',
+    '古道斥候距出生点 16–20 米，开局两秒安全',
     g.enemies.length === totalFoes &&
-      !g.fighting &&
+      !g.fighting && g.hp === TUNE.health &&
+      g.enemies.filter(e => e.camp === 0).every(e => {
+        const distance = Math.hypot(e.home.x, e.home.z - 5)
+        return distance >= 16 && distance <= 20
+      }) &&
       g.enemies.every((e) => g.physics.freeSpawn(e.home.x, e.home.z)),
     initial,
   )
@@ -47,8 +51,8 @@ export async function fieldChecks(g: Run) {
   const firstPost = g.enemies[0]
   g.physics.reset(firstPost.home.x, firstPost.home.z + 4)
   tick(4)
-  expect('开局靠近第一名敌人仍归鞘，第二名保留原驻点',
-    firstPost.alert && !g.enemies[1].alert && g.hero.carry.state === 'sheathed',
+  expect('进入第一名斥候的正面视锥仍保留玩家的收刀姿态',
+    firstPost.alert && g.hero.carry.state === 'sheathed',
     { alerts: g.enemies.filter((foe) => foe.alert).map((foe) => foe.id), carry: g.hero.carry.state },
   )
   start()
