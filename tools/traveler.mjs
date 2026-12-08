@@ -36,8 +36,17 @@ function oval(m,node,mat,rx,ry,rz,offset=[0,0,0]) {
     return [offset[0]+rx*r*Math.sin(a),offset[1]+ry*Math.cos(t),offset[2]+rz*r*Math.cos(a)]
   },false,true)
 }
-export function makeTraveler(katana,saya) {
-  const m=new Model(), cloth=m.material('Wayfarer Brocade','245451','linen',.82),
+export function makeTraveler(katana,saya,maps) {
+  const m=new Model()
+  const atlas={}
+  for(const [key,bytes] of Object.entries(maps)) {
+    const i=m.doc.images.length
+    m.doc.images.push({bufferView:m.buffer(bytes),mimeType:'image/png',name:'Wind brocade '+key})
+    m.doc.textures.push({sampler:0,source:i})
+    atlas[key]=i
+  }
+  m.tex.brocade=atlas
+  const cloth=m.material('Wayfarer Brocade','ffffff','brocade',1,1),
     lining=m.material('Mulberry lining','503340','linen',.90),
     hood=m.material('Twilight velvet','245151','linen',.91),
     seam=m.material('Dull gold binding','af8241','linen',.70,.22),
@@ -50,6 +59,9 @@ export function makeTraveler(katana,saya) {
     m.doc.materials[id].extensions={KHR_materials_sheen:{sheenColorFactor:[.36,.24,.15],sheenRoughnessFactor:.74}}
   }
   m.doc.extensionsUsed=['KHR_materials_sheen']
+  m.doc.materials[cloth].emissiveTexture={index:atlas.glow}
+  m.doc.materials[cloth].emissiveFactor=[.08,.054,.026]
+  m.doc.materials[cloth].normalTexture.scale=.55
   m.doc.materials[eye].emissiveFactor=[.30,.20,.085]
   const p=m.node('Pelvis',0,[0,.865,0]),sp=m.node('Spine',p,[0,.075,0]),
     ch=m.node('Chest',sp,[0,.12,0]), h=m.node('Head',ch,[0,.455,.008])

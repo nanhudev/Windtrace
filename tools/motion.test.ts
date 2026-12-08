@@ -120,11 +120,12 @@ test('exported traveler blade and collar clear the fitted 12-sided bore along th
     ...vertices('Weapon', 'Old brass').filter((p) => p.z > 0.18),
   ]
   const tip = model.nodes.find((n: { name: string }) => n.name === 'BladeTip')
-  assert.equal(tip.translation[2], 1.6)
+  const bladeLength = 0.129 + (1.6 - 0.129) * 0.79
+  assert.equal(tip.translation[2], bladeLength)
   let tightest = 0
   for (const v of steel)
     for (let step = 0; step <= 120; step++) {
-      const y = 0.104 + 0.129 - v.z + ((1.6 - 0.129 + 0.065) * step) / 120
+      const y = 0.104 + 0.129 - v.z + ((bladeLength - 0.129 + 0.065) * step) / 120
       if (y > rings.at(-1)!.y) continue
       assert.ok(y > rings[0].y)
       const j = rings.findIndex((p) => p.y >= y),

@@ -1,3 +1,4 @@
+import { brocadeMaps } from './brocade.mjs'
 import { makeTraveler, softenActor } from './traveler.mjs'
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
@@ -739,7 +740,7 @@ function humanoid(kind) {
   m.save('public/assets/' + kind + '.glb')
 }
 for (const k of ['roamer','guardian','duelist']) humanoid(k)
-makeTraveler(katana,saya)
+makeTraveler(katana,saya,await brocadeMaps())
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),
