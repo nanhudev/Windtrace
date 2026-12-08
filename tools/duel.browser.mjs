@@ -255,6 +255,43 @@ export async function verifyDuel(page, url) {
   await writeFile('QA/attack-warning-danger.png', Buffer.from(dangerFrame.split(',')[1], 'base64'))
 }
 
+export async function sampleCombatPerformance(page) {
+  await page.setViewportSize({ width: 768, height: 432 })
+  const result = await page.evaluate(() => new Promise(resolve => {
+    const check = window.warningCheck
+    check.next = 'done'
+    check.hold = ''
+    check.benchmark = true
+    for (const type of ['keydown', 'keyup']) {
+      document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
+    }
+    const canvas = document.querySelector('#game')
+    const gl = canvas.getContext('webgl2')
+    const info = gl?.getExtension('WEBGL_debug_renderer_info')
+    const intervals = []
+    let first, last
+    const sample = (time) => {
+      first ??= time
+      if (last !== undefined) intervals.push(time - last)
+      last = time
+      if (time - first < 3500 || (intervals.length < 8 && time - first < 12_000)) return requestAnimationFrame(sample)
+      check.benchmark = false
+      const sorted = intervals.sort((a, b) => a - b)
+      resolve({
+        frames: intervals.length, fps: intervals.length * 1000 / (time - first),
+        p95: sorted[Math.max(0, Math.ceil(sorted.length * .95) - 1)],
+        resolution: [canvas.width, canvas.height],
+        renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
+        f3: document.querySelector('#debug').textContent,
+      })
+    }
+    requestAnimationFrame(sample)
+  }))
+  console.log('Full-render trial performance', JSON.stringify(result))
+  assert.ok(result.frames > 0 && Number.isFinite(result.p95))
+  assert.match(result.f3, /FPS/)
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { browser, page } = await launch()
   const errors = []
