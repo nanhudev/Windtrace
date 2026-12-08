@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { turnCamera } from './replay-input'
 import { Run } from './run'
 import { TUNE } from '../core/config'
 import { upgrades, type Upgrade } from './upgrades'
@@ -254,10 +255,7 @@ export async function mechanics(g: Run) {
     yawStart = g.input.yaw
   g.input.keys.add('KeyD')
   for (let j = 0; j < 76; j++) {
-    if (j === 1)
-      g.input.canvas.dispatchEvent(
-        new MouseEvent('mousemove', { bubbles: true, movementX: 57 }),
-      )
+    if (j === 1) turnCamera(g.input,57)
     g.tick(TUNE.step)
   }
   g.input.keys.clear()

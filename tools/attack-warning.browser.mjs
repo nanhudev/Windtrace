@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { launch, url } from './browser.mjs'
 
-const { browser, page } = await launch()
+const { browser, page } = await launch(process.env.CI ? { width: 800, height: 500 } : undefined)
 page.setDefaultTimeout(45_000)
 
 const waitForStage = (stage) =>

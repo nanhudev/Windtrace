@@ -26,7 +26,7 @@ export async function loadActors() {
         library.set(
           k,
           await loader.loadAsync(
-            import.meta.env.BASE_URL + 'assets/' + k + '.glb',
+            import.meta.env.BASE_URL + 'assets/' + k + '.glb?v=' + import.meta.env.VITE_ACTOR_STAMP,
           ),
         ),
     ),
@@ -513,6 +513,7 @@ export class Rig {
     this.sampleBlade()
   }
   private sampleBlade(){
+    this.scabbard?.capture()
     const n=this.nodes
     this.prevBase.copy(this.base)
     this.prevTip.copy(this.tip)

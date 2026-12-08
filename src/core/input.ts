@@ -64,7 +64,7 @@ export class Input {
       this.dragged = true
       if (e.button === 0) this.strike++
       if (e.button === 2) this.guard = 1
-      if (!this.locked) this.grab()
+      if (!this.locked && e.button!==1) this.grab()
     })
     window.addEventListener('pointerup', () => (this.dragged = false))
     document.addEventListener('mousemove', (e) => {

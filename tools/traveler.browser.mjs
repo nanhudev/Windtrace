@@ -64,7 +64,7 @@ try{
   check('Automatic sheath starts exactly on the seven-second boundary',timer.state==='sheathing'&&Math.abs(timer.quiet-7)<1e-6,timer)
   log.sheath=await evaluate(()=>{
     const {g,step}=travelerReview,n=g.hero.nodes
-    let minBody=Infinity,axisError=0,dockLength=0,clearance=Infinity,worst=null
+    let minBody=Infinity,axisError=0,dockLength=0,clearance=Infinity,worst=null,handError=0,freeHand=0
     const p=g.hero.base.clone(),local=p.clone()
     const samples=[]
     for(let i=0;i<104;i++){
@@ -75,9 +75,11 @@ try{
           n.Chest.worldToLocal(local.copy(p))
           if(local.y>-.12 && local.y<.31){const d=Math.hypot(local.x/.165,local.z/.112);if(d<minBody){minBody=d;worst={phase:c.phase,t,p:local.toArray()}}}
         }
+        if(c.phase<.52)freeHand=Math.max(freeHand,n.HandR.getWorldPosition(p).distanceTo(n.Weapon.getWorldPosition(local)))
         if(c.phase>.52&&c.phase<.86){
           axisError=Math.max(axisError,Math.hypot(n.Weapon.position.x,n.Weapon.position.z))
           dockLength+=Number(n.Weapon.parent===n.Sheath)
+          handError=Math.max(handError,n.HandR.getWorldPosition(p).distanceTo(n.Weapon.getWorldPosition(local)))
           n.Sheath.worldToLocal(local.copy(g.hero.tip))
           clearance=Math.min(clearance,local.y-(-1.074))
         }
@@ -85,9 +87,33 @@ try{
       }
       step(1)
     }
-    return {minBody,worst,axisError,dockLength,clearance,samples,events:g.events.slice(-5),seated:g.hero.carry.state}
+    return {minBody,worst,axisError,dockLength,clearance,handError,freeHand,samples,events:g.events.slice(-5),seated:g.hero.carry.state}
   })
   check('Body clearance, single-axis insertion and seated guard',log.sheath.minBody>.99&&log.sheath.axisError<.0001&&log.sheath.dockLength>=28&&log.sheath.clearance>=0&&log.sheath.seated==='sheathed',log.sheath)
+  const cuts=await evaluate(()=>{
+    const {g,step}=travelerReview
+    g.start(817);step(2)
+    const n=g.hero.nodes
+    const marker=n.CapeOuter.geometry.attributes.position
+    const at=(array,index)=>[array[3*index],array[3*index+1],array[3*index+2]]
+    const hem=27*65+32
+    const take=()=>{g.hero.traveler.fabric.present();return at(marker.array,hem)}
+    const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]))
+    let peak=0,maxRotationStep=0
+    const q=n.Chest.quaternion.clone()
+    g.input.jump++
+    const start=g.physics.pos.y,silk=take()
+    let airSilk=0,landSilk=0,landed=false
+    for(let i=0;i<150;i++){
+      step(1);peak=Math.max(peak,g.physics.pos.y-start)
+      const diff=dist(silk,take())
+      if(!g.physics.grounded)airSilk=Math.max(airSilk,diff)
+      if(g.physics.land>.04){landed=true;landSilk=Math.max(landSilk,diff)}
+      maxRotationStep=Math.max(maxRotationStep,q.angleTo(n.Chest.quaternion));q.copy(n.Chest.quaternion)
+    }
+    return {peak,landed,airSilk,landSilk,maxRotationStep}
+  })
+  check('Jump and landing couple distinct cloth states to the body',cuts.peak>1&&cuts.landed&&cuts.airSilk>.05&&cuts.landSilk>.04&&cuts.maxRotationStep<.18,cuts)
   const cancels=[]
   for(const at of [.03,.22,.49,.64,.83,.94]){
     await reset();await page.keyboard.press('r');await advance(38)

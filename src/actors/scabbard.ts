@@ -1,21 +1,18 @@
 import { Matrix4, Object3D, Quaternion, Vector3 } from 'three'
-import { clamp, deltaAngle } from '../core/config'
+import { clamp } from '../core/config'
 import { Carry } from './carry'
 import { solveLimb } from './limbs'
 
 const v = () => new Vector3(),
   q = () => new Quaternion()
-const down = v().set(0, -1, 0),
-  axisY = v().set(0, 1, 0)
+const axisY = v().set(0, 1, 0)
 const bladeBasis = q().setFromAxisAngle(v().set(1, 0, 0), Math.PI / 2)
 const R = v(),
-  T = v(),
   W = v(),
   E = v(),
   P = v(),
   D = v(),
-  N = v(),
-  S = v()
+  N = v()
 const forward = v().set(0, 0, 1)
 const rotation = q(),
   inverse = q()
@@ -58,9 +55,25 @@ export class Scabbard {
   private pull = 0
   private axial = false
   private lastPhase = 0
+  private latestPos=v()
+  private latestRot=q()
+  private sampled=false
+  capture(){
+    this.localPose(this.n.Weapon,this.latestPos,this.latestRot)
+    this.sampled=true
+  }
   private chestSpace=new Matrix4()
   private chestRotation=q()
   private torsoRay=v()
+  private armOrigin=v()
+  private limitGrip(p:Vector3) {
+    if(!this.n.TsukaRear)return
+    this.n.ArmR.getWorldPosition(this.armOrigin)
+    this.root.worldToLocal(this.armOrigin)
+    const max=(this.n.ForeR.position.length()+this.n.HandR.position.length())*.984
+    this.torsoRay.subVectors(p,this.armOrigin).clampLength(0,max)
+    p.copy(this.armOrigin).add(this.torsoRay)
+  }
   private keepOutside(p:Vector3,o:Quaternion) {
     if(!this.n.TsukaRear) return
     const chest=this.n.Chest
@@ -114,7 +127,7 @@ export class Scabbard {
     sheath.position.set(
       0.246 + 0.264 * value,
       0.082 + 0.085 * value,
-      0.012 - 0.625 * value,
+      0.012 - 0.675 * value,
     )
     R.set(
       -0.13 - 0.224 * value,
@@ -150,6 +163,7 @@ export class Scabbard {
   private free(p: Vector3, o: Quaternion) {
     const w = this.n.Weapon
     if (w.parent !== this.root) this.root.add(w)
+    this.limitGrip(p)
     this.keepOutside(p,o)
     w.position.copy(p)
     w.quaternion.copy(o)
@@ -158,7 +172,9 @@ export class Scabbard {
     const { Weapon: w, HandR: hand, Sheath: s } = this.n
     if (carry.serial !== this.previous) {
       this.previous = carry.serial
-      this.localPose(w, this.fromPos, this.fromRot)
+      if(this.sampled){
+        this.fromPos.copy(this.latestPos);this.fromRot.copy(this.latestRot)
+      } else this.localPose(w,this.fromPos,this.fromRot)
       this.fromSlide = this.sliding
       this.fromPull = this.pull
       this.axial = w.parent === s
@@ -220,13 +236,18 @@ export class Scabbard {
       this.reachWeight = Math.sin(Math.PI * Math.min(1,phase*1.06))
     } else {
       const seek = carry.flourish ? 0.22 : 0
-      if (phase < 0.52) {
+      if(this.axial){
+        // Reversing a manual draw before the tip has cleared the mouth stays in its bore.
+        const insert=ease(phase/.86)
+        this.setPull(this.fromPull*(1-insert))
+        this.dock(this.fromSlide*(1-insert))
+      } else if (phase < 0.52) {
         const u = ease((phase - seek) / (0.52 - seek))
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.alignment()
         this.outPos.lerpVectors(this.fromPos, this.alignedPos, u)
         this.outPos.x -= 0.34 * Math.sin(Math.PI * u)
-        this.outPos.z += 0.54 * Math.sin(Math.PI * u)
+        this.outPos.z += 0.31 * Math.sin(Math.PI * u)
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
         this.bladeTurn(this.fromRot,this.alignedRot,u)
         if (phase < seek) {

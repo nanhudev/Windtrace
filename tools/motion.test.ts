@@ -146,3 +146,20 @@ test('exported traveler blade and collar clear the fitted 12-sided bore along th
     }
   assert.ok(tightest < 1, 'Blade crosses bore by a factor of ' + tightest)
 })
+
+test('a new socket curves the preceding ribbon without moving its endpoints', () => {
+  const ribbon = new BladeTrails()
+  const point = (x:number,y:number) => {
+    ribbon.add(new Vector3(x,y,0),new Vector3(x,y,1),5,4)
+    ribbon.update(1/120)
+  }
+  point(0,0)
+  point(1,0)
+  const count = ribbon.mesh.geometry.drawRange.count
+  point(1.2, .8)
+  const pos = ribbon.mesh.geometry.getAttribute('position')
+  const ys = Array.from({length:count},(_,i)=>pos.getY(i))
+  assert.ok(Math.min(...ys)<-.005)
+  assert.ok(Math.abs(pos.getX(count-1)-1)<1e-6)
+  assert.ok(Math.abs(pos.getY(count-1))<1e-6)
+})

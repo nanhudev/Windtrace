@@ -114,7 +114,7 @@ footer {
 .card p,
 .pick {
   font-family:
-    'Avenir Next', 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+    'Avenir Next', 'PingFang SC', 'Microsoft YaHei', Arial, 'Windtrace Han', sans-serif;
 }
 .brand b {
   font-size: 13px;
@@ -390,7 +390,7 @@ kbd {
   color: #ebd29e;
   font:
     26px Georgia,
-    serif;
+    'Windtrace Han', serif;
   margin-top: 5px;
 }
 #hud {
@@ -430,7 +430,7 @@ kbd {
 .hp-name b {
   font:
     14px Georgia,
-    serif;
+    'Windtrace Han', serif;
 }
 .hp-name em {
   opacity: 0.7;
@@ -528,7 +528,7 @@ kbd {
   white-space: pre;
   font:
     11px/1.55 ui-monospace,
-    monospace;
+    'Windtrace Han', monospace;
 }
 #loading {
   position: fixed;
