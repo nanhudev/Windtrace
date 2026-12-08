@@ -62,7 +62,12 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
       s.vertexShader
     s.vertexShader = s.vertexShader.replace(
       '#include <project_vertex>',
-      '#include <project_vertex>\nfieldPos=(modelMatrix*vec4(transformed,1.)).xyz;' +
+      `#include <project_vertex>
+      vec4 fieldVertex = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        fieldVertex = instanceMatrix * fieldVertex;
+      #endif
+      fieldPos = (modelMatrix * fieldVertex).xyz;` +
         (style === 'grass' ? 'grassTip=bend;' : ''),
     )
     s.fragmentShader =
@@ -89,8 +94,11 @@ float cloudLight(vec2 p) {
     const accent =
       style === 'grass'
         ? `
-      float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.),3.);
-      outgoingLight += vec3(.36,.245,.066) * grassTip * back * sunAtPoint;`
+      #if NUM_DIR_LIGHTS > 0
+        float leafSun = clamp(directLight.color.r / max(.01, directionalLights[0].color.r), 0., 1.);
+        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 2.2);
+        outgoingLight += diffuseColor.rgb * vec3(.82,.58,.23) * grassTip * back * sunAtPoint * leafSun;
+      #endif`
         : style === 'actor'
           ? `
       vec3 keyView=normalize(mat3(viewMatrix)*sunAxis);
@@ -102,15 +110,15 @@ float cloudLight(vec2 p) {
       '#include <opaque_fragment>',
       accent +
         `
-      float rayLength=max(0.,distance(cameraPosition,fieldPos)-16.);
+      float rayLength=max(0.,distance(cameraPosition,fieldPos)-22.);
       float meanHeight=max(0.,(fieldPos.y+cameraPosition.y)*.5);
       float low=exp(-meanHeight*.13);
-      float fogAmount=1.-exp(-rayLength*(.0031+.0047*low));
-      vec3 air=mix(vec3(.285,.46,.55), vec3(.57,.55,.422), low);
+      float fogAmount=1.-exp(-rayLength*(.0026+.0042*low));
+      vec3 air=mix(vec3(.19,.31,.385), vec3(.35,.378,.30), low);
       outgoingLight=mix(outgoingLight,air,min(.83,fogAmount));
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'meadow-afternoon-2-' + style
+  mat.customProgramCacheKey = () => 'meadow-afternoon-3-' + style
   mat.needsUpdate = true
 }

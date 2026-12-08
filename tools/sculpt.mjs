@@ -129,6 +129,7 @@ export function quat(x, y, z) {
   ]
 }
 function linear(hex) {
+  hex = hex.replace(/^#/, '')
   return [0, 2, 4].map((i) => {
     const c = parseInt(hex.slice(i, i + 2), 16) / 255
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -157,6 +158,7 @@ export class Model {
     this.size = 0
     this.tex = {}
     this.geo = new Map()
+    this.meshInstances = []
     this.node('Root')
   }
   node(name, parent = -1, t = [0, 0, 0]) {
@@ -164,6 +166,11 @@ export class Model {
     this.doc.nodes.push({ name, translation: t, children: [] })
     if (parent >= 0) this.doc.nodes[parent].children.push(i)
     return i
+  }
+  meshInstance(name, parent, source, translation) {
+    const node = this.node(name, parent, translation)
+    this.meshInstances.push([node, source])
+    return node
   }
   buffer(bytes) {
     const id = this.doc.bufferViews.length
@@ -198,9 +205,9 @@ export class Model {
     this.doc.accessors.push(a)
     return this.doc.accessors.length - 1
   }
-  material(name, hex, kind = 'linen', rough = 0.88, metal = 0) {
+  material(name, hex, kind = 'linen', rough = 0.88, metal = 0, textures) {
     if (!this.tex[kind]) {
-      const ims = maps(kind)
+      const ims = textures ?? maps(kind)
       this.tex[kind] = {}
       for (const [k, bytes] of Object.entries(ims)) {
         const i = this.doc.images.length
@@ -230,7 +237,7 @@ export class Model {
     })
     return id
   }
-  tri(node, mat, a, b, c, brightness = 1) {
+  tri(node, mat, a, b, c, brightness = 1, uv) {
     const key = node + '/' + mat
     if (!this.geo.has(key))
       this.geo.set(key, { node, mat, p: [], n: [], uv: [], col: [] })
@@ -245,11 +252,12 @@ export class Model {
       len = Math.hypot(...normal)
     if (len < 1e-8) return
     normal = normal.map((v) => v / len)
-    for (const v of [a, b, c]) {
+    for (const [i, v] of [a, b, c].entries()) {
       g.p.push(...v)
       g.n.push(...normal)
       const axis = normal.map(Math.abs)
-      if (axis[1] > axis[0] && axis[1] > axis[2])
+      if (uv) g.uv.push(...uv[i])
+      else if (axis[1] > axis[0] && axis[1] > axis[2])
         g.uv.push(v[0] * 1.5, v[2] * 1.5)
       else if (axis[0] > axis[2]) g.uv.push(v[2] * 1.5, v[1] * 1.5)
       else g.uv.push(v[0] * 1.5, v[1] * 1.5)
@@ -330,6 +338,7 @@ export class Model {
       this.doc.nodes[n].mesh = this.doc.meshes.length
       this.doc.meshes.push({ name: this.doc.nodes[n].name, primitives })
     }
+    for (const [node, source] of this.meshInstances) this.doc.nodes[node].mesh = this.doc.nodes[source].mesh
     for (const n of this.doc.nodes) if (!n.children.length) delete n.children
     if (!this.doc.animations.length) delete this.doc.animations
     this.doc.buffers[0].byteLength = this.size

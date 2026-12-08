@@ -46,7 +46,7 @@ void main() {
         float dz = z - depth(v + offset);
         occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
       }
-      color *= 1. - .30 * occlusion / 8.;
+      color *= 1. - .38 * occlusion / 8.;
     }
     vec2 spread = pixel * density * 5.;
     vec2 x = vec2(spread.x, 0.);
@@ -59,9 +59,9 @@ void main() {
   float highlights = smoothstep(.26, 1.4, light);
   vec3 graded = mix(vec3(light), color, mix(.88, 1.02, highlights));
   graded *= vec3(1.) + shadows * vec3(-.08, .025, .11) + highlights * vec3(.11, .038, -.085);
-  graded += shadows * vec3(.001, .0028, .004);
+  graded += shadows * vec3(.0005, .0012, .0016);
   float bleed = max(0., luma(halo) - light * .58);
-  graded += halo * .10 + bleed * vec3(.22, .063, .024);
+  graded += halo * .072 + bleed * vec3(.14, .041, .016);
 
   vec3 action = color + halo * .13;
   float hot = smoothstep(1.18, 2.45, action.r) * smoothstep(.43, 1.18, action.r - action.b)
@@ -69,7 +69,7 @@ void main() {
   float actionLight = luma(action);
   float grey = .008 + pow(max(0., actionLight), 1.13) * 1.12;
   vec3 bw = mix(vec3(.96, .985, 1.) * grey, vec3(1.82, .51, .055) * min(2.3, actionLight + .20), hot * .94);
-  float exposure = mix(1.16, 1.03, mono);
+  float exposure = mix(1.045, 1.03, mono);
   vec3 display = srgb(filmic(max(vec3(0.), mix(graded, bw, mono)) * exposure));
 
   vec2 lens = (v * 2. - 1.) * vec2(.94, 1.08);
