@@ -28,6 +28,11 @@ const jointNames = [
   'HandR', 'HandL', 'ThighR', 'ThighL', 'ShinR', 'ShinL', 'FootR', 'FootL',
 ]
 
+const sides = [
+  { sign: -1, arm: 'ArmR', fore: 'ForeR', thigh: 'ThighR', shin: 'ShinR' },
+  { sign: 1, arm: 'ArmL', fore: 'ForeL', thigh: 'ThighL', shin: 'ShinL' },
+] as const
+
 export class TravelerPose {
   readonly fabric: TravelerFabric
   private footwork: Footwork
@@ -46,6 +51,7 @@ export class TravelerPose {
   private height = .865
   private rightWeight = 0
   private leftWeight = 0
+  private readonly stroke = { a: 0, elevation: 0, roll: 0 }
   private desiredGrip = v()
   private desiredAim = q()
   private shoulders: [Vector3, Vector3]
@@ -170,22 +176,26 @@ export class TravelerPose {
     this.speedBefore = speed
     this.brake = damp(this.brake, grounded ? clamp(-accel / 68, 0, 1) : 0, 18, dt)
     this.launch = damp(this.launch, grounded ? clamp(accel / 66, 0, 1) : 0, 18, dt)
-    const breath = Math.sin(this.time * 2.35)
+    // Keep the planted legs quiet. Breathing belongs in the ribcage, with the
+    // hood counter-rotating slightly so the gaze remains level.
+    const breath = Math.sin(this.time * 1.76)
+    const quiet = (1 - stance) * (1 - run) * (1 - dash) * (1 - air) * (1 - death)
+    const chestLift = .007 * breath * quiet
     const nextY = .865 - .085 * stance - .058 * run - .095 * load - .075 * landPulse
       - .41 * death - .04 * brace - .21 * dash - .064 * this.brake
-      + .008 * breath * (1 - run) + .021 * Math.abs(stride) * gait
+      + .0015 * breath * quiet + .021 * Math.abs(stride) * gait
     this.height = damp(this.height, nextY, grounded ? 26 : 16, dt)
     const bank = this.balance * run
     n.Pelvis.position.set(.028 * stride * gait + .039 * hip - .046 * bank, this.height,
       .046 * this.launch + .046 * load + .19 * fall - .059 * this.brake)
     this.add('Pelvis', .067 * run + .12 * this.launch - .11 * this.brake - .10 * landPulse,
       hip - .18 * stance - .25 * dash, -.13 * bank + .1 * fall)
-    this.add('Spine', .094 * run + lean + .085 * brace + .31 * death + .21 * dash,
+    this.add('Spine', .094 * run - .020 * quiet + lean + .085 * brace + .31 * death + .21 * dash,
       .43 * shoulder + .08 * stance, -.10 * bank - .14 * dash)
-    this.add('Chest', .051 * stance + .13 * load + .67 * fall - .24 * hurt + pitchKick
+    this.add('Chest', chestLift + .051 * stance + .13 * load + .67 * fall - .24 * hurt + pitchKick
       + .13 * dash + .074 * settle, .57 * shoulder + .18 * stance + .51 * guiding - .19 * brace,
       .105 * shoulder + rollKick - .05 * bank)
-    this.add('Head', -.13 * run - .08 * load + .32 * fall - .21 * dash,
+    this.add('Head', .014 * quiet - chestLift - .13 * run - .08 * load + .32 * fall - .21 * dash,
       -.36 * (hip + shoulder) + .07 * brace, .062 * this.balance - .26 * rollKick)
     n.ClavR.position.copy(this.shoulders[0])
     n.ClavL.position.copy(this.shoulders[1])
@@ -196,16 +206,16 @@ export class TravelerPose {
     this.add('ClavR', 0, -.14 * shoulder - .13 * brace, -.1 * load)
     this.add('ClavL', 0, .13 * shoulder + .15 * brace, .08 * load)
 
-    for (const [side, sign] of [['R', -1], ['L', 1]] as const) {
+    for (const { sign, arm, fore, thigh, shin } of sides) {
       const forwardKnee = sign < 0
       const armSwing = (1 - stance) * .21 * stride * sign * gait
-      this.add('Arm' + side, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
-        0, sign * (.13 + .07 * run + .15 * dash))
-      this.add('Fore' + side, -.23 - .30 * run + .11 * stride * sign * gait, 0, 0)
-      this.add('Thigh' + side, air * (forwardKnee ? -.81 : .30)
+      this.add(arm, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
+        0, sign * (.13 - .055 * quiet + .07 * run + .15 * dash))
+      this.add(fore, -.23 - .30 * run + .11 * stride * sign * gait, 0, 0)
+      this.add(thigh, air * (forwardKnee ? -.81 : .30)
         - death * (forwardKnee ? 1.25 : .86) + dash * (forwardKnee ? -1.02 : .38),
         0, sign * (.06 + .13 * dash))
-      this.add('Shin' + side, air * (forwardKnee ? 1.10 : .57)
+      this.add(shin, air * (forwardKnee ? 1.10 : .57)
         + death * (forwardKnee ? 1.99 : 1.71) + dash * (forwardKnee ? 1.52 : .46), 0, 0)
     }
 
@@ -228,7 +238,7 @@ export class TravelerPose {
     grip.set(-.23, .988 - .11 * dash - .2 * fall, .31)
     if (attacking) {
       const u = strikeTravel(stage, phase - .020 / strikeDuration(stage))
-      const stroke = strikePose(stage, u)
+      const stroke = strikePose(stage, u, this.stroke)
       angle = stroke.a + m.wrist.value
       elevation = stroke.elevation + .29 * m.wrist.value
       bankAngle = stroke.roll

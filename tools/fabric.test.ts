@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Bone, BufferAttribute, Matrix4, Mesh, Object3D, SkinnedMesh, Vector3 } from 'three'
+import { Bone, Matrix4, Mesh, Object3D, ShaderLib, SkinnedMesh, Triangle, Vector3, type BufferAttribute } from 'three'
+import { behind, faces } from './traveler-qa-clearance'
 import { buildTraveler } from '../src/actors/traveler-procedural'
 import { TravelerBatch } from '../src/actors/traveler-batch'
 import { TravelerFabric } from '../src/actors/fabric'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
+import { Rig, loadActors } from '../src/actors/rig'
+import { FirstPersonRig } from '../src/render/first-person'
 
 function makeRig() {
   const { scene } = buildTraveler()
@@ -52,88 +55,93 @@ test('the body is one closed, consistently wound surface with normalized GPU ski
   assert.ok(blended > 600, 'the joints are blended across many mesh vertices')
 })
 
-test('the body and drapery render as SkinnedMeshes alongside the existing weapon packets', t => {
-  const { scene } = makeRig()
-  const batch = new TravelerBatch(scene,scene)
-  const meshes = batch.display.children as Mesh[]
-  const triangles = meshes.reduce((total,mesh) => total + mesh.geometry.index!.count/3,0)
-  assert.deepEqual(meshes.filter(mesh => mesh instanceof SkinnedMesh).map(mesh => mesh.name).sort(),
-    ['CapeOuter','ScarfSilk','TravelerBody'])
-  assert.ok(meshes.length <= 6 && triangles <= 18000)
-  t.diagnostic(meshes.length+' draws, '+triangles+' triangles')
+test('four static GPU packets preserve the presented body, drapery and weapon poses', t => {
+  const { scene, nodes } = makeRig()
+  const batch = new TravelerBatch(scene, scene)
+  const meshes = batch.display.children as SkinnedMesh[]
+  const triangles = meshes.reduce((total, mesh) => total + mesh.geometry.index!.count / 3, 0)
+  assert.equal(meshes.length, 4)
+  assert.ok(meshes.every(mesh => mesh.isSkinnedMesh && mesh.layers.isEnabled(0)))
+  assert.ok(triangles <= 18000)
+  const cape = nodes.CapeOuter as SkinnedMesh, scarf = nodes.ScarfSilk as SkinnedMesh
+  const drapery = meshes.find(mesh => mesh.name === 'TravelerDrapery')!
+  const blade = nodes.ChippedSteel as Mesh
+  const steel = meshes.find(mesh => mesh.material === blade.material)!
+  const fittings = meshes.find(mesh => mesh.material === (nodes.SayaShell as Mesh).material)!
+  const geometryVersions = meshes.map(mesh => (mesh.geometry.attributes.position as BufferAttribute).version)
+  const original = new Vector3(), presented = new Vector3()
+  function compareSurface(source: Mesh, packet: SkinnedMesh, offset: number) {
+    const count = source.geometry.getAttribute('position').count
+    for (let i = 0; i < count; i++) {
+      source.getVertexPosition(i, original).applyMatrix4(source.matrixWorld)
+      packet.getVertexPosition(offset + i, presented).applyMatrix4(packet.matrixWorld)
+      assert.ok(original.distanceTo(presented) < 1e-5, source.name + ' GPU bind mismatch')
+    }
+    return offset + count
+  }
+  const cloth = new TravelerFabric(nodes)
+  scene.position.set(3, 2, -8)
+  scene.rotation.y = -.7
+  scene.scale.setScalar(1.04)
+  nodes.Chest.rotation.y = .51
+  nodes.ForeR.rotation.x = -.74
+  nodes.Sheath.rotation.z = -.34
+  nodes.Weapon.rotation.y = 1.13
+  cloth.update(1 / 60, 8, .7, -1, .3, -.5, .2, 3, -8)
+  cloth.present()
+  batch.sync()
+  scene.updateMatrixWorld(true)
+  compareSurface(scarf, drapery, compareSurface(cape, drapery, 0))
+  compareSurface(blade, steel, 0)
+  let offset = 0
+  for (const source of Object.values(nodes)) {
+    if (source instanceof Mesh && source.material === fittings.material)
+      offset = compareSurface(source, fittings, offset)
+  }
+  assert.equal(offset, fittings.geometry.attributes.position.count)
+  assert.deepEqual(meshes.map(mesh => (mesh.geometry.attributes.position as BufferAttribute).version), geometryVersions)
+  blade.visible = false
+  batch.sync()
+  assert.equal(steel.visible, false)
+  assert.equal(fittings.visible, true)
+  t.diagnostic(meshes.length + ' draws, ' + triangles + ' triangles')
   batch.dispose()
+  cloth.dispose()
 })
 
-type Face = { points: Vector3[]; minX: number; maxX: number; minY: number; maxY: number }
-const cell = (v: number) => Math.floor(v / .12)
-const at = (x: number, y: number) => x * 1024 + y
-
-function faces(mesh: Mesh, frame: Matrix4) {
-  mesh.updateMatrixWorld(true)
-  const matrix = new Matrix4().multiplyMatrices(frame,mesh.matrixWorld)
-  const index = mesh.geometry.index!
-  const positions = mesh.geometry.attributes.position as BufferAttribute
-  const vertices = Array.from({ length: positions.count }, (_,i) => mesh.getVertexPosition(i,new Vector3()).applyMatrix4(matrix))
-  const result: Face[] = []
-  for (let i = 0; i < index.count; i += 3) {
-    const a = vertices[index.getX(i)], b = vertices[index.getX(i+1)], c = vertices[index.getX(i+2)]
-    result.push({ points:[a,b,c], minX:Math.min(a.x,b.x,c.x), maxX:Math.max(a.x,b.x,c.x),
-      minY:Math.min(a.y,b.y,c.y), maxY:Math.max(a.y,b.y,c.y) })
+test('first-person draws only the sleeves and armed weapon with posed daylight', async () => {
+  await loadActors()
+  const hero = new Rig('traveler')
+  const view = new FirstPersonRig(hero)
+  const body = hero.nodes.TravelerBody as SkinnedMesh
+  const skinMaterial = Array.isArray(body.material) ? body.material[0] : body.material
+  assert.match(skinMaterial.customProgramCacheKey(), /meadow-cinema-actor/)
+  const shader = { ...ShaderLib.physical, uniforms: { ...ShaderLib.physical.uniforms } }
+  skinMaterial.onBeforeCompile(shader as never, {} as never)
+  const offset = shader.vertexShader.indexOf('#include <skinning_vertex>')
+  assert.ok(offset >= 0 && offset < shader.vertexShader.indexOf('vec4 fieldVertex = vec4(transformed'))
+  const normal = shader.vertexShader.indexOf('#include <skinnormal_vertex>')
+  assert.ok(normal >= 0 && normal < shader.vertexShader.indexOf('#include <normal_vertex>'))
+  hero.root.visible = false
+  view.update(true)
+  const packets = view.root.getObjectByName('TravelerDrawPackets')!.children as SkinnedMesh[]
+  const visible = () => packets.filter(mesh => mesh.visible).map(mesh => mesh.name)
+  assert.deepEqual(visible(), ['TravelerViewSleeves'])
+  hero.carry.draw('manual')
+  hero.carry.advance(1)
+  view.update(true)
+  assert.equal(visible().length, 3)
+  const sleeves = packets.find(mesh => mesh.name === 'TravelerViewSleeves')!
+  assert.ok(sleeves.geometry.index!.count > 0)
+  assert.ok(sleeves.geometry.index!.count < body.geometry.index!.count)
+  for (let i = 0; i < sleeves.geometry.index!.count; i++) {
+    const vertex = sleeves.geometry.index!.getX(i)
+    assert.ok(sleeves.geometry.attributes.sleeve.getX(vertex) > .52)
   }
-  return result
-}
-
-function behind(cloth: Face[], foreground: Face[], eitherSide = false) {
-  const grid = new Map<number, Face[]>()
-  for (const face of foreground) for (let x = cell(face.minX); x <= cell(face.maxX); x++)
-    for (let y = cell(face.minY); y <= cell(face.maxY); y++) {
-      const key = at(x,y), bin = grid.get(key)
-      if (bin) bin.push(face)
-      else grid.set(key,[face])
-    }
-  let gap = Infinity, overlaps = 0
-  for (const flap of cloth) {
-    const seen = new Set<Face>()
-    for (let x = cell(flap.minX); x <= cell(flap.maxX); x++) for (let y = cell(flap.minY); y <= cell(flap.maxY); y++) {
-      for (const part of grid.get(at(x,y)) ?? []) {
-        if (seen.has(part)) continue
-        seen.add(part)
-        if (flap.minX > part.maxX || flap.maxX < part.minX || flap.minY > part.maxY || flap.maxY < part.minY) continue
-        const [a,b,c] = part.points
-        const ux = b.x-a.x, uy = b.y-a.y, vx = c.x-a.x, vy = c.y-a.y
-        const determinant = ux*vy-uy*vx
-        if (Math.abs(determinant) < 1e-9) continue
-        // Clip a cloth triangle to the projected silhouette of the other
-        // triangle. The smallest separation is at one of the polygon corners.
-        let polygon = flap.points
-        for (let i = 0; i < 3 && polygon.length; i++) {
-          const first = part.points[i], last = part.points[(i+1)%3]
-          const side = (p: Vector3) => Math.sign(determinant) * ((last.x-first.x)*(p.y-first.y)-(last.y-first.y)*(p.x-first.x))
-          const clipped: Vector3[] = []
-          for (let j = 0; j < polygon.length; j++) {
-            const p = polygon[j], q = polygon[(j+1)%polygon.length]
-            const dp = side(p), dq = side(q)
-            if (dp >= 0) clipped.push(p)
-            if ((dp >= 0) !== (dq >= 0)) clipped.push(p.clone().lerp(q,dp/(dp-dq)))
-          }
-          polygon = clipped
-        }
-        if (!polygon.length) continue
-        let min = Infinity, max = -Infinity
-        for (const p of polygon) {
-          const dx = p.x-a.x, dy = p.y-a.y
-          const s = (dx*vy-dy*vx)/determinant, t = (ux*dy-uy*dx)/determinant
-          const depth = a.z + s*(b.z-a.z) + t*(c.z-a.z) - p.z
-          min = Math.min(min,depth)
-          max = Math.max(max,depth)
-          overlaps++
-        }
-        gap = Math.min(gap,eitherSide ? Math.max(min,-max,0) : min)
-      }
-    }
-  }
-  return { gap, overlaps }
-}
+  view.update(false)
+  assert.equal(view.root.visible, false)
+  hero.dispose()
+})
 
 test('the skinned strips clear the posed body, real saya geometry and each other', t => {
   const { scene, nodes:n } = makeRig()
@@ -141,8 +149,9 @@ test('the skinned strips clear the posed body, real saya geometry and each other
   const cape = n.CapeOuter as SkinnedMesh, scarf = n.ScarfSilk as SkinnedMesh
   const body = n.TravelerBody as SkinnedMesh
   const saya = ['SayaShell','SayaFittings'].map(name => n[name] as Mesh)
-  const local = new Matrix4(), hem = new Vector3(), origin = new Vector3()
+  const local = new Matrix4(), sidePlane = new Matrix4(), hem = new Vector3(), origin = new Vector3()
   const mantleSeam = new Vector3(), scarfSeam = new Vector3()
+  let maxSeamDistance = 0, maxYokeDepth = 0, freeCapeGap = Infinity, freeSilkGap = Infinity
   let capeGap = Infinity, sayaGap = Infinity, scarfGap = Infinity, displacement = 0, overlaps = 0
   for (let i = 0; i <= 192; i++) {
     const time = i/60, speed = Math.max(0,Math.sin(time*2.6)), strike = Math.sin(time*8.2)*speed
@@ -169,18 +178,34 @@ test('the skinned strips clear the posed body, real saya geometry and each other
     if (i === 0) origin.copy(hem)
     displacement = Math.max(displacement,hem.distanceTo(origin))
     const intoCape = local.copy(n.Cape.matrixWorld).invert()
-    cape.getVertexPosition(Math.floor(cape.userData.gridWidth/2),mantleSeam)
+    cape.getVertexPosition(cape.userData.gridWidth + Math.floor(cape.userData.gridWidth/2),mantleSeam)
       .applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
+    cape.getVertexPosition(Math.floor(cape.userData.gridWidth/2),scarfSeam)
+      .applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
+    maxYokeDepth = Math.max(maxYokeDepth,mantleSeam.distanceTo(scarfSeam))
     for (let k = 0; k < scarf.userData.gridWidth; k++) {
       scarf.getVertexPosition(k,scarfSeam).applyMatrix4(scarf.matrixWorld).applyMatrix4(intoCape)
       assert.ok(Math.abs(mantleSeam.y-scarfSeam.y) < 1e-6)
-      assert.ok(Math.abs(mantleSeam.z-scarfSeam.z-.014) < 1e-6,
+      assert.ok(Math.abs(mantleSeam.z-scarfSeam.z) < 1e-6,
         'the sewn edge must stay on the mantle during a setback')
     }
     if (i % 6 !== 0) continue
     const outer = faces(cape,local), ribbon = faces(scarf,local)
-    const actor = behind(outer.concat(ribbon),faces(body,local))
-    const weapon = behind(outer.concat(ribbon),saya.flatMap(mesh => faces(mesh,local)),true)
+    const skin = faces(body,local)
+    const actor = behind(outer.concat(ribbon),skin)
+    for (let j = 0; j < cape.userData.gridWidth; j++) {
+      cape.getVertexPosition(j,mantleSeam).applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
+      maxSeamDistance = Math.max(maxSeamDistance,seamDistance(mantleSeam,skin))
+    }
+    const looseCape = outer.slice(2*(cape.userData.gridWidth-1))
+    const looseSilk = ribbon.slice(2*(scarf.userData.gridWidth-1))
+    freeCapeGap = Math.min(freeCapeGap,behind(looseCape.concat(looseSilk),skin).gap)
+    freeSilkGap = Math.min(freeSilkGap,behind(looseSilk,outer).gap)
+    // Sheath separation is lateral, so measure it along X, including cases
+    // where projecting onto XY would yield zero overlapping triangle pairs.
+    sidePlane.makeRotationY(-Math.PI/2).multiply(local)
+    const lateral = faces(cape,sidePlane).concat(faces(scarf,sidePlane))
+    const weapon = behind(lateral,saya.flatMap(mesh => faces(mesh,sidePlane)))
     const layers = behind(ribbon,outer)
     capeGap = Math.min(capeGap,actor.gap)
     sayaGap = Math.min(sayaGap,weapon.gap)
@@ -189,8 +214,98 @@ test('the skinned strips clear the posed body, real saya geometry and each other
   }
   cloth.dispose()
   assert.ok(overlaps > 1000)
-  assert.ok(capeGap > .010 && sayaGap > .010 && scarfGap > .010,
-    JSON.stringify({ body:capeGap, saya:sayaGap, scarf:scarfGap }))
+  assert.ok(capeGap >= -.00001 && scarfGap >= -.00001 && maxSeamDistance < .00001 &&
+    sayaGap > .010 && freeCapeGap > .010 && freeSilkGap > .010,
+    JSON.stringify({ body:capeGap, saya:sayaGap, scarf:scarfGap, maxSeamDistance, freeCapeGap, freeSilkGap }))
+  assert.ok(Number.isFinite(sayaGap))
   assert.ok(displacement > .10)
-  t.diagnostic(JSON.stringify({ checkedOverlaps:overlaps, body:capeGap, saya:sayaGap, scarf:scarfGap, displacement }))
+  t.diagnostic(JSON.stringify({ checkedOverlaps:overlaps, body:capeGap, saya:sayaGap, scarf:scarfGap, displacement, maxSeamDistance, maxYokeDepth, freeCapeGap, freeSilkGap }))
+})
+
+function seamDistance(stitch: Vector3, surface: ReturnType<typeof faces>) {
+  const face = new Triangle(), closest = new Vector3()
+  let minimum = Infinity
+  for (const {points:[a,b,c]} of surface) {
+    face.set(a,b,c).closestPointToPoint(stitch,closest)
+    minimum = Math.min(minimum,stitch.distanceToSquared(closest))
+  }
+  return Math.sqrt(minimum)
+}
+
+test('the diagonal back carry keeps the shoulder yoke attached on the map explorer', t => {
+  const { scene, nodes:n } = makeRig()
+  const back = new Object3D()
+  back.position.set(-.21,1.23,-.32)
+  back.rotation.set(.04,.07,-.69)
+  back.add(...n.Sheath.children.filter(node => node.name !== 'Mouth'))
+  scene.add(back)
+  const fabric = new TravelerFabric(n,back)
+  const cape = n.CapeOuter as SkinnedMesh, pin = new Vector3()
+  const frame = new Matrix4(), cross = new Matrix4()
+  let distance = 0, clearance = Infinity, maxYokeDepth = 0, signedBody = Infinity, signedSilk = Infinity
+  for (let i = 0; i < 72; i++) {
+    n.ArmR.rotation.set(-1.2*Math.sin(i*.14),0,-.6*Math.sin(i*.14))
+    n.ThighR.rotation.x = Math.sin(i*.14)*.68
+    n.ThighL.rotation.x = -n.ThighR.rotation.x
+    fabric.update(1/60,7,.75,-.5,.2,.65,i*.035,0,0)
+    fabric.present()
+    if (i%7) continue
+    scene.updateMatrixWorld(true)
+    frame.copy(n.Cape.matrixWorld).invert()
+    cape.getVertexPosition(Math.floor(cape.userData.gridWidth/2),pin).applyMatrix4(cape.matrixWorld).applyMatrix4(frame)
+    const skin = faces(n.TravelerBody as SkinnedMesh,frame), outer = faces(cape,frame)
+    const ribbon = faces(n.ScarfSilk as SkinnedMesh,frame)
+    distance = Math.max(distance,seamDistance(pin,skin))
+    signedBody = Math.min(signedBody,behind(outer.concat(ribbon),skin).gap)
+    signedSilk = Math.min(signedSilk,behind(ribbon,outer).gap)
+    const free = cape.getVertexPosition(cape.userData.gridWidth+Math.floor(cape.userData.gridWidth/2),new Vector3())
+      .applyMatrix4(cape.matrixWorld).applyMatrix4(frame)
+    maxYokeDepth = Math.max(maxYokeDepth,pin.distanceTo(free))
+    cross.makeRotationY(Math.PI/2).multiply(frame)
+    const cloth = faces(cape,cross).concat(faces(n.ScarfSilk as SkinnedMesh,cross))
+    const saya = ['SayaShell','SayaFittings','SayaLiner'].flatMap(name=>faces(n[name] as Mesh,cross))
+    clearance = Math.min(clearance,behind(cloth,saya).gap)
+  }
+  fabric.dispose()
+  assert.ok(clearance > .014 && Number.isFinite(clearance) && distance < .00001)
+  assert.ok(signedBody >= -.00001 && signedSilk >= -.00001, JSON.stringify({signedBody,signedSilk}))
+  t.diagnostic(JSON.stringify({backCarrySheath:clearance,maxSeamDistance:distance,maxYokeDepth,signedBody,signedSilk}))
+})
+
+test('angular cloth chains lag a wind step, settle after a stop and agree across frame rates', t => {
+  function sequence(hz: number) {
+    const { scene, nodes:n } = makeRig()
+    const cape = n.CapeOuter as SkinnedMesh, cloth = new TravelerFabric(n)
+    // Normal hip carry at rest, independent of the root turn.
+    n.Sheath.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(-.13,.48,.87).normalize())
+    const tip = new Vector3(), rest = new Vector3(), prior = new Vector3(), dir = new Matrix4()
+    const samples: Vector3[] = []
+    let maxSteadyStep = 0, yaw = 0, z = 0
+    for (let tick = 0; tick <= hz*4; tick++) {
+      const time = tick/hz
+      const moving = time >= .5 && time < 2
+      const speed = moving ? 8.2 : 0
+      if (moving) { yaw += 1.35/hz; z += speed/hz }
+      n.Root.rotation.y = yaw
+      cloth.update(1/hz,speed,0,0,0,0,yaw,0,z,0,0,0)
+      cloth.present()
+      scene.updateMatrixWorld(true)
+      dir.copy(n.Cape.matrixWorld).invert().multiply(cape.matrixWorld)
+      cape.getVertexPosition(cape.geometry.attributes.position.count-13,tip).applyMatrix4(dir)
+      if (tick === Math.round(.4*hz)) rest.copy(tip)
+      if (time > 1.5 && time < 1.9) maxSteadyStep = Math.max(maxSteadyStep,tip.distanceTo(prior))
+      if (tick%(hz/2) === 0) samples.push(tip.clone())
+      prior.copy(tip)
+    }
+    cloth.dispose()
+    return { samples, rest, maxSteadyStep }
+  }
+  const low = sequence(30), high = sequence(120)
+  const separation = Math.max(...low.samples.map((p,i) => p.distanceTo(high.samples[i])))
+  const launched = high.samples[3].distanceTo(high.rest)
+  const stopping = high.samples[4].distanceTo(high.rest)
+  const returned = high.samples.at(-1)!.distanceTo(high.rest)
+  t.diagnostic(JSON.stringify({ max30vs120:separation, launched, stopping, returned, maxSteadyStep120:high.maxSteadyStep }))
+  assert.ok(separation < .055 && high.maxSteadyStep < .008)
+  assert.ok(launched > .30 && stopping > .25 && returned < .035)
 })

@@ -1,10 +1,12 @@
 import { AIR_IAI_STAGE, CHARGED_STAGE, IAI_STAGE, clamp, TUNE } from '../core/config'
 import { strokes,strokeTravel } from './strokes'
 export { strokeTravel as strikeTravel } from './strokes'
-export function strikePose(stage:number,u:number) {
-  const s=strokes[stage]
-  return {a:s.yaw+s.span*u, elevation:s.pitch+s.rise*u+s.bow*Math.sin(Math.PI*u),
-    roll:s.roll+(stage===1||stage===IAI_STAGE?-1:1)*(1.03*u+.16*Math.sin(Math.PI*2*u))}
+export function strikePose(stage: number, u: number, result = { a: 0, elevation: 0, roll: 0 }) {
+  const s = strokes[stage]
+  result.a = s.yaw + s.span * u
+  result.elevation = s.pitch + s.rise * u + s.bow * Math.sin(Math.PI * u)
+  result.roll = s.roll + (stage === 1 || stage === IAI_STAGE ? -1 : 1) * (1.03 * u + .16 * Math.sin(Math.PI * 2 * u))
+  return result
 }
 
 export function strikeDuration(stage: number) {

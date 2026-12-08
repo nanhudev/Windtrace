@@ -35,6 +35,7 @@ export function sheathFocus(carry: Carry) {
 }
 const mouthY = 0.104,
   guardZ = 0.129
+const groundProbeFractions = [.58, .81, 1] as const
 export type MetalBeat = 'draw' | 'flick' | 'slide' | 'seat'
 
 // Analytic two-link IK, with a side-specific elbow pole. Rotations are applied over the sampled locomotion pose.
@@ -46,9 +47,11 @@ function reachHand(
   root: Object3D,
 ) {
   if (weight < 0.001) return
-  P.set(side === 'L' ? .78 : -.78,1.05,-.09)
+  const left = side === 'L'
+  P.set(left ? .78 : -.78,1.05,-.09)
   root.localToWorld(P)
-  solveLimb(nodes['Arm'+side],nodes['Fore'+side],nodes['Hand'+side],target,P,weight,root.scale.x)
+  solveLimb(left ? nodes.ArmL : nodes.ArmR, left ? nodes.ForeL : nodes.ForeR,
+    left ? nodes.HandL : nodes.HandR, target, P, weight, root.scale.x)
 }
 export class Scabbard {
   mouth = v()
@@ -166,13 +169,16 @@ export class Scabbard {
     const heading=this.trail.set(axis.x,0,axis.z).normalize()
     let pitch=axis.y
     for(let i=0;i<2;i++) {
+      const previousPitch=pitch
       const horizontal=Math.sqrt(1-pitch*pitch)
-      for (const fraction of [.58,.81,1]) {
-        const distance=length*fraction
+      for (let probe=0; probe<groundProbeFractions.length; probe++) {
+        const distance=length*groundProbeFractions[probe]
         const sample=this.desiredAxis.copy(pivot).addScaledVector(heading,-distance*horizontal)
         const ground=this.ground(sample)
         pitch=Math.min(pitch,clamp((pivot.y-ground-.185)/distance,-.32,.92))
       }
+      // Unchanged pitch would cast all three rays at exactly the same points.
+      if (pitch === previousPitch) break
     }
     if (pitch>=axis.y-1e-5) return
     const desired=this.desiredAxis.copy(heading).multiplyScalar(Math.sqrt(1-pitch*pitch))
