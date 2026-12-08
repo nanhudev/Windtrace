@@ -158,14 +158,18 @@ try {
     anchorError: details.anchorError,
   }))
 
-  const mechanicsReport = page.waitForResponse(
-    (response) => response.url().endsWith('/__windtrace_capture?name=V02-combat.json'),
-    { timeout: 60_000 },
-  )
-  await page.goto(url + '/?qa=mechanics')
-  const report = (await mechanicsReport).request().postDataJSON()
-  assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
-  console.log('Browser combat checks passed: ' + report.passed + '/' + report.total)
+  for (const [mode, receipt] of [['mechanics', 'V02-combat'], ['systems', 'V02-systems']]) {
+    const response = page.waitForResponse(
+      (reply) => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
+      { timeout: 60_000 },
+    )
+    await page.goto(url + '/?qa=' + mode)
+    const report = (await response).request().postDataJSON()
+    assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
+    console.log('Browser ' + mode + ' checks passed: ' + report.passed + '/' + report.total)
+    for (const check of report.cases.filter((item) => /扣合|收刀/.test(item.name)))
+      console.log(JSON.stringify(check))
+  }
 } finally {
   await browser.close()
 }

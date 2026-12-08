@@ -1,6 +1,6 @@
 import { Object3D, Quaternion, Vector3 } from 'three'
 import { clamp, deltaAngle } from '../core/config'
-import { Carry } from './carry'
+import type { Carry } from './carry'
 
 const v = () => new Vector3(),
   q = () => new Quaternion()
@@ -22,6 +22,22 @@ const ease = (n: number) => {
   const t = clamp(n, 0, 1)
   return t * t * (3 - 2 * t)
 }
+export const sheathPhases = {
+  align: 0.43,
+  slide: 0.5,
+  slow: 0.66,
+  push: 0.79,
+  seat: 0.86,
+  release: 0.91,
+} as const
+
+export function sheathFocus(carry: Carry) {
+  if (carry.state !== 'sheathing') return 0
+  const { slide, slow, seat } = sheathPhases
+  return ease((carry.phase - slide) / (slow - slide)) *
+    (1 - ease((carry.phase - seat) / (1 - seat)))
+}
+
 const mouthY = 0.104,
   guardZ = 0.129
 export type MetalBeat = 'draw' | 'flick' | 'slide' | 'seat'
@@ -226,9 +242,10 @@ export class Scabbard {
       }
       this.reachWeight = Math.sin(Math.PI * phase)
     } else {
-      const seek = carry.flourish ? 0.22 : 0
-      if (phase < 0.52) {
-        const u = ease((phase - seek) / (0.52 - seek))
+      const { align, slide, slow, push, seat, release } = sheathPhases
+      const seek = carry.flourish && !this.axial ? 0.19 : 0
+      if (!this.axial && phase < align) {
+        const u = ease((phase - seek) / (align - seek))
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.alignment()
         this.outPos.lerpVectors(this.fromPos, this.alignedPos, u)
@@ -243,16 +260,21 @@ export class Scabbard {
         }
         this.free(this.outPos, this.outRot)
       } else {
-        const insert = ease((phase - 0.52) / 0.34)
-        this.setPull(1 - insert)
-        this.dock(1 - insert)
+        // Hold the point on the mouth, ease off the first slide, then push the collar home.
+        const insert =
+          0.74 * ease((phase - slide) / (slow - slide)) +
+          0.16 * ease((phase - slow) / (push - slow)) +
+          0.10 * ease((phase - push) / (seat - push))
+        const remaining = phase >= seat ? 0 : 1 - insert
+        this.setPull((this.axial ? this.fromPull : 1) * remaining)
+        this.dock((this.axial ? this.fromSlide : 1) * remaining)
       }
-      if (carry.flourish && this.lastPhase < 0.14 && phase >= 0.14)
+      if (seek > 0 && this.lastPhase < 0.14 && phase >= 0.14)
         this.onBeat('flick')
-      if (this.lastPhase < 0.52 && phase >= 0.52) this.onBeat('slide')
-      if (this.lastPhase < 0.86 && phase >= 0.86) this.onBeat('seat')
-      rightWeight = 1 - ease((phase - 0.9) / 0.1)
-      this.reachWeight = ease(phase / 0.26) * (1 - ease((phase - 0.9) / 0.1))
+      if (this.lastPhase < slide && phase >= slide) this.onBeat('slide')
+      if (this.lastPhase < seat && phase >= seat) this.onBeat('seat')
+      rightWeight = 1 - ease((phase - release) / (1 - release))
+      this.reachWeight = ease(phase / 0.26) * rightWeight
     }
     // The weapon has its own parent during the overlay. Both hands follow the currently posed prop.
     w.getWorldPosition(W)

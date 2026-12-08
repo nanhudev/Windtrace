@@ -275,7 +275,7 @@ export async function mechanics(g: Run) {
   g.title()
   try {
     const waveform = async (
-      method: 'hit' | 'parry' | 'swing' | 'step' | 'cue',
+      method: 'hit' | 'parry' | 'swing' | 'step' | 'cue' | 'seat',
     ) => {
       const ctx = new OfflineAudioContext(2, 44100, 44100),
         audio = new Sound()
@@ -297,6 +297,7 @@ export async function mechanics(g: Run) {
       else if (method === 'parry') audio.parry()
       else if (method === 'swing') audio.swing(0)
       else if (method === 'cue') audio.cue('roamer', 0.63)
+      else if (method === 'seat') audio.metal('seat')
       else audio.step(true)
       const out = await ctx.startRendering(),
         y = out.getChannelData(0),
@@ -318,7 +319,7 @@ export async function mechanics(g: Run) {
         panRatio: rEnergy / (energy || 1),
       }
     }
-    const modes = ['hit', 'parry', 'swing', 'step', 'cue'] as const,
+    const modes = ['hit', 'parry', 'swing', 'step', 'cue', 'seat'] as const,
       out = Object.fromEntries(
         await Promise.all(modes.map(async (k) => [k, await waveform(k)])),
       )
@@ -328,6 +329,11 @@ export async function mechanics(g: Run) {
         out.parry.tail > out.hit.tail &&
         out.cue.panRatio > 1.8,
       out,
+    )
+    record(
+      '刀镡扣合是短促的近场响声',
+      out.seat.rms > 0.001 && out.seat.tail < 0.02 && out.seat.peak < 0.9,
+      out.seat,
     )
   } catch (error) {
     record('音频渲染', false, String(error))

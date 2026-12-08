@@ -3,6 +3,7 @@ import { Physics } from '../core/physics'
 import { TUNE, clamp, rng, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
+import { sheathFocus } from '../actors/scabbard'
 import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact } from './combat'
@@ -49,6 +50,15 @@ export class Run {
   }
   get fighting() {
     return this.enemies.some((e) => e.alert)
+  }
+  get sheathCinema() {
+    const focus = sheathFocus(this.hero.carry)
+    return focus > 0 && !this.fighting ? focus : 0
+  }
+  get worldRate() {
+    return this.slow > 0
+      ? TUNE.combat.slow
+      : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
     return this.practice ? '防反试炼' : camps[this.region].name
@@ -508,7 +518,7 @@ export class Run {
       this.slow > 0.02 ? TUNE.combat.filmFadeIn : TUNE.combat.filmFadeOut,
       h,
     )
-    const world = frozen ? 0 : h * (this.slow > 0 ? TUNE.combat.slow : 1),
+    const world = frozen ? 0 : h * this.worldRate,
       actor = frozen ? 0 : h * (this.slow > 0 ? TUNE.combat.parryActorRate : 1)
     this.worldTime += world
     const i = this.input,
@@ -773,7 +783,7 @@ export class Run {
       }
     }
     this.effects.shadow(0, p.pos, height(p.pos.x, p.pos.z), 1.31)
-    this.effects.update(frozen ? 0 : this.slow > 0 ? h * 0.55 : h)
+    this.effects.update(this.slow > 0 && !frozen ? h * 0.55 : world)
     if (this.ending > 0 && this.mode === 'play') {
       this.ending = Math.max(0, this.ending - h)
       if (this.ending === 0) {

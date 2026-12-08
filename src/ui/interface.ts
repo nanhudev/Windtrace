@@ -386,7 +386,7 @@ export class Interface {
         ' ms　冷却 ' +
         s.guardCD.toFixed(2) +
         '\n世界倍率 ' +
-        (g.stop > 0 ? '0' : g.slow > 0 ? '0.27' : '1.00') +
+        (g.stop > 0 ? '0' : g.worldRate.toFixed(2)) +
         '　种子 ' +
         g.seed +
         '\n' +

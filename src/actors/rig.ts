@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { Carry } from './carry'
-import { Scabbard } from './scabbard'
+import { Scabbard, sheathPhases } from './scabbard'
 import { daylight } from '../render/daylight'
 import { clamp, damp, deltaAngle } from '../core/config'
 import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
@@ -507,8 +507,16 @@ export class Rig {
         this.scabbard &&
         (this.carry.state === 'drawing' || this.carry.state === 'sheathing')
       ) {
-        const pull = Math.sin(Math.PI * this.carry.phase)
-        n.Chest.rotation.y += 0.43 * pull
+        const phase = this.carry.phase
+        n.Chest.rotation.y += 0.43 * Math.sin(Math.PI * phase)
+        if (this.carry.state === 'sheathing') {
+          const { push, seat } = sheathPhases
+          const settle =
+            smoother((phase - push) / (seat - push)) *
+            (1 - smoother((phase - seat) / (1 - seat)))
+          n.Chest.rotation.x += 0.08 * settle
+          n.Chest.rotation.z -= 0.045 * settle
+        }
       }
       if (
         !this.scabbard ||
