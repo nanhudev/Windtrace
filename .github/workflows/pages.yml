@@ -50,6 +50,27 @@ jobs:
             QA/katana/
           retention-days: 7
       - run: cp -R third-party dist/licenses
+      - name: Check out the tested traveler build
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8f7ccd92b7703e3e5a0b00b9dfb3c3dfbbe9e2bd
+          path: .traveler-release
+          persist-credentials: false
+      - name: Package the fixed v0.3.0 playtest
+        working-directory: .traveler-release
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          cp -R third-party dist/licenses
+          mv dist ../dist/v0.3.0
+      - name: Play the packaged version below its public subpath
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[traveler]')
+        timeout-minutes: 6
+        run: |
+          python3 -m http.server 4188 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/windtrace-static.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          node tools/traveler-pages.browser.mjs http://127.0.0.1:4188/v0.3.0/
       - name: Package playable site
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
@@ -71,3 +92,28 @@ jobs:
       - name: Publish game
         id: publish
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+  check-traveler-pages:
+    needs: deploy
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[traveler]')
+    runs-on: macos-15
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Play the published version in desktop Chrome
+        env:
+          WINDTRACE_QA_WIDTH: 1920
+          WINDTRACE_QA_HEIGHT: 1080
+        run: node tools/traveler-pages.browser.mjs https://nanhudev.github.io/Windtrace/v0.3.0/
+      - name: Keep the public playthrough and frame times
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: traveler-pages-review
+          path: QA/pages-traveler/
+          retention-days: 30

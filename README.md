@@ -4,6 +4,8 @@
 
 GitHub Actions 在每次合入 main 时运行测试、构建并更新试玩页。桌面键鼠可操作。
 
+[旅人动作重构固定试玩版](https://nanhudev.github.io/Windtrace/v0.3.0/)保留持续移动中脱战满 7 秒自动归鞘、可打断居合，以及六处驻点的经验三选一。此入口对应[已验收的源码](https://github.com/nanhudev/Windtrace/tree/8f7ccd92b7703e3e5a0b00b9dfb3c3dfbbe9e2bd)。
+
 ![风息草原实机截图](QA/Chapter-One-Homeward.jpg)
 
 [第一章地图与浏览器验收记录](QA/Chapter-One-Homeward.md)
