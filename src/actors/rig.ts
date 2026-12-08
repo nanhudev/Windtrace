@@ -18,18 +18,22 @@ export type Pose =
   | 'dead'
 const library = new Map<Kind, GLTF>(),
   loader = new GLTFLoader()
+let katana: T.Object3D, saya: T.Object3D
 export async function loadActors() {
-  await Promise.all(
-    (['traveler', 'roamer', 'beast', 'guardian', 'duelist'] as Kind[]).map(
-      async (k) =>
-        library.set(
-          k,
-          await loader.loadAsync(
-            import.meta.env.BASE_URL + 'assets/' + k + '.glb',
-          ),
-        ),
+  const assets = import.meta.env.BASE_URL + 'assets/'
+  const kinds: Kind[] = ['traveler', 'roamer', 'beast', 'guardian', 'duelist']
+  const [, blade, sheath] = await Promise.all([
+    Promise.all(
+      kinds.map(async (kind) => {
+        const path = kind === 'traveler' ? 'traveler.glb?weapon=separate' : kind + '.glb'
+        library.set(kind, await loader.loadAsync(assets + path))
+      }),
     ),
-  )
+    loader.loadAsync(assets + 'traveler-katana.glb'),
+    loader.loadAsync(assets + 'traveler-saya.glb'),
+  ])
+  katana = blade.scene
+  saya = sheath.scene
 }
 const down = new T.Vector3(0, -1, 0),
   front = new T.Vector3(0, 0, 1),
@@ -84,6 +88,7 @@ export class Rig {
   carry = new Carry()
   scabbard?: Scabbard
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
+  private bandages: number[][] = []
   get exposed() {
     return (
       !this.scabbard ||
@@ -146,11 +151,20 @@ export class Rig {
     const f = library.get(kind)!
     this.model = f.scene.clone(true)
     this.root.add(this.model)
+    if (kind === 'traveler') {
+      this.model.getObjectByName('Weapon')!.add(katana.clone(true))
+      this.model.getObjectByName('Sheath')!.add(saya.clone(true))
+    }
     this.model.traverse((o) => {
       this.nodes[o.name] = o
       if (o instanceof T.Mesh) {
+        if (o.name.startsWith('BandageTail') && o.morphTargetInfluences)
+          this.bandages.push(o.morphTargetInfluences)
+        const parent = o.parent?.name
+        const prop = parent === 'TravelerKatana' || parent === 'TravelerSaya'
+        const light = o.name === 'ChippedSteel' ? 'steel' : prop ? 'surface' : 'actor'
         for (const mat of Array.isArray(o.material) ? o.material : [o.material])
-          if (mat.isMeshStandardMaterial) daylight(mat, 'actor')
+          if (mat.isMeshStandardMaterial) daylight(mat, light)
         o.castShadow = true
         o.receiveShadow = true
       }
@@ -559,6 +573,14 @@ export class Rig {
       n.Chest.rotation.z += rollKick
       n.Head.rotation.z -= rollKick * 0.3
       if (n.Cape) n.Cape.rotation.z -= rollKick * 0.35
+    }
+    // The flutter phases differ, while the cloth spring carries the fabric's lag through a cut.
+    for (let i = 0; i < this.bandages.length; i++) {
+      const weights = this.bandages[i]
+      const wind = this.clock * (4.3 + 1.1 * i) + i * 1.7
+      const lag = this.motion.cloth.value
+      weights[0] = clamp(0.23 + 0.16 * Math.sin(wind) + 0.35 * this.runBlend + 0.51 * lag, 0, 0.87)
+      weights[1] = clamp(0.19 + 0.15 * Math.sin(1.61 * wind + 0.8) - 0.59 * lag, 0, 0.82)
     }
     this.prevBase.copy(this.base)
     this.prevTip.copy(this.tip)
