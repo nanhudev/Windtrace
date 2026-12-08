@@ -103,6 +103,8 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       'varying vec3 fieldPos;\n' +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       s.vertexShader
+    // project_vertex follows skinning_vertex and displacementmap_vertex in Three.
+    // The world-space light field must follow the posed surface in every pass.
     s.vertexShader = s.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
@@ -190,7 +192,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       vec3 keyView=normalize(mat3(viewMatrix)*sunAxis);
       float fresnel=pow(1.-max(dot(normal,normalize(vViewPosition)),0.),3.);
       float rim=fresnel*smoothstep(-.13,.67,dot(normal,keyView))*sunAtPoint;
-      outgoingLight+=mix(vec3(.21,.126,.050),vec3(.78,.70,.52),metalnessFactor)*rim;` +
+      outgoingLight+=mix(${enemy ? 'vec3(.21,.126,.050)' : 'vec3(.058,.077,.089)'},vec3(.78,.70,.52),metalnessFactor)*rim;` +
         (enemy ? `
       float warmEdge = fresnel * smoothstep(-.43,.52,dot(normal,keyView));
       outgoingLight += vec3(.65,.35,.12)*warmEdge*.30;

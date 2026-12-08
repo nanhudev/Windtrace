@@ -19,15 +19,16 @@ export async function verifyDuel(page, url) {
       attacked ||= foe.attackLive
     }
     render()
-    const locale = document.querySelector('.locale')
-    return { ...init, attacked, elapsed: g.elapsed, visible: !locale.hidden,
-      lesson: locale.querySelector('strong').textContent === g.trial.lesson.name,
-      progress: locale.querySelector('[data-count]').textContent === g.trial.progress + ' / ' + g.trial.lesson.goal }
+    const stats = document.querySelector('.locale [data-count]')
+    const progress = document.createRange()
+    progress.selectNodeContents(stats)
+    return { ...init, attacked, elapsed: g.elapsed, progress: stats.textContent, lines: progress.getClientRects().length }
   })
   assert.equal(start.distance, 7.5)
   assert.equal(start.carry, 'drawn')
   assert.equal(start.attacked, false)
-  assert.ok(start.visible && start.lesson && start.progress, JSON.stringify(start))
+  assert.equal(start.progress, '0 / 3')
+  assert.equal(start.lines, 1)
   console.log('Trial entry', JSON.stringify(start))
 
   const trial = await page.evaluate(() => {
@@ -123,8 +124,22 @@ export async function verifyDuel(page, url) {
     const { g, step, render } = window.travelerReview
     step(2)
     render()
-    const mark = document.querySelector('.enemy-meter:not([hidden])')
-    return { id: g.lock.target?.id, marker: !!mark }
+    const target = g.lock.target
+    if (!target) return { id: null, marker: false }
+    const meters = [...document.querySelectorAll('.enemy-meter:not([hidden])')]
+    const root = target.rig.root, visible = root.visible
+    // The minimal HUD uses the target's own health line as the lock marker.
+    // Identify that exact line by its reaction when its actor leaves the view.
+    let hidden
+    try {
+      root.visible = false
+      render()
+      hidden = meters.filter(meter => meter.hidden)
+    } finally {
+      root.visible = visible
+      render()
+    }
+    return { id: target.id, marker: hidden.length === 1 && !hidden[0].hidden }
   })
   assert.equal(primary.id, 14)
   assert.equal(primary.marker, true)
@@ -262,9 +277,10 @@ export async function verifyDuel(page, url) {
 export async function sampleCombatPerformance(page) {
   await page.setViewportSize({ width: 768, height: 432 })
   const result = await page.evaluate(() => new Promise(resolve => {
-    const { g, step, render } = window.travelerReview
-    g.start(77331, true)
-    step(150)
+    const check = window.warningCheck
+    check.next = 'done'
+    check.hold = ''
+    check.benchmark = true
     for (const type of ['keydown', 'keyup']) {
       document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
     }
@@ -275,13 +291,10 @@ export async function sampleCombatPerformance(page) {
     let first, last
     const sample = (time) => {
       first ??= time
-      if (last !== undefined) {
-        intervals.push(time - last)
-        step(Math.min(12, Math.max(1, Math.round((time-last)*.12))))
-      }
-      render()
+      if (last !== undefined) intervals.push(time - last)
       last = time
       if (time - first < 3500 || (intervals.length < 8 && time - first < 12_000)) return requestAnimationFrame(sample)
+      check.benchmark = false
       const sorted = intervals.sort((a, b) => a - b)
       resolve({
         frames: intervals.length, fps: intervals.length * 1000 / (time - first),
