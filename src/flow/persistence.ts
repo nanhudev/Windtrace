@@ -1,6 +1,8 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, thresholds, totalFoes, type SkillId } from '../game/field'
+import { bossId, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
+import { isTechnique, type Technique } from '../game/techniques'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
+
 
 export const saveKey = 'windtrace.save.v1'
 export const introKey = 'windtrace.introSeen.v1'
@@ -25,6 +27,8 @@ export type JourneySave = {
   counters: number
   tutorialReleased: boolean
   defeated: number[]
+  techniques?: Technique[]
+
   foes: number[]
   completed: boolean
 }
@@ -35,6 +39,9 @@ export type JourneyResult = {
   kills: number
   parries: number
 }
+
+const trialBestKey = 'windtrace.parry.best.v1'
+const previousThresholds = [50, 80, 110, 150] as const
 
 function numberIn(value: unknown, low: number, high: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high
@@ -48,6 +55,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
   const s = record(value)
   const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, level, xp, parries, counters, tutorialReleased, foes } = s
   const totalXp = legacy ? s.earned : s.totalXp
+  const storedCurve = Array.isArray(s.techniques) ? thresholds : previousThresholds
   if (
     !whole(seed, 0xffffffff) ||
     !Array.isArray(position) || position.length !== 2 ||
@@ -58,7 +66,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     !numberIn(elapsed, 0, Number.MAX_SAFE_INTEGER) ||
     !whole(level, thresholds.length + 1) || level < 1 ||
     !whole(xp) || !whole(totalXp) || xp > totalXp ||
-    (level <= thresholds.length && xp >= thresholds[level - 1]) ||
+    (level <= storedCurve.length && xp >= storedCurve[level - 1]) ||
     !whole(parries) || !whole(counters) ||
     !Array.isArray(foes) || foes.length !== totalFoes || !foes.every((n: unknown) => whole(n, 10000))
   ) return null
@@ -73,11 +81,15 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
       !whole(pendingUpgrades, level - 1) || !Array.isArray(owned) ||
       owned.some((skill) => skill !== 'wind-slash') || new Set(owned).size !== owned.length) return null
 
+  const growth = new Growth()
+  growth.restore(totalXp, Array.isArray(s.techniques) ? s.techniques.filter(isTechnique) : [])
   return {
     seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
-    level, xp, totalXp, pendingUpgrades, owned: [...owned], parries, counters,
+    level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
+    ...(Array.isArray(s.techniques) ? { techniques: [...growth.learned] } : {}),
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...foes], completed,
+
   }
 }
 
@@ -93,6 +105,7 @@ export class JourneyStore {
   checkpoint: JourneySave | null = null
   result: JourneyResult | null = null
   seenOpening = false
+  trialBest = 0
   status: 'saved' | 'memory' | 'conflict' = 'saved'
   private raw: string | null = null
   private legacy = false
@@ -100,6 +113,9 @@ export class JourneyStore {
   constructor(private storage = availableStorage()) {
     this.refresh()
     this.seenOpening = read(storage, introKey) === '1' || read(storage, previousIntroKey) === '1'
+    const best = Number(read(storage, trialBestKey))
+    this.trialBest = whole(best) ? best : 0
+
     if (!storage) this.status = 'memory'
   }
 
@@ -123,6 +139,13 @@ export class JourneyStore {
   rememberOpening() {
     this.seenOpening = true
     write(this.storage, introKey, '1')
+  }
+
+  rememberTrialBest(best: number) {
+    if (best <= this.trialBest) return
+    const stored = Number(read(this.storage, trialBestKey))
+    this.trialBest = Math.max(best, whole(stored) ? stored : 0)
+    write(this.storage, trialBestKey, String(this.trialBest))
   }
 
   save(checkpoint: JourneySave, replace = false) {

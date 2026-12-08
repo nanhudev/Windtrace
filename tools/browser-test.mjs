@@ -25,6 +25,7 @@ try {
   for (const [mode, receipt] of [
     ['mechanics', 'V03-combat'],
     ['systems', 'V03-systems'],
+    ['techniques', 'V03-techniques'],
   ]) {
     const test = await scenario(mode, receipt)
     assert.equal(
@@ -37,7 +38,11 @@ try {
   assert.equal(run.result, 'won')
   assert.equal(new Set(run.uniqueKills).size, run.spawned)
   assert.equal(run.visited.length, 6)
-  assert.equal(run.level, 5)
+  assert.equal(run.level, 6)
+  assert.deepEqual(run.kills.slice(0, 2).map(({ id }) => id).sort(), [1, 2])
+  assert.equal(run.insights[0]?.level, 2)
+  assert.equal(run.insights[0]?.cards, 3)
+  assert.ok(run.insights[0].time <= 45)
   assert.ok(run.parries > 0 && run.counters > 0 && run.cuts.length > 0)
   assert.ok(run.cuts.every((c) => c.caps > 0 && c.shapes.every((n) => n > 0)))
   console.log(
@@ -45,7 +50,7 @@ try {
     run.uniqueKills.length,
     'foes,',
     run.cuts.length,
-    'physical cuts.',
+    'physical cuts. First choice after', run.insights[0].time.toFixed(1), 's of play.',
   )
 } finally {
   await browser.close()

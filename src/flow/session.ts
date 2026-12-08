@@ -1,6 +1,8 @@
 import type { Run } from '../game/run'
-import { camps, closestCamp, totalFoes, type SkillId } from '../game/field'
+import { camps, closestCamp, totalFoes } from '../game/field'
+import type { Technique } from '../game/techniques'
 import { JourneyStore } from './persistence'
+
 import { SettingsManager } from './settings'
 import { availableStorage, type BrowserStorage } from './storage'
 
@@ -13,12 +15,14 @@ export class Session {
   constructor(readonly game: Run, storage: BrowserStorage | undefined = availableStorage()) {
     this.saves = new JourneyStore(storage)
     this.settingsManager = new SettingsManager(storage)
+    game.trialBest = this.saves.trialBest
     game.onCheckpointChange = () => this.save()
     game.flow.subscribe((state, previous) => {
       if (previous.mode !== 'opening' && previous.panel === 'settings' &&
           state.mode !== 'opening' && state.panel !== 'settings') this.settingsManager.cancel()
       if (!this.ownsJourney || state.mode === previous.mode) return
-      if (state.mode === 'play' || state.mode === 'pause') this.save()
+      if (state.mode === 'play' || state.mode === 'pause' || state.mode === 'insight') this.save()
+
       if (state.mode === 'won' || state.mode === 'lost') {
         const saved = state.mode === 'won' ? game.checkpoint() : this.saves.checkpoint
         this.saves.settle({
@@ -97,8 +101,6 @@ export class Session {
     return this.saves.clear(replace)
   }
 
-  learnSkill(skill: SkillId) { return this.game.learnSkill(skill) }
-
   continueExploring() {
     if (this.game.mode !== 'won' || this.game.practice || !this.game.completed || this.game.remaining <= 0) return false
     this.ownsJourney = true
@@ -137,14 +139,17 @@ export class Session {
     this.game.title()
   }
 
+  chooseTechnique(id: Technique) { return this.game.chooseTechnique(id) }
+
   update(dt: number) {
+    if (this.game.practice) this.saves.rememberTrialBest(this.game.trialBest)
     if (!this.ownsJourney || this.game.mode !== 'play') return
     this.saveClock += dt
     if (this.saveClock >= 4) this.save()
   }
 
   private save() {
-    if (!this.ownsJourney || (this.game.mode !== 'play' && this.game.mode !== 'pause')) return
+    if (!this.ownsJourney || !['play', 'pause', 'insight'].includes(this.game.mode)) return
     const checkpoint = this.game.checkpoint()
     if (!checkpoint) return
     this.saveClock = 0

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { TUNE } from '../core/config'
+import type { BladeTone } from './technique-effects'
 
 const afterglow = 0.28
 const vertex = `
@@ -21,7 +22,7 @@ void main() {
 }`
 
 const fragment = `
-uniform float life, clock;
+uniform float life, clock, palette;
 varying vec2 ribbon;
 
 float strand(float at, float width) {
@@ -47,6 +48,11 @@ void main() {
   color = mix(color, vec3(2.88, 0.67, 4.95), max(split, flare * 0.85));
   color = mix(color, vec3(1.47, 0.64, 3.82), max(filament, fibers));
   color = mix(color, vec3(4.2, 3.4, 5.05), hotEdge);
+  float glow = max(hotEdge, max(split*.7, flare*.82));
+  vec3 jade = mix(vec3(.12, 1.78, 1.26), vec3(2.15, 4.35, 3.88), glow);
+  vec3 ember = mix(vec3(2.32, .41, .12), vec3(4.9, 2.85, .71), glow);
+  color = mix(color, jade, step(.5, palette) * (1.0 - step(1.5, palette)));
+  color = mix(color, ember, step(1.5, palette));
   float alpha = max(veil * (0.34 + 0.13 * silk), max(0.81 * split, 0.76 * filament));
   alpha = max(alpha, max(0.56 * fibers, max(hotEdge, flare * 0.58)));
   alpha *= taper * life;
@@ -67,6 +73,7 @@ export class WindSlashWave {
       arch: { value: TUNE.combat.windSlash.arch },
       life: { value: 0 },
       clock: { value: 0 },
+      palette: { value: 0 },
     },
     transparent: true,
     depthWrite: false,
@@ -83,10 +90,11 @@ export class WindSlashWave {
     this.mesh.renderOrder = 4
   }
 
-  start(origin: T.Vector3, facing: number) {
+  start(origin: T.Vector3, facing: number, tone: BladeTone = 'default') {
     this.mesh.position.copy(origin)
     this.mesh.rotation.y = facing
     this.material.uniforms.clock.value = 0
+    this.material.uniforms.palette.value = tone === 'jade' ? 1 : tone === 'ember' ? 2 : 0
   }
 
   advance(front: number) {

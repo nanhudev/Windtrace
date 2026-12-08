@@ -1,5 +1,6 @@
 import { BladeTrails } from './blade-trails'
 import { WindSlashWave } from './wind-slash-wave'
+import { TechniqueEffects, type BladeTone } from './technique-effects'
 import { groundSun } from './daylight'
 import * as T from 'three'
 import { WIND_SLASH_STAGE, clamp } from '../core/config'
@@ -17,7 +18,7 @@ type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
 const maxContacts = 32
 type Particle = {
-  home?: { from: T.Vector3; phase: number; last: boolean }
+  home?: { from: T.Vector3; phase: number; last: boolean; gilded: boolean }
   fromParry?: boolean
   p: T.Vector3
   v: T.Vector3
@@ -28,7 +29,8 @@ type Particle = {
 }
 export class Effects {
   player = new T.Vector3()
-  onAbsorb = () => {}
+  onAbsorb = (_gilded: boolean) => {}
+  readonly techniques: TechniqueEffects
   private halo: T.LineLoop
   private haloTime = 0
   private highlight: T.Sprite
@@ -53,6 +55,7 @@ export class Effects {
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
   constructor(public scene: T.Object3D) {
+    this.techniques = new TechniqueEffects(scene)
     const blade = new T.Shape()
     blade.moveTo(-1.12, -0.33)
     blade.quadraticCurveTo(-0.48, 0.92, 1.18, 0.28)
@@ -395,7 +398,7 @@ export class Effects {
   whiteSparks(point: T.Vector3, count: number) {
     this.burst(point, count, 0.78, false, true)
   }
-  windStep(at: T.Vector3, direction: T.Vector3) {
+  windStep(at: T.Vector3, direction: T.Vector3, jade = false) {
     for (let i = 0; i < 24; i++) {
       const side = (Math.random() - 0.5) * 3.8
       const life = 0.17 + Math.random() * 0.21
@@ -406,7 +409,7 @@ export class Effects {
         t: life,
         max: life,
         size: 0.026 + Math.random() * 0.041,
-        color: new T.Color(0.84, 1.25, 0.94),
+        color: jade ? new T.Color(0.25, 2.9, 1.95) : new T.Color(0.84, 1.25, 0.94),
       })
     }
   }
@@ -469,8 +472,9 @@ export class Effects {
     prevTip: T.Vector3,
     id: number,
     stage: number,
+    tone: BladeTone = 'default',
   ) {
-    if (!this.trails.add(root, tip, id, stage)) return
+    if (!this.trails.add(root, tip, id, stage, tone)) return
     tangent.subVectors(tip, prevTip)
     if (tangent.lengthSq() < 0.003) return
     tangent.normalize()
@@ -486,7 +490,9 @@ export class Effects {
         max: life,
         size: 0.034 + Math.random() * 0.025,
         color:
-          stage === WIND_SLASH_STAGE
+          tone === 'ember' ? new T.Color(4.4, 1.43, 0.25)
+          : tone === 'jade' ? new T.Color(0.19, 3.5, 1.94)
+          : stage === WIND_SLASH_STAGE
             ? new T.Color(1.72, 0.66, 3.92)
           : stage === 3 || (stage === 2 && i === 1)
             ? new T.Color(3.5, 1.7, 0.45)
@@ -501,6 +507,7 @@ export class Effects {
     stage: number,
     lethal: boolean,
     execute: boolean,
+    tone: BladeTone = 'default',
   ) {
     tangent.subVectors(after, before)
     if (tangent.lengthSq() < 1e-7) tangent.set(1, 0, 0)
@@ -525,7 +532,9 @@ export class Effects {
         max: life,
         size: 0.043 + Math.random() * (execute ? 0.083 : 0.069),
         color:
-          windSlash
+          tone === 'ember' ? new T.Color(4.3, 1.55, 0.27)
+          : tone === 'jade' ? new T.Color(0.32, 3.42, 2.35)
+          : windSlash
             ? new T.Color(2.18, 0.76 + Math.random() * 0.83, 4.12)
           : stage === 3 || i % 4 === 0
             ? new T.Color(3.6, 1.64, 0.38)
@@ -546,8 +555,8 @@ export class Effects {
     this.ring.rotation.set(-0.33, yaw + 0.28, -0.49)
     this.ring.visible = true
   }
-  startWindSlash(origin: T.Vector3, facing: number) {
-    this.windSlash.start(origin, facing)
+  startWindSlash(origin: T.Vector3, facing: number, tone: BladeTone = 'default') {
+    this.windSlash.start(origin, facing, tone)
     this.ringTime = Math.min(this.ringTime, 0.055)
     for (const particle of this.particles)
       if (particle.fromParry) particle.t = Math.min(particle.t, 0.04)
@@ -561,7 +570,7 @@ export class Effects {
       seat ? 0.75 : 3.4,
     )
   }
-  absorb(from: T.Vector3, count: number) {
+  absorb(from: T.Vector3, count: number, gilded = false) {
     for (let i = 0; i < count; i++) {
       const max = 0.48 + 0.06 * i
       this.particles.push({
@@ -569,19 +578,30 @@ export class Effects {
         v: new T.Vector3(0, 1, 0),
         t: max,
         max,
-        size: 0.068,
-        color:
+        size: gilded ? .10 : .068,
+        color: gilded ? new T.Color(3.84, 2.38, .45) :
           i % 2 ? new T.Color(1.7, 1.24, 0.38) : new T.Color(0.36, 1.93, 1.54),
-        home: { from: from.clone(), phase: i * 2.4, last: i === count - 1 },
+        home: { from: from.clone(), phase: i * 2.4, last: i === count - 1, gilded },
       })
     }
   }
   levelUp() {
     this.haloTime = 0.66
+    for (let j = 0; j < 25; j++) {
+      const angle = j * 2.39996, radius = Math.sqrt(j / 25) * 1.4, life = .36 + Math.random() * .24
+      const x = Math.cos(angle), z = Math.sin(angle)
+      this.particles.push({
+        p: this.player.clone().add(new T.Vector3(x * radius, .19, z * radius)),
+        v: new T.Vector3(x * .79, 3.3 + Math.random() * 2.5, z * .79),
+        t: life, max: life, size: .044 + Math.random() * .055,
+        color: new T.Color(3.6, 2.32 + Math.random() * .55, .42),
+      })
+    }
   }
   resetField() {
     this.haloTime = this.shineTime = this.ringTime = 0
     this.windSlash.clear()
+    this.techniques.clear()
     this.shadows.clear()
     for (const seam of this.cutSeams) seam.time = 0
     for (const { mesh } of this.shockwaves) {
@@ -606,6 +626,7 @@ export class Effects {
       }
     }
     this.windSlash.update(dt)
+    this.techniques.update(dt)
     let contacts = 0
     tmp.quaternion.identity()
     for (const spot of this.shadows.values()) {
@@ -656,7 +677,7 @@ export class Effects {
       const s = this.particles[i]
       s.t -= dt
       if (s.t <= 0) {
-        if (s.home?.last) this.onAbsorb()
+        if (s.home?.last) this.onAbsorb(s.home.gilded)
         this.particles.splice(i, 1)
         continue
       }

@@ -5,9 +5,11 @@ import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
 import { Session } from '../flow/session'
+import { isTechnique } from '../game/techniques'
 import { settingRanges, type RangeSetting, type Settings } from '../flow/settings'
 import { cloudUniforms } from '../world/clouds'
 import type { World } from '../world/world'
+
 import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
@@ -76,7 +78,7 @@ export class Interface {
           break
         case 'techniques':
           this.overlay = 'techniques'
-          this.render('[data-action="inspect-technique"]')
+          this.render('[data-action="inspect-technique"], [data-action="dismiss-overlay"]')
           break
         case 'inspect-technique': {
           const open = button.getAttribute('aria-expanded') !== 'true'
@@ -118,6 +120,13 @@ export class Interface {
         case 'resume':
           this.game.resume()
           break
+        case 'defer-insight':
+          this.game.deferInsight()
+          break
+        case 'learn':
+          if (isTechnique(button.dataset.technique) && this.session.chooseTechnique(button.dataset.technique) &&
+              this.game.mode === 'insight') this.render('[data-action="learn"]')
+          break
         case 'title':
           this.session.title()
           break
@@ -148,6 +157,7 @@ export class Interface {
       this.overlay = undefined
       if (state.mode === 'title' && previous.mode !== 'opening') this.display.clear()
       if (state.mode === 'opening') this.render()
+      else if (state.mode === 'insight') this.render('[data-action="learn"]')
       else if (state.panel === 'settings')
         this.render(previous.mode === 'opening' ? '[data-action="replay-opening"]' : '[aria-selected="true"]')
       else if (state.panel === 'replace') this.render('[data-action="back"]')
@@ -195,8 +205,19 @@ export class Interface {
     const state = this.game.flow.state
     if (state.mode === 'opening' || state.mode === 'play') return
     const inSettings = state.panel === 'settings'
+    const inInsight = state.mode === 'insight'
+    if (inInsight && !event.repeat && /^(Digit|Numpad)[123]$/.test(event.code)) {
+      event.preventDefault()
+      const id = this.game.insightChoices[Number(event.code.slice(-1)) - 1]
+      if (id && this.session.chooseTechnique(id) && this.game.mode === 'insight')
+        this.render('[data-action="learn"]')
+      return
+    }
     if (event.code === 'Escape' && !event.repeat) {
-      if (this.overlay) {
+      if (inInsight) {
+        event.preventDefault()
+        this.game.deferInsight()
+      } else if (this.overlay) {
         this.game.sound.menuChime()
         this.dismissOverlay()
       } else if (inSettings) {
@@ -206,7 +227,7 @@ export class Interface {
       else if (state.mode === 'pause') this.game.resume()
       return
     }
-    if (!inSettings && !this.overlay && state.panel !== 'replace') return
+    if (!inSettings && !inInsight && !this.overlay && state.panel !== 'replace') return
     const target = document.activeElement
     const tab = target instanceof HTMLElement && target.dataset.tab
     const direction = event.code === 'ArrowLeft' || event.code === 'ArrowUp' ? -1 : 1
@@ -323,7 +344,7 @@ export class Interface {
     const state = g.flow.state
     if (state.mode === 'opening') this.film.blur = 0
     else {
-      const menu = state.panel !== 'home' || state.mode === 'pause' || state.mode === 'won' || state.mode === 'lost'
+      const menu = state.panel !== 'home' || state.mode === 'pause' || state.mode === 'insight' || state.mode === 'won' || state.mode === 'lost'
       this.film.blur = damp(this.film.blur, state.panel === 'settings' ? 0.2 : menu ? 1 : 0, menu ? 7.5 : 11, dt)
     }
     this.display.update(g, active, dt, entry, this.session.settings)

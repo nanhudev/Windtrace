@@ -8,10 +8,13 @@ import { sheathFocus } from '../actors/scabbard'
 import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from './combat'
-import { camps, closestCamp, Growth, totalFoes, type SkillId } from './field'
+import { camps, closestCamp, Growth, totalFoes } from './field'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
+import type { BladeTone } from '../render/technique-effects'
+import { techniqueTune, type Technique } from './techniques'
+import { GroundArc, sweepAt, type TechniqueStroke } from './technique-combat'
 import { Sound } from './audio'
 import { CombatDirector } from './combat-director'
 import { GameFlow, type PlayMode } from '../flow/flow'
@@ -23,6 +26,10 @@ type Strike = {
   point: Vector3
   sweep: Sweep
   cut?: ContactPlane
+  origin?: Vector3
+  tone?: BladeTone
+  stage?: number
+  technical?: boolean
 }
 type Defeat = { cut: ContactPlane; carry: Vector3; force: number; impact: boolean }
 type Crescent = {
@@ -36,6 +43,12 @@ type Crescent = {
   warned: boolean
 }
 const up = new Vector3(0, 1, 0)
+const freshStroke = (): TechniqueStroke => ({
+  resonant: false, chargingStride: false, cloudbreak: false,
+  landed: false, sentWave: false, chained: false,
+})
+const skillDirection = new Vector3(), skillPoint = new Vector3()
+const stretchedTip = new Vector3(), stretchedPrevTip = new Vector3()
 const contact = new Vector3(),
   mid = new Vector3(),
   vec = new Vector3(),
@@ -72,7 +85,19 @@ export class Run {
   fieldCount = totalFoes
   lastKill = -99
   lastXP = 0
+  lastXPBonus = 0
   xpNotice = 0
+  swordIntent = 0
+  strideMeters = 0
+  trialAttempts = 0
+  trialStreak = 0
+  trialBest = 0
+  trialGlow = 0
+  private autoInsight = true
+  private insightReadyAt = 0
+  private stroke = freshStroke()
+  private waves: { arc: GroundArc; facing: number }[] = []
+  private echoes: { origin: Vector3; time: number }[] = []
   ending = 0
   region = 0
   get remaining() {
@@ -133,6 +158,9 @@ export class Run {
   private dodgeBuffer = 0
   private backstep = false
   private dodgeDirection = new Vector3()
+  private dodgeOrigin = new Vector3()
+  private dodgeFacing = 0
+  private dodgedPrecisely = false
   private windSlashOrigin = new Vector3()
   private windSlashFacing = 0
   private windSlashFront = 0
@@ -150,6 +178,24 @@ export class Run {
   onEvent = (_name: string) => {}
   practice = false
   deathTime = 0
+  get strideReady() { return this.strideMeters >= techniqueTune.strideDistance }
+  get canChooseTechnique() {
+    return this.mode === 'play' && !this.practice && this.growth.pending > 0 &&
+      this.deathTime === 0 && this.ending === 0 && !this.canWindSlash &&
+      this.sword.stage < 0 && this.sword.stun === 0 && !this.sword.guarding &&
+      this.dodgeTime === 0 && this.stop === 0
+  }
+  private get insightSafe() {
+    const near = techniqueTune.insightClearance ** 2
+    const pos = this.physics.pos
+    return this.defeats.size === 0 &&
+      !this.enemies.some((e) => e.alert && e.pos.distanceToSquared(pos) < near) &&
+      !this.crescents.some((wave) => !wave.reflected && wave.pos.distanceToSquared(pos) < near)
+  }
+  get insightChoices() { return this.growth.choices(this.seed) }
+  get trialAccuracy() {
+    return this.trialAttempts > 0 ? Math.round(this.parries / this.trialAttempts * 100) : null
+  }
   get learnedWindSlash() {
     return this.growth.owned.has('wind-slash')
   }
@@ -186,7 +232,7 @@ export class Run {
       }
     })
     this.effects.player = physics.pos
-    this.effects.onAbsorb = () => this.sound.absorb()
+    this.effects.onAbsorb = (gilded) => this.sound.absorb(false, gilded)
     if (this.hero.scabbard)
       this.hero.scabbard.onBeat = (beat) => {
         if (this.mode !== 'play') return
@@ -204,18 +250,17 @@ export class Run {
     if (this.events.length > 240) this.events.shift()
     this.onEvent(name)
   }
-  learnSkill(skill: SkillId, spendUpgrade = true) {
-    if (this.mode !== 'play' || this.growth.owned.has(skill) || (spendUpgrade && !this.growth.pendingUpgrades))
-      return false
-    this.growth.owned.add(skill)
-    if (spendUpgrade) this.growth.pendingUpgrades--
+  private learnWindSlash() {
+    if (this.learnedWindSlash) return
+    this.growth.owned.add('wind-slash')
     this.emit('learn')
     this.onCheckpointChange()
-    return true
   }
 
   private resetField() {
     this.clearEncounter()
+    this.waves = []
+    this.echoes = []
     for (const e of this.enemies) {
       e.rig.dispose()
       this.effects.remove(e.id)
@@ -238,6 +283,27 @@ export class Run {
   private setMode(mode: PlayMode) {
     this.flow.go(mode)
   }
+  private applyTechniques() {
+    this.sword.guardExtension = this.growth.learned.has('listen') ? techniqueTune.guardExtension : 0
+    this.sword.attackRate = this.growth.learned.has('swallow') ? techniqueTune.attackRate : 1
+  }
+  openInsight() {
+    return this.canChooseTechnique && this.flow.go('insight')
+  }
+  deferInsight() {
+    if (this.mode !== 'insight') return
+    this.autoInsight = false
+    this.setMode('play')
+  }
+  chooseTechnique(id: Technique) {
+    if (this.mode !== 'insight' || !this.growth.learn(this.seed, id)) return false
+    this.applyTechniques()
+    this.sound.absorb(false, true)
+    this.emit('learn-' + id)
+    if (!this.growth.pending) this.setMode('play')
+    else this.onCheckpointChange()
+    return true
+  }
   start(
     seed = (Math.random() * 4294967295) >>> 0,
     practice = false,
@@ -250,12 +316,19 @@ export class Run {
     this.resetField()
     this.defeated.clear()
     this.completed = saved?.completed ?? false
-    this.growth.reset()
+    this.growth.restore(saved?.totalXp ?? 0, saved?.techniques)
+    this.swordIntent = this.strideMeters = this.trialAttempts = this.trialStreak = this.trialGlow = 0
+    this.autoInsight = true
+    this.insightReadyAt = saved ? saved.elapsed + 0.6 : 0
+    this.stroke = freshStroke()
+
     this.uid = 0
-    this.ending = this.xpNotice = this.lastXP = 0
+    this.ending = this.xpNotice = this.lastXP = this.lastXPBonus = 0
     this.lastKill = -99
     this.fieldCount = practice ? 1 : totalFoes
     this.region = 0
+    this.applyTechniques()
+
     this.lastFace = Math.PI
     this.physics.crowd = this.enemies
     this.events = []
@@ -310,10 +383,6 @@ export class Run {
       this.parries = saved.parries
       this.counters = saved.counters
       this.openingReleased = saved.tutorialReleased
-      this.growth.level = saved.level
-      this.growth.xp = saved.xp
-      this.growth.earned = saved.totalXp
-      this.growth.pendingUpgrades = saved.pendingUpgrades
       saved.owned.forEach((skill) => this.growth.owned.add(skill))
       this.region = closestCamp(this.physics.pos.x, this.physics.pos.z)
     }
@@ -371,12 +440,14 @@ export class Run {
       level: this.growth.level,
       xp: this.growth.xp,
       totalXp: this.growth.earned,
-      pendingUpgrades: this.growth.pendingUpgrades,
+      pendingUpgrades: this.growth.pending,
       owned: [...this.growth.owned],
       parries: this.parries,
       counters: this.counters,
       tutorialReleased: this.openingReleased,
       defeated: [...this.defeated].filter((id) => id <= totalFoes).sort((a, b) => a - b),
+      techniques: [...this.growth.learned],
+
       foes,
       completed: this.completed,
     }
@@ -474,7 +545,7 @@ export class Run {
     const slowPart = Math.min(Math.max(0, remaining), this.slow * TUNE.combat.slow)
     const impact = Math.max(0, remaining) + slowPart * (1 / TUNE.combat.slow - 1) + this.stop
     // Queue a tap on the first white frame and keep the active guard duration fixed.
-    return Math.max(0, impact - TUNE.combat.guardWindow + TUNE.combat.cueReserve)
+    return Math.max(0, impact - this.sword.window + TUNE.combat.cueReserve)
   }
   private beginWindStep(x: number, z: number) {
     const p = this.physics
@@ -485,19 +556,25 @@ export class Run {
       this.backstep ? Math.cos(this.input.yaw) : z,
     ).normalize()
     this.dodgeTime = TUNE.dodge.duration
-    this.dodgeCooldown = TUNE.dodge.cooldown
+    const learned = this.growth.learned
+    this.dodgeCooldown = TUNE.dodge.cooldown * (learned.has('swallow') ? techniqueTune.dodgeCooldown : 1)
+    this.dodgeOrigin.copy(p.pos)
+    this.dodgeFacing = p.facing
+    this.dodgedPrecisely = false
     this.dodgeBuffer = this.dodgeNotice = 0
     const launch = TUNE.dodge.speed * (this.backstep ? 0.64 : 0.88)
     p.vel.x = this.dodgeDirection.x * launch
     p.vel.z = this.dodgeDirection.z * launch
     this.sword.windStep()
     this.sound.windStep()
-    this.effects.windStep(p.pos, this.dodgeDirection)
+    const jade = this.strideReady || learned.has('afterimage')
+    this.effects.windStep(p.pos, this.dodgeDirection, jade)
+    if (jade) this.effects.techniques.ghost(p.pos, p.facing, false)
     this.emit('wind-step')
   }
   private damage(e: Enemy, n: number, force: number, strike: Strike, execute: boolean) {
     if (e.state === 'dead') return
-    vec.subVectors(e.pos, this.physics.pos)
+    vec.subVectors(e.pos, strike.origin ?? this.physics.pos)
     vec.y = 0
     vec.normalize()
     const died = e.take(Math.round(n), vec.x, vec.z, force)
@@ -515,9 +592,10 @@ export class Run {
       strike.point,
       strike.sweep.b0,
       strike.sweep.b1,
-      this.sword.stage,
+      strike.stage ?? this.sword.stage,
       died,
       execute,
+      strike.tone,
     )
     this.hits++
     this.emit('hit', e.id)
@@ -528,16 +606,21 @@ export class Run {
       this.hero.carry.kill()
       if (e.camp === 0 && e.id === 1) this.openingReleased = true
       if (!this.practice) {
-        const xp = this.growth.award(e.kind, this.sword.stage === 3 || execute)
+        const xp = this.growth.award(e.kind, !!strike.technical)
         this.lastXP = xp.value
+        this.lastXPBonus = xp.bonus
         this.xpNotice = 1.6
         this.effects.absorb(mid, 3 + (e.id % 3))
-        if (xp.levels) {
-          this.hp = Math.min(TUNE.health, this.hp + 12 * xp.levels)
-          this.effects.levelUp()
-          this.sound.absorb(true)
-          this.emit('level')
+        if (xp.bonus > 0) {
+          this.effects.absorb(mid, Math.max(2, Math.ceil(xp.bonus / 12)), true)
+          this.hp = Math.min(TUNE.health, this.hp + techniqueTune.technicalHeal)
+          this.emit('technical-kill', e.id)
         }
+        if (this.growth.learned.has('return')) {
+          this.hp = Math.min(TUNE.health, this.hp + techniqueTune.killHeal)
+          this.emit('return', e.id)
+        }
+        if (xp.levels) this.levelUp(xp.levels)
       }
       if (this.practice || this.remaining === 0 || (e.kind === 'duelist' && !this.completed))
         this.ending = Math.max(2.05, e.duration + 1.05)
@@ -545,6 +628,30 @@ export class Run {
       this.emit('kill', e.id)
       if (!this.practice && e.camp >= 0) this.onCheckpointChange()
     }
+  }
+  private levelUp(levels: number) {
+    this.hp = Math.min(TUNE.health, this.hp + techniqueTune.levelHeal * levels)
+    this.autoInsight = true
+    this.insightReadyAt = this.elapsed + techniqueTune.insightDelay
+    const origin = this.physics.pos
+    this.effects.levelUp()
+    this.effects.techniques.ring(origin, techniqueTune.levelRadius, 'gold')
+    this.sound.absorb(true)
+    for (const e of this.enemies) {
+      if (e.state === 'dead' || e.spec.rank !== 'normal' || e.pos.distanceToSquared(origin) > techniqueTune.levelRadius ** 2)
+        continue
+      e.wake()
+      e.knock.subVectors(e.pos, origin)
+      e.knock.y = 0
+      if (e.knock.lengthSq() < 0.001) e.knock.set(Math.sin(e.face), 0, Math.cos(e.face))
+      e.knock.normalize().multiplyScalar(8.4)
+      e.hitDirection.copy(e.knock).normalize()
+      e.hitPower = 0.9
+      e.landed = true
+      e.attackLive = false
+      e.enter('stagger', 0.35)
+    }
+    this.emit('level')
   }
   private prepareDefeat(e: Enemy, strike: Strike, force: number, forward: Vector3, execute: boolean) {
     const root = e.rig.root
@@ -601,10 +708,15 @@ export class Run {
     } else if (heavy && !pending.impact) this.effects.shock(e.pos, 2.1, 0xad8f60)
     if (severed) this.emit('sever', e.id)
   }
+  private get strokeTone(): BladeTone {
+    if (this.stroke.resonant || this.stroke.cloudbreak) return 'ember'
+    return this.stroke.chargingStride ? 'jade' : 'default'
+  }
+
   private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
-    const s = this.sword
-    const spec = s.spec
+    const s = this.sword, spec = s.spec, stroke = this.stroke
     const windSlash = s.stage === WIND_SLASH_STAGE
+    const riposte = s.stage === 3 || windSlash
     const point = cut?.point ?? contact
     if (this.practice && !this.learnedWindSlash) {
       this.effects.whiteSparks(point, 10)
@@ -612,24 +724,41 @@ export class Run {
       this.stop = Math.max(this.stop, 0.028)
       return
     }
-    const hit =
-      'damage' in spec
-        ? { damage: spec.damage, execute: false }
-        : windSlashHit(e.hp, e.spec.hp, e.spec.rank)
+
+    const hit = 'damage' in spec
+      ? { damage: spec.damage, execute: false }
+      : windSlashHit(e.hp, e.spec.hp, e.spec.rank)
+    const first = !stroke.landed
+    stroke.landed = true
+    if (first) {
+      if (stroke.resonant) {
+        this.swordIntent = 0
+        this.emit('resonance', e.id)
+      } else if (s.iai && this.growth.learned.has('resonance')) {
+        this.swordIntent = Math.min(2, this.swordIntent + 1)
+      }
+      if (stroke.chargingStride) {
+        this.strideMeters = 0
+        this.emit('stride', e.id)
+      }
+    }
+
+    const pierces = stroke.resonant || stroke.cloudbreak
+    if (stroke.resonant || (stroke.cloudbreak && e.armored)) e.break(undefined, true)
+    const damage = hit.execute ? hit.damage : hit.damage * this.growth.damageScale *
+      (stroke.chargingStride ? techniqueTune.strideDamage : 1) *
+      (stroke.resonant ? 2 : 1) *
+      (stroke.cloudbreak ? techniqueTune.cloudbreakDamage : 1) *
+      (e.armored && !windSlash && !pierces ? 0.62 : 1)
+    const heavy = riposte || s.stage === 2 || pierces || stroke.chargingStride
     this.hero.motion.contact(s.stage)
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     this.hitDirection.copy(impactDir)
-    const heavy = windSlash || s.stage === 2 || s.stage === 3
-    const firstContact = !windSlash || this.windSlashDamage === 0
-    const firstExecution = hit.execute && !this.windSlashExecuted
     const hpBefore = e.hp
-    this.damage(
-      e,
-      e.armored && !windSlash ? hit.damage * 0.62 : hit.damage,
-      heavy ? 8 : 3,
-      { sweep, cut, point },
-      hit.execute,
-    )
+    const firstExecution = hit.execute && !this.windSlashExecuted
+    this.damage(e, damage, stroke.chargingStride ? 13 : heavy ? 8 : 3, {
+      sweep, cut, point, tone: this.strokeTone, technical: riposte || s.iai,
+    }, hit.execute)
     if (windSlash) {
       this.windSlashDamage += hpBefore - e.hp
       this.windSlashNotice = 0.82
@@ -638,10 +767,10 @@ export class Run {
     if (hit.execute) {
       if (firstExecution) this.sound.windSlashExecute()
       this.emit('execute', e.id)
-    } else if (firstContact) {
+    } else if (!windSlash || first) {
       this.sound.hit(heavy)
     }
-    if (firstContact || firstExecution) {
+    if (!windSlash || first || firstExecution) {
       this.stop = Math.max(
         this.stop,
         hit.execute ? TUNE.combat.windSlash.executeStop : TUNE.combat.hitstop[s.stage],
@@ -652,8 +781,89 @@ export class Run {
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
       this.emit('riposte-hit', e.id)
     }
-    if ((s.stage === 3 || windSlash) && e.camp === 0 && e.id === 1)
-      this.openingReleased = true
+    if (riposte && e.camp === 0 && e.id === 1) this.openingReleased = true
+    if (first && riposte && this.growth.learned.has('undertow')) {
+      const { radius, damage } = techniqueTune.undertow
+      this.effects.techniques.ring(this.physics.pos, radius, 'ember')
+      this.radialTechnique(this.physics.pos, radius, damage, 'ember', e)
+      this.emit('undertow', e.id)
+    }
+    if (riposte || s.stage === 2) this.linkStrike(e, stroke)
+  }
+
+  private auxiliaryHit(e: Enemy, origin: Vector3, damage: number, force: number, tone: BladeTone) {
+    skillDirection.subVectors(e.pos, origin)
+    skillDirection.y = 0
+    if (skillDirection.lengthSq() < 0.0001)
+      skillDirection.set(Math.sin(e.face), 0, Math.cos(e.face))
+    skillDirection.normalize()
+    skillPoint.copy(e.pos).y += e.spec.h * 0.55
+    const sweep = sweepAt(skillPoint, skillDirection, e.spec.r + 0.3)
+    this.damage(e, damage * (e.armored ? .62 : 1), force, {
+      sweep, point: skillPoint, origin, tone, stage: 2,
+    }, false)
+  }
+
+  private radialTechnique(origin: Vector3, radius: number, damage: number, tone: BladeTone, exclude?: Enemy) {
+    for (const e of this.enemies) {
+      const distance = Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z)
+      if (e === exclude || e.state === 'dead' || distance > radius || Math.abs(e.pos.y - origin.y) > 1.9) continue
+      this.auxiliaryHit(e, origin, damage, 9, tone)
+    }
+  }
+
+  private linkStrike(target: Enemy, stroke: TechniqueStroke) {
+    if (stroke.chained || !this.growth.learned.has('chainstar')) return
+    stroke.chained = true
+    const chain = techniqueTune.chain
+    const candidates = this.enemies.filter((e) =>
+      e !== target && e.state !== 'dead' && e.pos.distanceToSquared(target.pos) <= chain.range ** 2
+    ).sort((a, b) =>
+      a.pos.distanceToSquared(target.pos) - b.pos.distanceToSquared(target.pos) || a.id - b.id
+    ).slice(0, chain.limit)
+    let previous = target
+    for (const e of candidates) {
+      const source = e.pos.distanceToSquared(previous.pos) <= chain.range ** 2 ? previous : target
+      const from = source.pos.clone(), to = e.pos.clone()
+      from.y += source.spec.h * 0.53
+      to.y += e.spec.h * 0.53
+      this.effects.techniques.chain(from, to)
+      this.auxiliaryHit(e, source.pos, chain.damage, 4, 'jade')
+      this.emit('chainstar', e.id)
+      previous = e
+    }
+  }
+
+  private tickTechniques(real: number, world: number) {
+    for (let i = this.echoes.length - 1; i >= 0; i--) {
+      const echo = this.echoes[i]
+      echo.time -= real
+      if (echo.time > 0) continue
+      const { radius, damage } = techniqueTune.echo
+      this.effects.techniques.ring(echo.origin, radius, 'jade')
+      this.sound.windStep()
+      this.radialTechnique(echo.origin, radius, damage, 'jade')
+      this.emit('afterimage-hit')
+      this.echoes.splice(i, 1)
+    }
+    if (world === 0) return
+    for (let i = this.waves.length - 1; i >= 0; i--) {
+      const { arc, facing } = this.waves[i]
+      arc.advance(world)
+      this.effects.techniques.whitewake(arc, facing)
+      for (const e of this.enemies) {
+        if (e.state === 'dead' || arc.hits.has(e.id)) continue
+        const sweep = arc.contact(e.pos, e.spec.r, e.spec.h, contact)
+        if (!sweep) continue
+        arc.hits.add(e.id)
+        this.damage(e, techniqueTune.wave.damage * (e.armored ? .62 : 1), 5.5, {
+          sweep, point: contact, tone: 'jade', stage: 2,
+        }, false)
+        this.emit('whitewake-hit', e.id)
+        this.linkStrike(e, arc.stroke)
+      }
+      if (arc.ended) this.waves.splice(i, 1)
+    }
   }
   private fireWindSlash() {
     const s = this.sword, spec = TUNE.combat.windSlash
@@ -664,7 +874,7 @@ export class Run {
     if (previous === 0) {
       origin.copy(this.physics.pos)
       this.windSlashFacing = this.physics.facing
-      this.effects.startWindSlash(origin, this.windSlashFacing)
+      this.effects.startWindSlash(origin, this.windSlashFacing, this.strokeTone)
       this.effects.glint(this.hero.tip, false)
       this.sound.windSlash()
       this.pulse = Math.max(this.pulse, 0.43)
@@ -722,6 +932,14 @@ export class Run {
         this.sound.nearDodge()
         this.emit('near-dodge', e.id)
       }
+      if (!this.dodgedPrecisely && this.growth.learned.has('afterimage')) {
+        this.dodgedPrecisely = true
+        this.dodgeCooldown = 0
+        const origin = this.dodgeOrigin.clone()
+        this.echoes.push({ origin, time: techniqueTune.echo.delay })
+        this.effects.techniques.ghost(origin, this.dodgeFacing, true)
+        this.emit('afterimage', e.id)
+      }
       return
     }
     if (this.sword.guardLeft > 0) {
@@ -735,6 +953,17 @@ export class Run {
       if (!projectile || e.state !== 'dead') e.break(vec.normalize())
       this.target = e
       this.parries++
+      if (this.growth.learned.has('resonance')) this.swordIntent = Math.min(2, this.swordIntent + 1)
+      if (this.practice) {
+        this.trialStreak++
+        this.trialBest = Math.max(this.trialBest, this.trialStreak)
+        if (this.trialStreak === 3 || this.trialStreak === 5) {
+          this.trialGlow = this.trialStreak === 5 ? 1.2 : 0.85
+          this.effects.glint(this.hero.tip, true)
+          this.sound.absorb(false, true)
+          this.emit('trial-' + this.trialStreak)
+        }
+      }
       this.stop = TUNE.combat.parryStop
       this.slow = TUNE.combat.slowDuration
       this.film = Math.max(this.film, .92)
@@ -747,7 +976,7 @@ export class Run {
       if (e.kind === 'guardian') this.sound.stoneBreak(this.enemyPan(e))
       this.cueGuard('perfect')
       this.emit('parry', e.id)
-      this.learnSkill('wind-slash', false)
+      this.learnWindSlash()
       if (projectile) {
         projectile.reflected = true
         projectile.dir.subVectors(e.pos, projectile.pos).y = 0
@@ -762,7 +991,9 @@ export class Run {
     const incoming = projectile ? Math.atan2(-projectile.dir.x, -projectile.dir.z) : this.angleTo(e)
     const front = Math.abs(deltaAngle(this.physics.facing, incoming)) <= TUNE.combat.blockHalfAngle
     const blocked = this.input.guardHeld && this.sword.guarding && front
-    const damage = Math.round(e.spec.damage * (projectile ? 1.18 : e.beat.weight) * (blocked ? TUNE.combat.blockDamage : 1))
+    const chip = TUNE.combat.blockDamage * (this.growth.learned.has('listen') ? .5 : 1)
+    const damage = Math.max(1, Math.round(e.spec.damage * (projectile ? 1.18 : e.beat.weight) * (blocked ? chip : 1)))
+    this.swordIntent = this.trialStreak = 0
     this.hp = Math.max(0, this.hp - damage)
     this.taken++
     this.hero.carry.hurt()
@@ -778,7 +1009,7 @@ export class Run {
       this.physics.repel(e.pos, 1.95)
       this.effects.whiteSparks(contact, 20)
       this.sound.guard()
-      this.cueGuard(this.sword.guardAge > TUNE.combat.guardWindow ? 'early' : 'blocked')
+      this.cueGuard(this.sword.guardAge > this.sword.window ? 'early' : 'blocked')
       this.emit('block', e.id)
     } else {
       this.sword.hit()
@@ -903,6 +1134,7 @@ export class Run {
   }
   tick(h: number) {
     if (this.mode !== 'play') return
+    if (this.input.windSlash > 0 && this.openInsight()) return
     this.elapsed += h
     if (this.deathTime > 0) {
       this.deathTime = Math.max(0, this.deathTime - h)
@@ -931,6 +1163,7 @@ export class Run {
     }
     this.xpNotice = Math.max(0, this.xpNotice - h)
     this.guardFX = Math.max(0, this.guardFX - h)
+    this.trialGlow = Math.max(0, this.trialGlow - h)
     this.guardFeedbackTime = Math.max(0, this.guardFeedbackTime - h)
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - h)
     this.dodgeBuffer = Math.max(0, this.dodgeBuffer - h)
@@ -956,7 +1189,9 @@ export class Run {
     const i = this.input,
       s = this.sword,
       p = this.physics,
-      oldStage = s.stage
+      oldStage = s.stage,
+      guardWasOpen = s.guardLeft > 0,
+      learned = this.growth.learned
     const [mx, mz] = i.direction()
     const carrying = this.hero.carry
     const pressedStep = i.dodge > 0
@@ -975,6 +1210,10 @@ export class Run {
       stepping: dodging,
       guardDelay: s.pendingGuard || pressedGuard ? this.guardDelay() : 0,
     })
+    if (this.practice) {
+      if (s.guardOpened) this.trialAttempts++
+      if (guardWasOpen && s.guardLeft <= 0) this.trialStreak = 0
+    }
     const windSlash = s.stage === WIND_SLASH_STAGE
     const followup = s.stage === 3 || windSlash
     carrying.intent(
@@ -984,10 +1223,15 @@ export class Run {
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
       s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
+      learned.has('return') ? techniqueTune.quietScale : 1,
     )
     i.sheath = 0
     i.guard = i.windSlash = i.dodge = 0
     if (s.started) {
+      this.stroke = freshStroke()
+      this.stroke.resonant = this.swordIntent === 2 && (followup || s.iai)
+      this.stroke.cloudbreak = s.iai && learned.has('cloudbreak')
+      this.stroke.chargingStride = this.strideReady
       const target = s.stage === 3 ? this.target : null
       this.riposteTarget = target && target.state !== 'dead' &&
         target.pos.distanceToSquared(p.pos) <= TUNE.combat.counterRange ** 2 &&
@@ -1051,7 +1295,11 @@ export class Run {
       )
       this.fragments.step(world)
       i.jump = 0
-      const speed = Math.hypot(p.pos.x - p.previous.x, p.pos.z - p.previous.z) / actor
+      const traveled = Math.hypot(p.pos.x - p.previous.x, p.pos.z - p.previous.z)
+      const speed = traveled / actor
+      const running = moving && s.stage < 0 && s.stun === 0 && p.grounded && speed >= TUNE.move.combatSpeed * 0.84
+      if (learned.has('stride') && (dodging || running))
+        this.strideMeters = Math.min(techniqueTune.strideDistance, this.strideMeters + traveled)
       const guarding = s.guarding || this.guardFX > 0.58
       const pose = s.stun > 0 ? 'stagger' : dodging ? 'dodge' :
         s.stage >= 0 ? 'cut' : guarding ? 'guard' : speed > 0.28 ? 'walk' : 'idle'
@@ -1078,10 +1326,23 @@ export class Run {
         if (++this.stepCount % 3 === 0) this.sound.cloak()
       }
     }
-    const base = this.hero.base,
-      prevBase = this.hero.prevBase,
-      tip = this.hero.tip,
-      prevTip = this.hero.prevTip
+    const { base, prevBase } = this.hero
+    const reach = s.iai && this.stroke.cloudbreak ? techniqueTune.cloudbreakRange : 1
+    const tip = reach === 1 ? this.hero.tip : stretchedTip.lerpVectors(base, this.hero.tip, reach)
+    const prevTip = reach === 1 ? this.hero.prevTip : stretchedPrevTip.lerpVectors(prevBase, this.hero.prevTip, reach)
+    const tone = s.stage >= 0 ? this.strokeTone : 'default'
+    const aura = this.trialGlow > 0 ? 'gold' :
+      this.swordIntent === 2 || tone === 'ember' ? 'ember' :
+      this.strideReady || tone === 'jade' || (learned.has('afterimage') && (dodging || this.dodgeCooldown === 0))
+        ? 'jade' : 'default'
+    this.effects.techniques.bladeAura(base, tip, this.hero.exposed ? aura : 'default')
+    if (!frozen && s.stage === 2 && s.active && this.hero.exposed &&
+        learned.has('whitewake') && !this.stroke.sentWave) {
+      this.stroke.sentWave = true
+      this.waves.push({ arc: new GroundArc(p.pos.clone(), p.facing, this.stroke), facing: p.facing })
+      this.sound.windStep()
+      this.emit('whitewake')
+    }
     if (
       !frozen &&
       this.hero.exposed &&
@@ -1089,13 +1350,13 @@ export class Run {
       s.phase >= s.spec.open &&
       s.phase <= s.spec.close + 0.1
     ) {
-      this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move)
+      this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move, tone)
     }
     if (windSlash && !frozen && this.hero.exposed && s.phase >= s.spec.open) this.fireWindSlash()
     if (s.active && !frozen && this.hero.exposed && !windSlash) {
       const sweep: Sweep = { a0: prevBase, b0: prevTip, a1: base, b1: tip }
       for (const e of this.enemies) {
-        if (e.state === 'dead' || s.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 16) continue
+        if (e.state === 'dead' || s.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 16 * reach ** 2) continue
         const locked = s.stage === 3 && e === this.riposteTarget
         if (locked && !this.clearPath(e)) continue
         const physical = swordContact(
@@ -1119,6 +1380,7 @@ export class Run {
         this.bladeHit(e, sweep, cut)
       }
     }
+    this.tickTechniques(frozen ? 0 : h, world)
     if ((oldStage === 3 || oldStage === WIND_SLASH_STAGE) && s.stage !== oldStage)
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
     this.director.update(this.worldTime, p.pos, this.enemies, this.practice)
@@ -1206,5 +1468,7 @@ export class Run {
         this.setMode('won')
       }
     }
+    if (this.autoInsight && this.elapsed >= this.insightReadyAt && this.canChooseTechnique && this.insightSafe)
+      this.openInsight()
   }
 }

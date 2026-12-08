@@ -224,7 +224,9 @@ try {
     failures.push(error)
   }
   const failedChecks = []
-  for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
+  for (const [mode, receipt] of [
+    ['mechanics', 'V03-combat'], ['systems', 'V03-systems'], ['techniques', 'V03-techniques'],
+  ]) {
     const response = page.waitForResponse(
       (reply) => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
       { timeout: 60_000 },
@@ -251,7 +253,16 @@ try {
     (reply) => reply.url().endsWith('/__windtrace_capture?name=V03-journey.json'),
     { timeout: 140_000 },
   )
-  await page.goto(url + '/?qa=acceptance&fast=1')
+  await page.goto(url + '/?qa=acceptance&fast=1', { waitUntil: 'domcontentloaded' })
+  await page.evaluate(async () => {
+    const { Film } = await import('/src/render/film.ts')
+    const render = Film.prototype.render
+    let frames = 0
+    // The full field replay keeps running the fixed combat steps between sampled draws.
+    Film.prototype.render = function (...args) {
+      if (frames++ % 24 === 0) render.apply(this, args)
+    }
+  })
   const { result, time, uniqueKills, kills, parries, counters, hp, visited, spawned } =
     (await journey).request().postDataJSON()
   console.log(JSON.stringify({ result, time, kills, parries, counters, hp, visited, spawned }))

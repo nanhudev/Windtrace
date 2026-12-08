@@ -256,7 +256,7 @@ export async function fieldChecks(g: Run) {
       !!struck &&
       struck.caps > 0 &&
       struck.shapes.every((n) => n > 0) &&
-      bonus === 30,
+      bonus === 33,
     {
       struck,
       bonus,
@@ -317,6 +317,8 @@ export async function fieldChecks(g: Run) {
     profiles,
   )
   start()
+  g.hero.carry.draw('manual')
+  g.hero.carry.advance(1)
   const ordinary = g.enemies[0]
   ordinary.pos.set(0, height(0, 3.42), 3.42)
   ordinary.hp = 1
@@ -330,7 +332,7 @@ export async function fieldChecks(g: Run) {
     g.kills === 1 &&
       severed &&
       g.fragments.pieces.length === 2 &&
-      g.growth.earned === 25,
+      g.growth.earned === 26,
     { kills: g.kills, xp: g.growth.earned, severed },
   )
   const other = g.enemies[0]
@@ -342,12 +344,10 @@ export async function fieldChecks(g: Run) {
   g.hp = 52
   tap(0)
   tick(70)
-  key('KeyE')
-  tick(1)
   expect(
-    '升级直接回血，战斗继续',
-    g.mode === 'play' && g.growth.level === 2 && g.hp === 64 && g.sword.stage < 0,
-    { level: g.growth.level, hp: g.hp, mode: g.mode, stage: g.sword.stage },
+    '升级立即回血并保留战斗内领悟机会',
+    g.growth.level === 2 && g.hp === 67 && g.growth.pending === 1 && g.sword.stage < 0,
+    { level: g.growth.level, hp: g.hp, mode: g.mode, pending: g.growth.pending },
   )
   const combos = []
   for (const stage of [1, 2]) {
@@ -369,7 +369,7 @@ export async function fieldChecks(g: Run) {
   }
   expect(
     '二段与三段终结击均能切开同一目标',
-    combos.every((c) => c.finisher === c.stage && c.kills === 1 && c.caps > 0 && c.xp === 25),
+    combos.every((c) => c.finisher === c.stage && c.kills === 1 && c.caps > 0 && c.xp === 26),
     combos,
   )
   start()

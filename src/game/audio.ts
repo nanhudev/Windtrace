@@ -238,8 +238,8 @@ export class Sound {
     }
     if (beat === 'flick') this.air(1250, 2900, 0.065, 0.15)
   }
-  absorb(level = false) {
-    const notes = level ? [392, 494, 659] : [622, 831]
+  absorb(level = false, gilded = false) {
+    const notes = level ? [392, 494, 659] : gilded ? [988, 1319, 1760] : [622, 831]
     notes.forEach((f, i) =>
       this.tone(
         f,
