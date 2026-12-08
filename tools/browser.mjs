@@ -16,6 +16,7 @@ export async function launch(size = { width: 1280, height: 720 }) {
       '--no-sandbox',
       '--disable-dev-shm-usage',
       '--ignore-gpu-blocklist',
+      ...(process.env.WINDTRACE_QA_ANGLE ? ['--use-gl=angle', '--use-angle=' + process.env.WINDTRACE_QA_ANGLE] : []),
       '--disable-background-timer-throttling',
       '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows',

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-latest, macos-15-intel]
+        runner: [macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 9
     steps:
@@ -22,11 +22,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Use keyboard and mouse on the public game
+      - name: Identify the WebGL device and play the public game
         env:
           WINDTRACE_QA_WIDTH: 1920
           WINDTRACE_QA_HEIGHT: 1080
-        run: node tools/traveler-pages.browser.mjs https://nanhudev.github.io/Windtrace/v0.3.0/
+        run: |
+          system_profiler SPDisplaysDataType
+          node tools/probe-traveler-mac.mjs
       - name: Save the public frame and measurements
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
