@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
-import { Sword, swordContact, windSlashHit } from '../src/game/combat'
+import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from '../src/game/combat'
 import { TUNE, WIND_SLASH_STAGE } from '../src/core/config'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
@@ -58,10 +58,33 @@ test('execution uses strict pre-hit thresholds and ignores boss health', () => {
     const below = windSlashHit(threshold - 0.1, maxHp, rank)
     assert.ok(below.execute && below.damage >= threshold - 0.1)
     const at = windSlashHit(threshold, maxHp, rank)
-    assert.ok(!at.execute && at.damage < threshold)
+    assert.deepEqual(at, { execute: false, damage: TUNE.combat.windSlash.damageByRank[rank] })
     assert.equal(windSlashHit(0, maxHp, rank).execute, false)
   }
-  assert.equal(windSlashHit(1, maxHp, 'boss').execute, false)
+  assert.deepEqual(windSlashHit(1, maxHp, 'boss'), { execute: false, damage: 34 })
+})
+test('the slash wave travels through the front arc and leaves the rear and high ground clear', () => {
+  const origin = new V(4, 0, 2)
+  const facing = Math.PI - 0.34
+  const { open, close, range } = TUNE.combat.windSlash
+  const frontAtRelease = windSlashRadius(open)
+  assert.ok(frontAtRelease < 1)
+  assert.equal(windSlashRadius(close), range)
+  const contact = new V()
+  const hits = (distance: number, bearing: number, y = 0, previous = 0, front: number = range) => {
+    const angle = facing + bearing * Math.PI / 180
+    const foot = new V(origin.x + Math.sin(angle) * distance, y, origin.z + Math.cos(angle) * distance)
+    return windSlashContact(origin, facing, previous, front, foot, 0.38, 1.7, contact)
+  }
+  assert.ok(hits(0.28, 57, 0, 0, frontAtRelease))
+  assert.ok(hits(5.9, 64))
+  assert.ok(hits(5.9, -64))
+  assert.ok(!hits(5.9, 80))
+  assert.ok(!hits(1.6, 180))
+  assert.ok(!hits(6.45, 0))
+  assert.ok(!hits(3, 0, 3.8))
+  assert.ok(!hits(5.6, 0, 0, 2, 3))
+  assert.ok(!hits(2, 0, 0, 4, 5))
 })
 test('same attack retains per-target hit history, chaining clears it', () => {
   const s = new Sword()

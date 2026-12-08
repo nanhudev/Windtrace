@@ -436,9 +436,9 @@ kbd {
   font-size: 20px;
   letter-spacing: 0.2em;
 }
-.execution-text {
-  color: #ffbd7d;
-  text-shadow: 0 0 12px #d77336a8;
+.wind-slash-text {
+  color: #e8d8ff;
+  text-shadow: 0 0 12px #906dd9b5;
 }
 .elite {
   position: absolute;

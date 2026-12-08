@@ -270,8 +270,10 @@ export class Interface {
           g.sword.canCounter
             ? '<strong class="counter-text">精准防反</strong><span><kbd>左键</kbd> 反击</span>' +
               (g.canWindSlash ? '<span><kbd>E</kbd> 大斜斩</span>' : '')
-            : g.executeNotice > 0
-              ? '<strong class="counter-text execution-text">斩杀</strong>'
+            : g.windSlashNotice > 0
+              ? '<strong class="counter-text wind-slash-text">' +
+                (g.windSlashExecuted ? '斩杀' : '斜斩命中') +
+                '</strong><span>−' + Math.round(g.windSlashDamage) + ' HP</span>'
               : g.practice
                 ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
                 : g.kills === 0 && g.elapsed < 8

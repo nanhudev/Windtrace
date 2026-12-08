@@ -6,7 +6,13 @@ import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
 import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
-import { Sword, swordContact, windSlashHit } from './combat'
+import {
+  Sword,
+  swordContact,
+  windSlashContact,
+  windSlashHit,
+  windSlashRadius,
+} from './combat'
 import { camps, closestCamp, Growth, totalFoes } from './field'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
@@ -21,8 +27,8 @@ type Strike = {
 const contact = new Vector3(),
   mid = new Vector3(),
   vec = new Vector3(),
-  windTip = new Vector3(),
-  priorWindTip = new Vector3(),
+  windSight = new Vector3(),
+  windDirection = new Vector3(),
   impactDir = new Vector3()
 export class Run {
   mode: Mode = 'title'
@@ -71,11 +77,16 @@ export class Run {
   pulse = 0
   hurt = 0.0
   guardFX = 0
-  executeNotice = 0
+  windSlashNotice = 0
+  windSlashDamage = 0
+  windSlashExecuted = false
   stepCount = 0
   private uid = 0
   private lastFace = Math.PI
   private target: Enemy | null = null
+  private windSlashOrigin = new Vector3()
+  private windSlashFacing = 0
+  private windSlashFront = 0
   debug = false
   events: { t: number; name: string; id?: number }[] = []
   changed = () => {}
@@ -151,6 +162,8 @@ export class Run {
     this.physics.crowd = this.enemies
     this.events = []
     this.target = null
+    this.windSlashExecuted = false
+    this.windSlashDamage = this.windSlashFront = 0
     this.elapsed =
       this.worldTime =
       this.kills =
@@ -164,7 +177,7 @@ export class Run {
       this.pulse =
       this.hurt =
       this.guardFX =
-      this.executeNotice =
+      this.windSlashNotice =
       this.stepCount =
         0
     this.hp = TUNE.health
@@ -271,7 +284,7 @@ export class Run {
     mid.y += e.spec.h * 0.58
     this.effects.slashContact(
       strike.point,
-      strike.sweep.b0,
+      this.sword.stage === WIND_SLASH_STAGE ? strike.sweep.a1 : strike.sweep.b0,
       strike.sweep.b1,
       this.sword.stage,
       died,
@@ -332,7 +345,10 @@ export class Run {
       'damage' in spec
         ? { damage: spec.damage, execute: false }
         : windSlashHit(e.hp, e.spec.hp, e.spec.rank)
-    this.hero.motion.contact(s.stage)
+    const firstHit = !windSlash || this.windSlashDamage === 0
+    const firstExecution = hit.execute && !this.windSlashExecuted
+    const hpBefore = e.hp
+    if (firstHit) this.hero.motion.contact(s.stage)
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     e.rig.recoil(impactDir, s.stage >= 2 ? 11 : 8)
     this.damage(
@@ -342,21 +358,80 @@ export class Run {
       { sweep, cut, point: cut?.point ?? contact },
       hit.execute,
     )
+    if (windSlash) {
+      this.windSlashDamage += hpBefore - e.hp
+      this.windSlashNotice = 0.82
+      this.windSlashExecuted ||= hit.execute
+    }
     if (hit.execute) {
-      this.executeNotice = 0.72
-      this.sound.windSlashExecute()
+      if (firstExecution) this.sound.windSlashExecute()
       this.emit('execute', e.id)
-    } else {
+    } else if (firstHit) {
       this.sound.hit(s.stage >= 2)
     }
-    this.stop = Math.max(
-      this.stop,
-      hit.execute ? TUNE.combat.windSlash.executeStop : TUNE.combat.hitstop[s.stage],
-    )
-    this.pulse = Math.max(this.pulse, hit.execute ? 0.67 : windSlash ? 0.43 : 0.28)
+    if (firstHit || firstExecution) {
+      this.stop = Math.max(
+        this.stop,
+        hit.execute ? TUNE.combat.windSlash.executeStop : TUNE.combat.hitstop[s.stage],
+      )
+      this.pulse = Math.max(this.pulse, hit.execute ? 0.67 : windSlash ? 0.48 : 0.28)
+    }
     if (s.stage === 3) {
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
       this.emit('riposte-hit', e.id)
+    }
+  }
+  private advanceWindSlash() {
+    const s = this.sword, spec = TUNE.combat.windSlash
+    const previous = this.windSlashFront
+    const front = windSlashRadius(s.phase)
+    if (front <= previous) return
+    this.windSlashFront = front
+
+    const origin = this.windSlashOrigin
+    if (previous === 0) {
+      origin.copy(this.physics.pos)
+      this.windSlashFacing = this.physics.facing
+      this.effects.startWindSlash(origin, this.windSlashFacing)
+      this.effects.glint(this.hero.tip, false)
+      this.sound.windSlash()
+      this.pulse = Math.max(this.pulse, 0.43)
+    }
+    this.effects.windSlash.advance(front)
+
+    const facing = this.windSlashFacing
+    windSight.copy(origin).y += spec.height
+    for (const e of this.enemies) {
+      if (e.state === 'dead' || s.seen.has(e.id)) continue
+      if (!windSlashContact(
+        origin, facing, previous, front, e.pos, e.spec.r, e.spec.h, contact,
+      ))
+        continue
+      windDirection.subVectors(contact, windSight)
+      const distance = windDirection.length()
+      if (
+        distance > 0.06 &&
+        this.physics.blocked(windSight, windDirection.multiplyScalar(1 / distance), distance)
+      )
+        continue
+
+      const sideX = Math.cos(facing),
+        sideZ = -Math.sin(facing)
+      const across = new Vector3(sideX, -spec.slope, sideZ).multiplyScalar(e.spec.r + 0.42)
+      windDirection.set(contact.x - origin.x, 0, contact.z - origin.z)
+      if (windDirection.lengthSq() < 0.001)
+        windDirection.set(Math.sin(facing), 0, Math.cos(facing))
+      windDirection.normalize()
+      windDirection.y = -spec.slope * (windDirection.x * sideX + windDirection.z * sideZ)
+      windDirection.multiplyScalar(e.spec.r + 0.19)
+      const sweep = {
+        a0: contact.clone().sub(across).sub(windDirection),
+        b0: contact.clone().add(across).sub(windDirection),
+        a1: contact.clone().sub(across).add(windDirection),
+        b1: contact.clone().add(across).add(windDirection),
+      }
+      s.seen.add(e.id)
+      this.bladeHit(e, sweep, undefined)
     }
   }
   private enemyContact(e: Enemy) {
@@ -422,7 +497,7 @@ export class Run {
     this.watchPosts()
     this.xpNotice = Math.max(0, this.xpNotice - h)
     this.guardFX = Math.max(0, this.guardFX - h)
-    this.executeNotice = Math.max(0, this.executeNotice - h)
+    this.windSlashNotice = Math.max(0, this.windSlashNotice - h)
     this.hurt = Math.max(0, this.hurt - h)
     this.pulse = Math.max(0, this.pulse - h * 5)
     const pressedWindSlash = this.input.windSlash > 0 && this.canWindSlash
@@ -442,8 +517,7 @@ export class Run {
     const i = this.input,
       s = this.sword,
       p = this.physics,
-      oldStage = s.stage,
-      wasActive = s.active
+      oldStage = s.stage
     const pressedCut = i.strike > 0,
       pressedGuard = i.guard > 0
     s.tick(h, actor, pressedCut, pressedGuard, pressedWindSlash)
@@ -467,6 +541,8 @@ export class Run {
     i.strike = i.guard = i.windSlash = 0
     if (s.started) {
       if (windSlash) {
+        this.windSlashFront = this.windSlashDamage = this.windSlashNotice = 0
+        this.windSlashExecuted = false
         this.sound.metal('flick')
         this.emit('wind-slash')
       } else {
@@ -553,18 +629,7 @@ export class Run {
         if (++this.stepCount % 3 === 0) this.sound.cloak()
       }
     }
-    if (windSlash && s.active && !wasActive) {
-      this.sound.windSlash()
-      this.effects.glint(this.hero.tip, true)
-    }
-    const base = this.hero.base,
-      prevBase = this.hero.prevBase
-    let tip = this.hero.tip,
-      prevTip = this.hero.prevTip
-    if (windSlash) {
-      tip = windTip.lerpVectors(base, tip, TUNE.combat.windSlash.reach)
-      prevTip = priorWindTip.lerpVectors(prevBase, prevTip, TUNE.combat.windSlash.reach)
-    }
+    const { base, prevBase, tip, prevTip } = this.hero
     if (
       !frozen &&
       this.hero.carry.state === 'drawn' &&
@@ -574,13 +639,15 @@ export class Run {
     ) {
       this.effects.bladeTrace(base, tip, prevTip, s.seq, s.stage)
     }
-    if (s.active && !frozen && this.hero.exposed) {
+    if (windSlash && !frozen && this.hero.exposed && s.phase >= s.spec.open) {
+      this.advanceWindSlash()
+    } else if (!windSlash && s.active && !frozen && this.hero.exposed) {
       const sweep: Sweep = { a0: prevBase, b0: prevTip, a1: base, b1: tip }
       for (const e of this.enemies) {
         if (
           e.state === 'dead' ||
           s.seen.has(e.id) ||
-          e.pos.distanceToSquared(p.pos) > (windSlash ? 16 : 12)
+          e.pos.distanceToSquared(p.pos) > 12
         )
           continue
         if (

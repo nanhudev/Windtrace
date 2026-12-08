@@ -34,9 +34,9 @@ vec4 windSlash(float r, float flow, float age) {
   float ember = line(r,end-0.102-0.018*sin(5.0*flow),0.009);
   float thread = line(r,end-0.242-0.065*sin(2.7*flow),0.007) * smoothstep(-0.5,0.7,wave);
   float shear = smoothstep(-0.6,0.75,sin(flow*14.0+42.0*r+wave));
-  vec3 color = mix(vec3(0.07,0.065,0.08),vec3(1.75,0.72,0.24),body*(0.46+0.30*shear));
-  color = mix(color,vec3(3.8,1.55,0.36),max(halo*0.72,ember));
-  color = mix(color,vec3(3.7,3.35,2.6),max(rim,thread*0.72));
+  vec3 color = mix(vec3(0.065,0.036,0.14),vec3(1.32,0.36,2.63),body*(0.46+0.30*shear));
+  color = mix(color,vec3(2.86,0.74,4.45),max(halo*0.72,ember));
+  color = mix(color,vec3(3.83,3.57,4.61),max(rim,thread*0.72));
   float alpha = max(body*(0.23+0.13*shear),max(halo*0.37,max(rim,thread*0.82)));
   return vec4(color,alpha*fade);
 }

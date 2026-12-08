@@ -61,7 +61,9 @@ void main() {
   float light = luma(color);
   float hot = smoothstep(1.18, 2.45, color.r) * smoothstep(.43, 1.18, color.r - color.b)
     * smoothstep(.18, .55, color.g / max(.01, color.r));
-  vec3 desaturated = mix(vec3(light), color, hot * .94);
+  float violet = smoothstep(1.05, 2.48, color.b) * smoothstep(.28, 1.18, color.b - color.g)
+    * smoothstep(.27, .51, color.r / max(.01, color.b));
+  vec3 desaturated = mix(vec3(light), color, max(hot, violet) * .94);
   vec3 exposed = mix(color * 1.58, desaturated * 1.39, mono);
   vec3 mapped = NeutralToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);

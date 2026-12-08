@@ -1,4 +1,5 @@
 import { BladeTrails } from './blade-trails'
+import { WindSlashWave } from './wind-slash-wave'
 import { groundSun } from './daylight'
 import * as T from 'three'
 import { WIND_SLASH_STAGE, clamp } from '../core/config'
@@ -11,10 +12,11 @@ const V = () => new T.Vector3(),
   fleck = V()
 const warningLead = 0.28
 const warningTail = 0.14
-const seamDuration = 0.22
+const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
+  fromParry?: boolean
   p: T.Vector3
   v: T.Vector3
   t: number
@@ -33,6 +35,7 @@ export class Effects {
   private ringTime = 0
   particles: Particle[] = []
   readonly trails = new BladeTrails()
+  readonly windSlash = new WindSlashWave()
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
@@ -90,6 +93,7 @@ export class Effects {
     this.sparks.frustumCulled = false
     scene.add(this.sparks)
     scene.add(this.trails.mesh)
+    scene.add(this.windSlash.mesh)
     const tex = (draw: (c: CanvasRenderingContext2D) => void) => {
       const cv = document.createElement('canvas')
       cv.width = cv.height = 128
@@ -196,18 +200,18 @@ export class Effects {
       c.save()
       c.scale(1, 0.47)
       const glow = c.createRadialGradient(0, 0, 0, 0, 0, 64)
-      glow.addColorStop(0, 'rgba(255,148,64,.64)')
-      glow.addColorStop(0.38, 'rgba(255,98,30,.34)')
-      glow.addColorStop(1, 'rgba(255,82,24,0)')
+      glow.addColorStop(0, 'rgba(180,132,255,.8)')
+      glow.addColorStop(0.38, 'rgba(143,76,255,.42)')
+      glow.addColorStop(1, 'rgba(99,58,217,0)')
       c.fillStyle = glow
       c.fillRect(-64, -64, 128, 128)
       c.restore()
       const edge = c.createLinearGradient(-64, 0, 64, 0)
-      edge.addColorStop(0, 'rgba(217,98,28,0)')
-      edge.addColorStop(0.3, '#ffc780')
+      edge.addColorStop(0, 'rgba(121,61,217,0)')
+      edge.addColorStop(0.3, '#d3adff')
       edge.addColorStop(0.5, 'white')
-      edge.addColorStop(0.7, '#ffc780')
-      edge.addColorStop(1, 'rgba(217,98,28,0)')
+      edge.addColorStop(0.7, '#d3adff')
+      edge.addColorStop(1, 'rgba(121,61,217,0)')
       c.fillStyle = edge
       c.beginPath()
       c.moveTo(-64, 0)
@@ -223,9 +227,10 @@ export class Effects {
       const sprite = new T.Sprite(
         new T.SpriteMaterial({
           map: seamTexture,
-          color: new T.Color(2.8, 1.6, 0.82),
+          color: new T.Color(2.85, 1.55, 4.60),
           blending: T.AdditiveBlending,
           depthWrite: false,
+          depthTest: false,
           toneMapped: false,
         }),
       )
@@ -346,19 +351,20 @@ export class Effects {
     }
     this.shadows.delete(id)
   }
-  burst(p: T.Vector3, n: number, power: number, gold: boolean) {
+  burst(p: T.Vector3, n: number, power: number, parry: boolean) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2,
         vy = 0.1 + Math.random() * 0.86,
         sp = (1 + Math.random() * 5) * power,
         max = 0.14 + Math.random() * 0.31
       this.particles.push({
+        fromParry: parry,
         p: p.clone(),
         v: new T.Vector3(Math.cos(a), vy, Math.sin(a)).multiplyScalar(sp),
         t: max,
         max,
         size: (0.045 + Math.random() * 0.12) * power,
-        color: gold
+        color: parry
           ? new T.Color(3.9, 1.1 + Math.random() * 1.5, 0.16)
           : new T.Color(1.4 + Math.random(), 1.15, 0.63),
       })
@@ -387,7 +393,9 @@ export class Effects {
         max: life,
         size: 0.034 + Math.random() * 0.025,
         color:
-          stage >= 3 || (stage === 2 && i === 1)
+          stage === WIND_SLASH_STAGE
+            ? new T.Color(1.72, 0.66, 3.92)
+          : stage === 3 || (stage === 2 && i === 1)
             ? new T.Color(3.5, 1.7, 0.45)
             : new T.Color(0.84, 2.5, 2.65),
       })
@@ -424,12 +432,14 @@ export class Effects {
         max: life,
         size: 0.043 + Math.random() * (execute ? 0.083 : 0.069),
         color:
-          stage >= 3 || i % 4 === 0
+          windSlash
+            ? new T.Color(2.18, 0.76 + Math.random() * 0.83, 4.12)
+          : stage === 3 || i % 4 === 0
             ? new T.Color(3.6, 1.64, 0.38)
             : new T.Color(1.78, 2.15 + Math.random(), 2.85),
       })
     }
-    this.glint(point, stage >= 3)
+    this.glint(point, stage === 3)
     if (execute) {
       const seam = this.cutSeams.reduce((a, b) => a.time <= b.time ? a : b)
       seam.time = seamDuration
@@ -442,6 +452,12 @@ export class Effects {
     this.ring.position.copy(p)
     this.ring.rotation.set(-0.33, yaw + 0.28, -0.49)
     this.ring.visible = true
+  }
+  startWindSlash(origin: T.Vector3, facing: number) {
+    this.windSlash.start(origin, facing)
+    this.ringTime = Math.min(this.ringTime, 0.055)
+    for (const particle of this.particles)
+      if (particle.fromParry) particle.t = Math.min(particle.t, 0.04)
   }
   glint(p: T.Vector3, seat: boolean) {
     this.shineTime = 0.12
@@ -472,16 +488,18 @@ export class Effects {
   }
   resetField() {
     this.haloTime = this.shineTime = this.ringTime = 0
+    this.windSlash.clear()
     for (const seam of this.cutSeams) seam.time = 0
     this.update(0)
   }
   update(dt: number) {
+    this.windSlash.update(dt)
     for (const seam of this.cutSeams) {
       seam.time = Math.max(0, seam.time - dt)
       seam.sprite.visible = seam.time > 0
       if (!seam.sprite.visible) continue
       const fade = seam.time / seamDuration
-      seam.sprite.scale.set(2.2 + (1 - fade) * 0.29, 0.65 * fade, 1)
+      seam.sprite.scale.set(2.75 + (1 - fade) * 0.39, 0.73 * fade, 1)
       seam.sprite.material.opacity = fade * 0.83
     }
     this.shineTime = Math.max(0, this.shineTime - dt)

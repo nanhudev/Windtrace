@@ -1,15 +1,59 @@
 import { Triangle, Vector3 } from 'three'
 import type { EnemyRank } from '../actors/enemy'
-import { TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
+import { TUNE, WIND_SLASH_STAGE, clamp, deltaAngle } from '../core/config'
 
 export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
   const spec = TUNE.combat.windSlash
   const execute = hp > 0 && hp < maxHp * spec.executeRatio[rank]
   return {
     execute,
-    damage: execute ? Math.ceil(hp) : maxHp * spec.hitDamageRatio[rank],
+    damage: execute ? Math.ceil(hp) : spec.damageByRank[rank],
   }
 }
+
+export function windSlashRadius(phase: number) {
+  const { open, close, range } = TUNE.combat.windSlash
+  const progress = clamp((phase - open) / (close - open), 0, 1)
+  return 0.65 + (range - 0.65) * (1 - (1 - progress) ** 2)
+}
+
+export function windSlashContact(
+  origin: Vector3,
+  facing: number,
+  previous: number,
+  front: number,
+  foot: Vector3,
+  r: number,
+  h: number,
+  contact: Vector3,
+) {
+  const spec = TUNE.combat.windSlash
+  const dx = foot.x - origin.x,
+    dz = foot.z - origin.z,
+    distance = Math.hypot(dx, dz),
+    back = Math.max(0, previous - spec.contactDepth)
+  if (distance - r > front || distance + r < back) return false
+
+  // Find the closest point on the expanding annular sector to the capsule.
+  const angle = deltaAngle(facing, Math.atan2(dx, dz))
+  const bearing = clamp(angle, -spec.halfAngle, spec.halfAngle)
+  const radius = clamp(distance * Math.cos(angle - bearing), back, front)
+  const localX = Math.sin(bearing) * radius
+  const localZ = Math.cos(bearing) * radius
+  const x = Math.sin(angle) * distance - localX
+  const z = Math.cos(angle) * distance - localZ
+  if (x * x + z * z > r * r)
+    return false
+
+  const arch = spec.arch * (radius / spec.range) * (1 - (bearing / spec.halfAngle) ** 2)
+  const bladeY = origin.y + spec.height - localX * spec.slope + arch
+  if (foot.y > bladeY + spec.heightPadding || foot.y + h < bladeY - spec.heightPadding)
+    return false
+
+  contact.set(foot.x, clamp(bladeY, foot.y + h * 0.28, foot.y + h * 0.77), foot.z)
+  return true
+}
+
 const tri = new Triangle(),
   nearest = new Vector3(),
   probe = new Vector3(),

@@ -19,6 +19,7 @@ export async function mechanics(g: Run) {
   }
   const begin = () => {
     g.start(12013)
+    g.input.firstPerson = false
     clean()
     g.hero.carry.draw('alert')
     g.hero.carry.advance(1)
@@ -147,6 +148,24 @@ export async function mechanics(g: Run) {
     left.hp === 0 && right.hp === 0 && g.hits === 2 && g.kills === 2,
     { left: left.hp, right: right.hp, hits: g.hits, kills: g.kills },
   )
+  for (const firstPerson of [false, true]) {
+    begin()
+    g.input.firstPerson = firstPerson
+    const center = place(0, -0.65, 52)
+    const wing = place(-4, 2, 52)
+    const flank = place(5.1, 4.1, 52)
+    const beyond = place(0, -2, 52)
+    g.sword.parry()
+    g.slow = TUNE.combat.slowDuration
+    pressE()
+    tick(110)
+    record(
+      '斜斩扇面远端与侧沿扣血 ' + (firstPerson ? '第一人称' : '第三人称'),
+      center.hp === 20 && wing.hp === 20 && flank.hp === 52 && beyond.hp === 52 &&
+        g.hits === 2 && g.windSlashDamage === 64,
+      { center: center.hp, wing: wing.hp, flank: flank.hp, beyond: beyond.hp, damage: g.windSlashDamage },
+    )
+  }
   begin()
   pressE()
   tick(1)
