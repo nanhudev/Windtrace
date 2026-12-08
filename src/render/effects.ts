@@ -1,9 +1,9 @@
 import { BladeTrails } from './blade-trails'
-import { WindSlashWave } from './wind-slash-wave'
+import { WindArtEffects } from './wind-art-effects'
 import { TechniqueEffects, type BladeTone } from './technique-effects'
 import { groundSun } from './daylight'
 import * as T from 'three'
-import { WIND_SLASH_STAGE, clamp } from '../core/config'
+import { clamp } from '../core/config'
 const V = () => new T.Vector3(),
   scratch = V(),
   up = new T.Vector3(0, 1, 0),
@@ -13,8 +13,6 @@ const V = () => new T.Vector3(),
   fleck = V()
 const warningLead = 0.34
 const warningTail = 0.14
-const seamDuration = 0.29
-type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
 const maxContacts = 32
 type Particle = {
@@ -32,6 +30,7 @@ export class Effects {
   player = new T.Vector3()
   onAbsorb = (_gilded: boolean) => {}
   readonly techniques: TechniqueEffects
+  readonly wind: WindArtEffects
   private halo: T.LineLoop
   private haloTime = 0
   private highlight: T.Sprite
@@ -45,7 +44,6 @@ export class Effects {
   private sparkCursor = 0
   private activeSparks = 0
   readonly trails = new BladeTrails()
-  readonly windSlash = new WindSlashWave()
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
@@ -54,7 +52,6 @@ export class Effects {
   private shadowBatch: T.InstancedMesh
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
   private flare: T.CanvasTexture
-  private cutSeams: CutSeam[]
   private shockMesh = new T.RingGeometry(0.86, 1, 72)
   private shockwaves = Array.from({ length: 16 }, () => ({
     mesh: new T.Mesh(this.shockMesh, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })),
@@ -68,6 +65,7 @@ export class Effects {
   private debugCount = 0
   constructor(public scene: T.Object3D) {
     this.techniques = new TechniqueEffects(scene)
+    this.wind = new WindArtEffects(scene)
     for (const { mesh } of this.shockwaves) {
       mesh.visible = false
       mesh.rotation.x = -Math.PI / 2
@@ -127,7 +125,6 @@ export class Effects {
     this.sparks.frustumCulled = false
     scene.add(this.sparks)
     scene.add(this.trails.mesh)
-    scene.add(this.windSlash.mesh)
     const tex = (draw: (c: CanvasRenderingContext2D) => void) => {
       const cv = document.createElement('canvas')
       cv.width = cv.height = 128
@@ -266,55 +263,6 @@ export class Effects {
     this.highlight.visible = false
     this.highlight.renderOrder = 5
     scene.add(this.highlight)
-    const seamTexture = tex((c) => {
-      c.translate(64, 64)
-      c.save()
-      c.scale(1, 0.47)
-      const glow = c.createRadialGradient(0, 0, 0, 0, 0, 64)
-      glow.addColorStop(0, 'rgba(180,132,255,.8)')
-      glow.addColorStop(0.38, 'rgba(143,76,255,.42)')
-      glow.addColorStop(1, 'rgba(99,58,217,0)')
-      c.fillStyle = glow
-      c.fillRect(-64, -64, 128, 128)
-      c.restore()
-      const edge = c.createLinearGradient(-64, 0, 64, 0)
-      edge.addColorStop(0, 'rgba(121,61,217,0)')
-      edge.addColorStop(0.3, '#d3adff')
-      edge.addColorStop(0.5, 'white')
-      edge.addColorStop(0.7, '#d3adff')
-      edge.addColorStop(1, 'rgba(121,61,217,0)')
-      c.fillStyle = edge
-      c.beginPath()
-      c.moveTo(-64, 0)
-      c.quadraticCurveTo(-21, -2, 0, -6)
-      c.quadraticCurveTo(19, -2, 64, 0)
-      c.quadraticCurveTo(20, 2, 0, 5)
-      c.quadraticCurveTo(-20, 2, -64, 0)
-      c.fill()
-    })
-    seamTexture.colorSpace = T.SRGBColorSpace
-    this.cutSeams = Array.from({ length: 5 }, (_, index) => {
-      const axis = V()
-      const sprite = new T.Sprite(
-        new T.SpriteMaterial({
-          map: seamTexture,
-          color: new T.Color(2.85, 1.55, 4.60),
-          blending: T.AdditiveBlending,
-          depthWrite: false,
-          depthTest: false,
-          toneMapped: false,
-        }),
-      )
-      sprite.name = 'wind-slash-seam-' + index
-      sprite.visible = false
-      sprite.renderOrder = 6
-      sprite.onBeforeRender = (_, __, camera) => {
-        scratch.copy(axis).transformDirection(camera.matrixWorldInverse)
-        sprite.material.rotation = Math.atan2(scratch.y, scratch.x)
-      }
-      scene.add(sprite)
-      return { sprite, axis, time: 0 }
-    })
     this.halo = new T.LineLoop(
       new T.BufferGeometry().setFromPoints(
         Array.from({ length: 84 }, (_, i) => {
@@ -419,7 +367,6 @@ export class Effects {
     renderer.initTexture(this.warningFlare)
     renderer.initTexture(this.warningCross)
     renderer.initTexture(this.flare)
-    for (const seam of this.cutSeams) renderer.initTexture(seam.sprite.material.map!)
   }
   private spark(where: T.Vector3, life: number, size: number) {
     let index = this.sparkCursor
@@ -523,7 +470,6 @@ export class Effects {
       p.v.copy(tangent).multiplyScalar(1.7 + Math.random() * 2).addScaledVector(up, .4 + Math.random())
       if (tone === 'ember') p.color.setRGB(4.4, 1.43, .25)
       else if (tone === 'jade') p.color.setRGB(.19, 3.5, 1.94)
-      else if (stage === WIND_SLASH_STAGE) p.color.setRGB(1.72, .66, 3.92)
       else if (stage === 3 || (stage === 2 && i === 1)) p.color.setRGB(3.5, 1.7, .45)
       else p.color.setRGB(.84, 2.5, 2.65)
     }
@@ -534,7 +480,6 @@ export class Effects {
     after: T.Vector3,
     stage: number,
     lethal: boolean,
-    execute: boolean,
     tone: BladeTone = 'default',
   ) {
     tangent.subVectors(after, before)
@@ -543,30 +488,22 @@ export class Effects {
     lift.crossVectors(tangent, up)
     if (lift.lengthSq() < 0.001) lift.set(1, 0, 0)
     lift.normalize()
-    const windSlash = stage === WIND_SLASH_STAGE
-    const count = execute ? 38 : lethal || stage >= 2 ? 22 : 13
+    const count = lethal || stage >= 2 ? 22 : 13
     for (let i = 0; i < count; i++) {
-      const life = 0.12 + Math.random() * (execute ? 0.34 : 0.2),
-        speed = (2.2 + Math.random() * 5.1) * (windSlash ? 1.42 : 1)
+      const life = 0.12 + Math.random() * 0.2,
+        speed = 2.2 + Math.random() * 5.1
       const velocity = fleck.copy(tangent)
         .multiplyScalar(speed * (i % 5 === 0 ? -0.54 : 1))
-        .addScaledVector(lift, (Math.random() - 0.5) * (windSlash ? 2.05 : 3.4))
-        .addScaledVector(up, 0.65 + Math.random() * (windSlash ? 1.3 : 3))
-      const p = this.spark(point, life, .043 + Math.random() * (execute ? .083 : .069))
+        .addScaledVector(lift, (Math.random() - 0.5) * 3.4)
+        .addScaledVector(up, 0.65 + Math.random() * 3)
+      const p = this.spark(point, life, .043 + Math.random() * .069)
       p.v.copy(velocity)
       if (tone === 'ember') p.color.setRGB(4.3, 1.55, .27)
       else if (tone === 'jade') p.color.setRGB(.32, 3.42, 2.35)
-      else if (windSlash) p.color.setRGB(2.18, .76 + Math.random() * .83, 4.12)
       else if (stage === 3 || i % 4 === 0) p.color.setRGB(3.6, 1.64, .38)
       else p.color.setRGB(1.78, 2.15 + Math.random(), 2.85)
     }
     this.glint(point, stage === 3)
-    if (execute) {
-      const seam = this.cutSeams.reduce((a, b) => a.time <= b.time ? a : b)
-      seam.time = seamDuration
-      seam.axis.copy(tangent)
-      seam.sprite.position.copy(point).lerp(this.player, 0.06)
-    }
   }
   clash(p: T.Vector3, yaw: number) {
     this.ringTime = 0.3
@@ -574,8 +511,7 @@ export class Effects {
     this.ring.rotation.set(-0.33, yaw + 0.28, -0.49)
     this.ring.visible = true
   }
-  startWindSlash(origin: T.Vector3, facing: number, tone: BladeTone = 'default') {
-    this.windSlash.start(origin, facing, tone)
+  releaseParryEffects() {
     this.ringTime = Math.min(this.ringTime, 0.055)
     for (const particle of this.particles)
       if (particle.t > 0 && particle.fromParry) particle.t = Math.min(particle.t, 0.04)
@@ -619,10 +555,9 @@ export class Effects {
     this.haloTime = this.shineTime = this.ringTime = 0
     this.activeSparks = this.sparkCursor = 0
     for (const p of this.particles) p.t = 0
-    this.windSlash.clear()
     this.techniques.clear()
+    this.wind.clear()
     this.shadows.clear()
-    for (const seam of this.cutSeams) seam.time = 0
     for (const { mesh } of this.shockwaves) mesh.visible = false
     this.shockCursor = 0
     this.update(0)
@@ -638,8 +573,8 @@ export class Effects {
         wave.mesh.scale.setScalar(wave.radius * (1 - remaining ** 2))
       }
     }
-    this.windSlash.update(dt)
     this.techniques.update(dt)
+    this.wind.update(dt)
     let contacts = 0
     tmp.quaternion.identity()
     for (const spot of this.shadows.values()) {
@@ -654,14 +589,6 @@ export class Effects {
     this.shadowBatch.visible = contacts > 0
     this.shadowBatch.instanceMatrix.needsUpdate = true
     this.shadowOpacity.needsUpdate = true
-    for (const seam of this.cutSeams) {
-      seam.time = Math.max(0, seam.time - dt)
-      seam.sprite.visible = seam.time > 0
-      if (!seam.sprite.visible) continue
-      const fade = seam.time / seamDuration
-      seam.sprite.scale.set(2.75 + (1 - fade) * 0.39, 0.73 * fade, 1)
-      seam.sprite.material.opacity = fade * 0.83
-    }
     this.shineTime = Math.max(0, this.shineTime - dt)
     this.highlight.visible = this.shineTime > 0
     if (this.highlight.visible) {

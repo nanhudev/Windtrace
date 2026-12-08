@@ -1,7 +1,7 @@
 import { rootDistance } from '../actors/strokes'
 import { Triangle, Vector3 } from 'three'
 import type { EnemyRank } from '../actors/enemy'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp, deltaAngle } from '../core/config'
+import { IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
 
 export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
   const spec = TUNE.combat.windSlash
@@ -12,42 +12,6 @@ export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
   }
 }
 
-export function windSlashRadius(phase: number) {
-  const { open, close, range } = TUNE.combat.windSlash
-  const progress = clamp((phase - open) / (close - open), 0, 1)
-  return 0.65 + (range - 0.65) * (1 - (1 - progress) ** 2)
-}
-
-export function windSlashContact(
-  origin: Vector3,
-  facing: number,
-  previous: number,
-  front: number,
-  foot: Vector3,
-  r: number,
-  h: number,
-  contact: Vector3,
-) {
-  const spec = TUNE.combat.windSlash
-  const dx = foot.x - origin.x,
-    dz = foot.z - origin.z,
-    distance = Math.hypot(dx, dz),
-    back = Math.max(0, previous - spec.contactDepth)
-  if (distance - r > front || distance + r < back) return false
-  const angle = deltaAngle(facing, Math.atan2(dx, dz))
-  const bearing = clamp(angle, -spec.halfAngle, spec.halfAngle)
-  const radius = clamp(distance * Math.cos(angle - bearing), back, front)
-  const x = Math.sin(angle) * distance - Math.sin(bearing) * radius
-  const z = Math.cos(angle) * distance - Math.cos(bearing) * radius
-  if (x * x + z * z > r * r) return false
-
-  const arch = spec.arch * (radius / spec.range) * (1 - (bearing / spec.halfAngle) ** 2)
-  const bladeY = origin.y + spec.height - Math.sin(bearing) * radius * spec.slope + arch
-  if (foot.y > bladeY + spec.heightPadding || foot.y + h < bladeY - spec.heightPadding)
-    return false
-  contact.set(foot.x, clamp(bladeY, foot.y + h * 0.28, foot.y + h * 0.77), foot.z)
-  return true
-}
 const tri = new Triangle(),
   nearest = new Vector3(),
   probe = new Vector3(),
@@ -97,7 +61,6 @@ export function swordContact(
   return false
 }
 type SwordIntent = {
-  windSlash?: boolean
   sheathed?: boolean
   holdGuard?: boolean
   stepping?: boolean
@@ -198,7 +161,6 @@ export class Sword {
     this.lowerGuard()
   }
   tick(real: number, actorDt: number, strike: boolean, guard: boolean, intent: SwordIntent = {}) {
-    const startWindSlash = intent.windSlash && this.canCounter
     this.guardOpened = this.started = false
     this.drive = 0
     // Keep an early click through the committed part of a move with a combo link.
@@ -216,11 +178,6 @@ export class Sword {
     this.stun = Math.max(0, this.stun - real)
     this.counterLeft = Math.max(0, this.counterLeft - real)
     this.comboGrace = Math.max(0, this.comboGrace - real)
-    if (startWindSlash) {
-      this.counterLeft = 0
-      this.cut(WIND_SLASH_STAGE)
-      return
-    }
     if (strike) this.buffer = TUNE.combat.inputBuffer
     if (guard) this.guardBuffer = TUNE.combat.inputBuffer
     const spec = this.spec

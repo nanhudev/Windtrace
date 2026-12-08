@@ -1,12 +1,13 @@
 import { clamp, TUNE } from './config'
+import { windBindings, type WindArt } from '../game/wind-arts'
 
 export type LookMode = 'pointerLock' | 'drag'
 export type GuardBinding = 'both' | 'mouse' | 'keyboard'
 const attackQueueLimit = 4
 
 const gameKeys = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV', 'KeyE',
-  'ShiftLeft', 'ShiftRight', 'Space', 'Escape',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV',
+  'ShiftLeft', 'ShiftRight', 'Space', 'Escape', 'Tab', ...Object.keys(windBindings),
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
 ])
 
@@ -22,7 +23,8 @@ export class Input {
   strike = 0
   guard = 0
   sheath = 0
-  windSlash = 0
+  windArt: WindArt | null = null
+  insight = false
   jump = 0
   dodge = 0
   onPause = () => {}
@@ -86,8 +88,8 @@ export class Input {
         case 'KeyR':
           this.sheath = 1
           break
-        case 'KeyE':
-          this.windSlash = 1
+        case 'Tab':
+          this.insight = true
           break
         case 'KeyQ':
           if (this.guardBinding !== 'mouse' && !guarding) this.guard = 1
@@ -102,6 +104,8 @@ export class Input {
         case 'Escape':
           this.onPause()
           break
+        default:
+          this.windArt ??= windBindings[e.code] ?? null
       }
     })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
@@ -206,7 +210,9 @@ export class Input {
   }
   clear() {
     this.keys.clear()
-    this.jump = this.strike = this.guard = this.sheath = this.windSlash = this.dodge = 0
+    this.jump = this.strike = this.guard = this.sheath = this.dodge = 0
+    this.windArt = null
+    this.insight = false
     this.mouseButtons = 0
   }
   direction() {

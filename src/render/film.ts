@@ -6,7 +6,9 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, slash;
+uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact;
+uniform vec4 windLens;
+uniform float windStrength;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -34,7 +36,15 @@ vec3 srgb(vec3 x) {
 }
 
 void main() {
-  vec3 color = texture2D(frame, v).rgb;
+  vec2 sceneUV = v;
+  if (windStrength > 0.) {
+    vec2 axis = v - windLens.xy;
+    float radius = length(axis * vec2(windLens.w, 1.)) / windLens.z;
+    float distanceToRim = (radius - .77) * 5.;
+    float rim = exp(-distanceToRim * distanceToRim);
+    sceneUV += axis * rim * sin(radius * 15. - time * 13.) * windStrength * .25;
+  }
+  vec3 color = texture2D(frame, sceneUV).rgb;
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
@@ -64,10 +74,8 @@ void main() {
     * smoothstep(.18, .55, color.g / max(.01, color.r));
   float cinnabar = smoothstep(.04,.16,color.r-color.g) * smoothstep(.03,.14,color.r-color.b) *
     (1.-smoothstep(.46,.77,color.g/max(.01,color.r))) * (1.-smoothstep(.7,1.25,color.r));
-  float violet = smoothstep(1.05, 2.48, color.b) * smoothstep(.28, 1.18, color.b - color.g)
-    * smoothstep(.27, .51, color.r / max(.01, color.b)) * slash;
   float silver = pow(max(light,0.),1.15)*1.28;
-  vec3 desaturated = mix(vec3(silver), color, max(hot*.96,max(cinnabar,violet)*.94));
+  vec3 desaturated = mix(vec3(silver), color, max(hot*.96,cinnabar*.94));
   vec3 exposed = mix(color * 1.32, desaturated * 1.19, mono);
   vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);
@@ -113,6 +121,7 @@ export class Film {
   cpuFrame = 0
   cpuSimulation = 0
   private frame = 0
+  private lensPoint = new T.Vector3()
   contactAO = true
   vignette = 0.23
   scale = 1
@@ -159,7 +168,8 @@ export class Film {
         mono: { value: 0 },
         vignette: { value: 0.23 },
         impact: { value: 0 },
-        slash: { value: 0 },
+        windLens: { value: new T.Vector4(.5, .5, .1, 1) },
+        windStrength: { value: 0 },
         contactAO: { value: 1 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
@@ -208,13 +218,22 @@ export class Film {
     this.scale = scale
     this.resize(this.w, this.h)
   }
+  warmEffects(scene: T.Scene, camera: T.Camera, group: T.Group) {
+    const previous = this.renderer.getRenderTarget()
+    for (const child of group.children) child.visible = true
+    this.renderer.setRenderTarget(this.target)
+    this.renderer.compile(group, camera, scene)
+    this.renderer.setRenderTarget(previous)
+    for (const child of group.children) child.visible = false
+  }
   render(
     scene: T.Scene,
     cam: T.PerspectiveCamera,
     time: number,
     mono: number,
     impact = 0,
-    slash = false,
+    windCenter?: T.Vector3,
+    windCharge = 0,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
@@ -223,9 +242,17 @@ export class Film {
     u.vignette.value = this.vignette
     u.contactAO.value = this.contactAO && !this.blur ? 1 : 0
     u.impact.value = impact
-    u.slash.value = slash ? 1 : 0
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
+    u.windStrength.value = 0
+    if (windCenter && windCharge > 0) {
+      const center = this.lensPoint.copy(windCenter).project(cam)
+      if (center.z > -1 && center.z < 1) {
+        const radius = clamp(1.35 / cam.position.distanceTo(windCenter), .07, .45) * (1.12 - windCharge * .53)
+        u.windLens.value.set(center.x * .5 + .5, center.y * .5 + .5, radius, cam.aspect)
+        u.windStrength.value = Math.sin(windCharge * Math.PI * .88)
+      }
+    }
     r.info.reset()
     const measure = this.profile && ++this.frame % 8 === 0
     if (measure) this.gpu.begin(0)

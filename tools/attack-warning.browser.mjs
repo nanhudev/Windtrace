@@ -140,11 +140,12 @@ async function verifyTrial() {
           enemy.hp = 10
           const p = this.physics.pos
           check.reachEnemy = this.spawn('roamer', p.x, p.z - 5.6)
+          check.reachEnemy.hp = 100
           check.reachEnemy.enter('broken', 20)
           hold('parry', 'execute')
         }
       } else if (check.next === 'execute' && this.windSlashExecuted) {
-        const seam = this.scene.children.find((node) => node.visible && node.name.startsWith('wind-slash-seam-'))
+        const seam = this.effects.wind.group.children.find(node => node.visible && node.name === 'wind-art-slash')
         check.execution = {
           stage: this.sword.stage,
           expectedStage: WIND_SLASH_STAGE,
@@ -154,11 +155,9 @@ async function verifyTrial() {
           film: this.film,
         }
         if (seam) hold('wind-slash-seam', 'trail', seam)
-      } else if (check.next === 'trail' &&
-        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.68
-      ) {
+      } else if (check.next === 'trail' && check.reachEnemy.hp < 100) {
         check.reachHp = check.reachEnemy.hp
-        hold('wind-slash-wave', 'done', this.effects.windSlash.mesh)
+        hold('wind-slash-wave', 'done', this.effects.wind.group)
       }
     }
   })
@@ -204,12 +203,13 @@ async function verifyTrial() {
   await page.getByText('斩杀', { exact: true }).waitFor()
   await resume()
   const wavePixels = await capture('wind-slash-wave')
-  assert.ok(wavePixels >= 1500, 'The extended wave must read against desaturated scenery')
+  assert.ok(wavePixels >= 1500, 'The extended wave must read against the meadow')
   const execution = await page.evaluate(() => window.warningCheck.execution)
   assert.equal(execution.stage, execution.expectedStage)
   assert.equal(execution.enemyHp, 0)
-  assert.ok(execution.slow > 0 && execution.film > 0.7)
-  assert.equal(await page.evaluate(() => window.warningCheck.reachHp), 20)
+  assert.equal(execution.slow, 0)
+  assert.equal(execution.film, 0)
+  assert.equal(await page.evaluate(() => window.warningCheck.reachHp), 47)
   await page.getByText('−42 HP', { exact: true }).waitFor()
   console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
 

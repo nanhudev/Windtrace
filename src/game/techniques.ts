@@ -17,19 +17,24 @@ export const techniques = {
   whitewake: { name: '飞白', mark: '飛', style: 'wave', description: '第三段斩击释放 9 米宽的贴地月牙剑气，最远可达 9 米。' },
   chainstar: { name: '连星', mark: '連', style: 'wave', description: '反击或第三段斩击命中时，剑光跃向 7.5 米内至多两名其他敌人。' },
   return: { name: '归息', mark: '歸', style: 'wave', description: '每次击杀回复 10 点生命，脱战后更快收刀。' },
+  piercing: { name: '贯风剑气', mark: '貫', style: 'wave', description: '大斜斩再发出一道 10 米贯穿月牙。再选一次可提高月牙的伤害和宽度。' },
+  vortex: { name: '风步回响', mark: '響', style: 'wind', description: '完美风步在起步处留下 2.5 秒牵引风旋。再选一次可扩大牵引范围并加深减速。' },
+  stillwater: { name: '止水还元', mark: '還', style: 'iai', description: '精准防反立即重置追风，每层回复 12 点生命。' },
+  swallowfall: { name: '飞燕连斩', mark: '飛', style: 'iai', description: '每层扩大空中居合落地冲击范围 60%，并返还 15 点风息。' },
+  vacuum: { name: '残风借势', mark: '勢', style: 'wave', description: '第三刀释放真空波，削韧翻倍。再选一次可增强真空波的削韧和射程。' },
+  ward: { name: '御风护身', mark: '御', style: 'wind', description: '至少持有两格风息时，每层获得 20% 减伤与 12% 移速。' },
 } as const
 
 export type Technique = keyof typeof techniques
-const all = Object.keys(techniques) as Technique[]
-const starters = ['resonance', 'stride', 'whitewake'] as const
+const insightPool = ['piercing', 'vortex', 'stillwater', 'swallowfall', 'vacuum', 'ward'] as const satisfies readonly Technique[]
+const repeatable = new Set<Technique>(insightPool)
+export function maxTechniqueRank(id: Technique) { return repeatable.has(id) ? 2 : 1 }
 
 export const techniqueTune = {
   guardExtension: 0.045,
   technicalHeal: 4,
   levelHeal: 15,
-  levelDamage: 0.06,
   levelRadius: 2.4,
-  insightClearance: 7,
   insightDelay: 0.5,
   cloudbreakRange: 1.35,
   cloudbreakDamage: 1.5,
@@ -49,18 +54,12 @@ export function isTechnique(input: unknown): input is Technique {
   return typeof input === 'string' && Object.hasOwn(techniques, input)
 }
 
-export function techniqueChoices(seed: number, learned: ReadonlySet<Technique>): Technique[] {
-  if (learned.size === 0) return [...starters]
-  const next = rng(seed ^ Math.imul(learned.size + 1, 0x9e3779b1))
-  const pool = all.filter((entry) => !learned.has(entry))
+export function techniqueChoices(seed: number, picks: number, ranks: ReadonlyMap<Technique, number>): Technique[] {
+  const next = rng(seed ^ Math.imul(picks + 1, 0x9e3779b1))
+  const pool = insightPool.filter(id => (ranks.get(id) ?? 0) < maxTechniqueRank(id))
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(next() * (i + 1))
     ;[pool[i], pool[j]] = [pool[j], pool[i]]
   }
-  const choices: Technique[] = []
-  for (const style of Object.keys(styles)) {
-    const card = pool.find((id) => techniques[id].style === style)
-    if (card) choices.push(card)
-  }
-  return [...choices, ...pool.filter((id) => !choices.includes(id))].slice(0, 3)
+  return pool.slice(0, 3)
 }

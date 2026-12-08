@@ -1,5 +1,5 @@
 import type { EnemyKind } from '../actors/enemy'
-import { techniqueChoices, techniqueTune, type Technique } from './techniques'
+import { maxTechniqueRank, techniqueChoices, type Technique } from './techniques'
 export type Post = readonly [
   kind: EnemyKind,
   x: number,
@@ -100,28 +100,39 @@ export class Growth {
   earned = 0
   readonly owned = new Set<SkillId>()
   private mastered = new Set<Technique>()
+  private ranks = new Map<Technique, number>()
+  private picks: Technique[] = []
 
   get learned(): ReadonlySet<Technique> { return this.mastered }
-  get pending() { return this.level - 1 - this.mastered.size }
-  get damageScale() { return 1 + (this.level - 1) * techniqueTune.levelDamage }
+  get selections(): readonly Technique[] { return this.picks }
+  get pending() { return this.level - 1 - this.picks.length }
   get next() { return thresholds[this.level - 1] ?? 0 }
+  rank(id: Technique) { return this.ranks.get(id) ?? 0 }
 
   reset() {
     this.level = 1
     this.xp = this.earned = 0
     this.mastered.clear()
+    this.ranks.clear()
+    this.picks.length = 0
     this.owned.clear()
 
   }
 
   choices(seed: number) {
-    return this.pending > 0 ? techniqueChoices(seed, this.mastered) : []
+    return this.pending > 0 ? techniqueChoices(seed, this.picks.length, this.ranks) : []
   }
 
   learn(seed: number, id: Technique) {
     if (!this.choices(seed).includes(id)) return false
-    this.mastered.add(id)
+    this.add(id)
     return true
+  }
+
+  private add(id: Technique) {
+    this.mastered.add(id)
+    this.ranks.set(id, this.rank(id) + 1)
+    this.picks.push(id)
   }
 
   restore(earned: number, learned: readonly Technique[] = []) {
@@ -129,7 +140,7 @@ export class Growth {
     this.earn(earned)
     for (const id of learned) {
       if (this.pending === 0) break
-      this.mastered.add(id)
+      if (this.rank(id) < maxTechniqueRank(id)) this.add(id)
     }
   }
 

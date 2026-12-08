@@ -410,13 +410,14 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .weapon-hud {
   right: clamp(16px, 4vw, 60px);
   bottom: clamp(52px, 8.5vh, 104px);
-  max-width: min(43vw, 360px);
+  max-width: min(calc(100vw - 32px), 365px);
   display: grid;
   gap: 7px;
   justify-items: end;
 }
 .weapon-slots, .weapon-passives, .weapon-energy { display: flex; align-items: end; justify-content: end; flex-wrap: wrap; gap: 7px; }
-.weapon-passives { max-width: 190px; }
+.weapon-passives { max-width: 220px; }
+.weapon-passive small { font: 8px/1 sans-serif; position: absolute; bottom: 2px; right: 1px; }
 .weapon-passive, .weapon-slot {
   position: relative;
   display: grid;
@@ -434,18 +435,29 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .weapon-passive[data-style="iai"] { color: #f2c593; }
 .weapon-passive[data-style="wind"] { color: #a9e4cc; }
 .weapon-slot {
-  width: 42px;
-  height: 44px;
-  color: #e7c184;
+  width: clamp(43px, 4.5vw, 57px);
+  height: clamp(45px, 5vw, 59px);
+  color: #b7dfce;
 }
-.weapon-slot .countdown-ring { position: absolute; width: 36px; height: 36px; inset: 3px 2px auto; opacity: .66; }
-.weapon-slot[data-weapon="slash"]:not(.ready) .countdown-fill { opacity: 0; }
-.weapon-slot[data-weapon="slash"]:not(.ready) .weapon-mark { opacity: .73; }
-.weapon-mark { font: 600 17px/1 var(--song); color: var(--paper); }
-.weapon-slot kbd { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); font-size: 9px; padding: 1px 4px; }
-.weapon-slot.ready { color: #ffe2a5; border-color: #f4d299; background-color: #e2ba763c; animation: weapon-ready .72s ease-in-out infinite alternate; }
+.weapon-slot .countdown-ring { position: absolute; width: 86%; height: auto; top: 4%; left: 7%; opacity: .65; }
+.weapon-slot.locked { color: #e3d8bf; border-color: #e5dbb94d; }
+.weapon-slot.locked .weapon-mark { opacity: .68; transform: translateY(-5px); }
+.weapon-slot.recharging .weapon-mark { transform: translateY(-5px); }
+.weapon-mark { font: 600 17px/1 var(--song); color: inherit; }
+svg.weapon-mark { width: 49%; height: 49%; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.weapon-slot kbd { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); font-size: 9px; padding: 1px 4px; white-space: nowrap; }
+.weapon-time { position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-size: 10px; color: #fff0cc; font-variant-numeric: tabular-nums; }
+.weapon-slot.ready { color: #dcfff0; border-color: #b9ede4a9; background-color: #4f8b7b59; }
+.weapon-slot.enhanced { color: #ffe4a7; border-color: #f4d299; background-color: #e2ba7659; animation: weapon-ready .72s ease-in-out infinite alternate; }
 @keyframes weapon-ready { to { box-shadow: 0 0 10px #f2bd645c; } }
 .weapon-slot.recharging .weapon-mark { opacity: .55; }
+.wind-meter { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 8px; border: 1px solid #e6c7904d; background: #16231dda; color: #faefd2; font: 600 12px/1.1 var(--song); }
+.wind-meter output { min-width: 43px; text-align: right; font: 10px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.wind-pips { display: flex; flex: 1; gap: 4px; }
+.wind-pips > span { position: relative; flex: 1; height: 7px; background: #c3e1d633; transform: skew(-14deg); }
+.wind-pips i { display: block; height: 100%; transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, #438e7c, #a8e4d1); }
+.wind-pips .charged i { box-shadow: 0 0 6px #74c7ae75; }
+.wind-meter.full .wind-pips i { background: linear-gradient(90deg, #b56e29, #ffe2a6); }
 .weapon-gauge { display: inline-flex; align-items: center; gap: 6px; color: #ead6a9; font: 11px/1.2 var(--song); }
 .weapon-gauge-track { width: 26px; height: 2px; background: #e0c88c59; }
 .weapon-gauge-track i { display: block; height: 100%; background: #e6c785; }
@@ -492,7 +504,7 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .action::before, .arrow, .ghost::after, .growth > i, .battle-hint { transition-duration: .06s; }
-  .weapon-slot, .lowlife, .technique-card::after, .result-box > * { animation: none !important; }
+  .weapon-slot, .lowlife, .result-box > * { animation: none !important; }
   :is(.action,.ghost,.preference-tabs button,.quick-reference summary) { transition: none; translate: none; }
 }
 
@@ -594,50 +606,6 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .preference-actions .ghost { font-size: 14px; }
 .confirmation .menu-actions { flex-wrap: wrap; }
 .confirmation [data-action='confirm-clear'] { color: #f0b093; }
-.technique-card {
-  position: relative;
-  display: grid;
-  grid-template-columns: 66px 1fr 32px;
-  align-items: center;
-  gap: 17px;
-  overflow: hidden;
-  width: min(100%, 342px);
-  margin-top: 23px;
-  padding: 14px 17px;
-  border: 1px solid #e8ca8d9c;
-  outline-offset: 4px;
-  box-shadow: inset 0 0 0 4px #242a219c, inset 0 0 0 5px #d8b97c72;
-  background: linear-gradient(115deg,#2e372b, #47513b82);
-  color: #efd39a;
-  text-align: left;
-}
-.technique-card svg { width: 58px; height: 58px; }
-.technique-card b { display: block; font: 700 24px/1.2 var(--song); letter-spacing: .14em; }
-.technique-card small { display: block; margin-top: 7px; font-size: 12px; }
-.technique-card .technique-mark {
-  display: grid;
-  place-items: center;
-  height: 30px;
-  color: #f5d7b0;
-  border: 1px solid #e8a68a7d;
-  background: #984c3488;
-  font: 18px/1 var(--song);
-}
-.technique-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(115deg, transparent 34%, #f4d99035 50%, transparent 66%);
-  transform: translateX(-105%);
-  transition: transform .58s ease;
-}
-.technique-card:is(:hover, :focus-visible)::after { transform: translateX(105%); }
-.technique-card[aria-expanded='true']::after {
-  transform: none;
-  animation: plaque-fade .55s ease-out forwards;
-}
-@keyframes plaque-fade { from { opacity: 1; } to { opacity: 0; } }
 @media (max-width: 600px) {
   .preference-tabs { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .preference-actions .back-action { margin-left: 0; }
@@ -694,6 +662,10 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .insight-card-detail { position: relative; color: #e3e8d9; font-size: 13px; line-height: 1.55; }
 .insight-card kbd { position: absolute; left: 17px; bottom: 13px; font-size: 12px; color: var(--school); }
 .insight-actions { margin-top: 15px; }
+.arsenal-panel { max-height: 84vh; overflow-y: auto; }
+.arsenal-panel .learned-technique { grid-template-columns: 52px 1fr; }
+.arsenal-panel .learned-technique kbd { align-self: start; justify-self: center; color: var(--gold); }
+.arsenal-panel .learned-technique[data-locked="true"] strong { color: #e8dbbc; }
 .learned-deck { list-style: none; margin: 14px 0; padding: 0; max-height: 45vh; overflow-y: auto; }
 .learned-technique {
   display: flex; align-items: flex-start; gap: 14px; padding: 12px 0;
