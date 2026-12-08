@@ -178,7 +178,7 @@ try {
     return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
-  assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
+  assert.ok(leadMs >= 330 && leadMs <= 350, 'Unexpected cue lead: ' + leadMs)
   assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
   assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
   const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)

@@ -175,7 +175,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   }
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
-    if (name === 'cue') {
+    if (name === 'cue' || name === 'crescent-cue') {
       guardAt = g.elapsed + TUNE.step
     }
     if (name === 'parry') strikeAt = g.elapsed + 0.088

@@ -5,6 +5,7 @@ import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../core/config'
 import { height } from '../world/terrain'
 import { report } from '../core/capture'
 import { Sound } from './audio'
+import { anticipation, attacks, impactSpacing } from './enemy-attacks'
 type Case = { name: string; pass: boolean; detail: unknown }
 export async function mechanics(g: Run) {
   const cases: Case[] = [],
@@ -283,29 +284,35 @@ export async function mechanics(g: Run) {
   }
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
-    ['beast', 3.75, 0],
+    ['roamer', 2.15, 1],
+    ['beast', 2.60, 0],
+    ['beast', 2.60, 1],
+    ['beast', 1.65, 2],
     ['guardian', 2.12, 0],
+    ['guardian', 2.12, 1],
+    ['guardian', 1.64, 2],
     ['duelist', 1.72, 0],
     ['duelist', 1.72, 1],
     ['duelist', 1.72, 2],
   ] as const) {
     begin()
     const enemy = g.spawn(kind, 0, 5 - distance)
-    enemy.serial = variant
-    enemy.wind(distance)
-    let cue = 0, launch = 0, parry = 0, stop = 0
-    tick(220, () => {
-      if (enemy.flash) {
-        cue = g.elapsed
+    const move = attacks[kind][variant]
+    enemy.wind(move)
+    let cue = 0, parry = 0, stop = 0, apexHold = 0
+    tick(190, () => {
+      if (!cue && enemy.flash) {
+        cue = g.worldTime
         if (variant % 2 || kind === 'beast') rightClick()
         else {
           sendQ(true)
           sendQ(false)
         }
       }
-      if (cue && !launch && enemy.state === 'swing') launch = g.elapsed
+      if (!parry && cue && enemy.state === 'windup' && anticipation(enemy.beat, enemy.timer) >= 1)
+        apexHold += TUNE.step
       if (!parry && g.parries > 0) {
-        parry = g.elapsed
+        parry = g.worldTime
         stop = g.stop
         const p = g.physics.pos
         enemy.pos.set(p.x, height(p.x, p.z - 4.68), p.z - 4.68)
@@ -313,12 +320,54 @@ export async function mechanics(g: Run) {
       }
     })
     const cueToContact = Math.round((parry - cue) * 1000)
-    const apexHold = Math.round((launch - cue) * 1000)
-    const hit = g.events.some(({ name, id }) => name === 'hit' && id === enemy.id)
-    record('白闪首拍精准防反和 4.68 米追击 ' + kind + ' ' + (variant + 1),
-      cueToContact >= 220 && cueToContact <= 250 && apexHold >= 80 && apexHold <= 100 &&
+    const hit = g.events.some(({ name, id }) => name === 'riposte-hit' && id === enemy.id)
+    record('白闪首拍精准防反和 4.68 米追击 ' + move.name,
+      cueToContact >= 220 && cueToContact <= 250 && apexHold >= 0.075 && apexHold <= 0.105 &&
         stop === TUNE.combat.parryStop && hit && g.hp === TUNE.health,
-      { cueToContact, apexHold, stop, hit, hp: g.hp, finalState: enemy.state, events: g.events },
+      { cueToContact, apexHold, stop, hit, hp: g.hp, events: g.events },
+    )
+  }
+  for (const move of attacks.duelist.filter((attack) => attack.beats.length > 1)) {
+    begin()
+    const enemy = g.spawn('duelist', 0, 3.28)
+    enemy.wind(move)
+    let cue = 0
+    const leads: number[] = []
+    tick(580, () => {
+      if (enemy.flash && g.parries < move.beats.length) {
+        cue = g.worldTime
+        rightClick()
+      }
+      if (cue && g.parries > leads.length) {
+        leads.push(Math.round((g.worldTime - cue) * 1000))
+        enemy.pos.set(0, height(0, 3.28), 3.28)
+        enemy.knock.set(0, 0, 0)
+        cue = 0
+      }
+    })
+    record('剑士多拍招式逐拍弹反 ' + move.name,
+      leads.length === move.beats.length && leads.every((ms) => ms >= 220 && ms <= 250),
+      { leads, hp: g.hp, events: g.events },
+    )
+  }
+  for (const distance of [3.4, 6.5]) {
+    begin()
+    const enemy = g.spawn('duelist', 0, 5 - distance)
+    enemy.second = true
+    enemy.wind(attacks.duelist[3])
+    let cue = 0, parry = 0
+    tick(173, () => {
+      if (!cue && g.events.some(({ name }) => name === 'crescent-cue')) {
+        cue = g.worldTime
+        rightClick()
+      }
+      if (!parry && g.parries > 0) parry = g.worldTime
+    })
+    const lead = Math.round((parry - cue) * 1000)
+    const reflected = g.events.some(({ name }) => name === 'reflect')
+    record('月牙剑气随预计命中转白 ' + distance + ' 米',
+      lead >= 220 && lead <= 250 && reflected && g.hp === TUNE.health,
+      { lead, reflected, hp: g.hp, events: g.events },
     )
   }
   for (const [control, press] of [
@@ -340,7 +389,7 @@ export async function mechanics(g: Run) {
   }
   begin()
   const dodged = g.spawn('roamer', 0, 3.55)
-  dodged.wind(1.45)
+  dodged.wind()
   let dodgedAt = -1
   tick(152, () => {
     if (dodgedAt < 0 && dodged.secondsToImpact <= 0.065) {
@@ -359,26 +408,33 @@ export async function mechanics(g: Run) {
     g.physics.reset(x0, z0)
     return [[0, -1.55], [1.6, 0], [-1.55, 0], [0, 1.55]].slice(0, count).map(([x, z], index) => {
       const enemy = g.spawn('roamer', x0 + x, z0 + z)
-      enemy.wind(Math.hypot(x, z))
-      enemy.timer = enemy.duration - TUNE.combat.apexHold - 0.16 * index
+      if (index === 0) enemy.wind()
+      else enemy.enter('broken', 8)
       return enemy
     })
   }
   const group = archGroup(4)
   let protection = 0, safeContact = false
-  tick(115, () => {
-    if (g.hitProtection === 0) return
-    protection ||= g.hitProtection
-    if (group.slice(2).some((e) => e.landed) && g.hp === TUNE.health - 2 * group[0].spec.damage)
-      safeContact = true
+  tick(270, () => {
+    const next = group[g.taken]
+    if (g.taken > 0 && next?.state === 'broken') {
+      next.wind()
+      const strikeTime = impactSpacing + TUNE.step - next.beat.swing * next.beat.contact
+      next.timer = next.duration - strikeTime
+    }
+    if (g.hitProtection > 0) {
+      protection ||= g.hitProtection
+      if (group[2].landed && g.hp === TUNE.health - 2 * group[0].spec.damage) safeContact = true
+    }
   })
   record('三连断拱门四向夹击的第三刀被二击保护吸收',
     g.area === '三连断拱门' && protection === TUNE.combat.damageProtection && safeContact && g.taken === 2,
     { area: g.area, protection, safeContact, hp: g.hp, contacts: group.map((e) => e.landed), events: g.events },
   )
-  archGroup(3)
+  const three = archGroup(3)
+  three.slice(1).forEach((enemy) => enemy.wind())
   let hurtAt = 0, stepAt = 0
-  tick(86, () => {
+  tick(133, () => {
     if (!hurtAt && g.taken > 0) hurtAt = g.elapsed
     const recovered = g.events.find(({ name }) => name === 'wind-step')
     if (recovered) stepAt = recovered.t
@@ -392,7 +448,7 @@ export async function mechanics(g: Run) {
   )
   begin()
   const rearGuard = g.spawn('roamer', 0, 6.55)
-  rearGuard.wind(1.55)
+  rearGuard.wind()
   sendQ(true)
   tick(130)
   sendQ(false)

@@ -1,7 +1,7 @@
 import { TUNE, clamp } from '../core/config'
 import { thresholds, totalFoes } from '../game/field'
 
-type BrowserStorage = Pick<Storage, 'getItem' | 'setItem'>
+export type BrowserStorage = Pick<Storage, 'getItem' | 'setItem'>
 export function availableStorage(): BrowserStorage | undefined {
   try {
     return window.localStorage
@@ -50,12 +50,22 @@ export const settingRanges = {
   volume: { min: 0, max: 1, step: 0.01, default: 0.72 },
   effectsVolume: { min: 0, max: 1, step: 0.01, default: 1 },
   ambienceVolume: { min: 0, max: 1, step: 0.01, default: 1 },
+  menuVolume: { min: 0, max: 1, step: 0.01, default: 0.8 },
   quality: { min: 0, max: 2, step: 1, default: 1 },
+  cameraShake: { min: 0, max: 1.5, step: 0.05, default: 1 },
+  autoSheath: { min: 0, max: 20, step: 1, default: TUNE.carry.idle },
 }
 export type RangeSetting = keyof typeof settingRanges
 const switchDefaults = { invertY: false, reducedFlash: false, autoOpening: true }
 export type SwitchSetting = keyof typeof switchDefaults
-export type Settings = Record<RangeSetting, number> & Record<SwitchSetting, boolean>
+export const settingChoices = {
+  pointerMode: ['lock', 'drag'],
+  enemyHealth: ['auto', 'always', 'off'],
+} as const
+export type ChoiceSetting = keyof typeof settingChoices
+export type Settings = Record<RangeSetting, number> & Record<SwitchSetting, boolean> & {
+  [K in ChoiceSetting]: typeof settingChoices[K][number]
+}
 const preferencesKey = 'windtrace.preferences.v1'
 
 export function normalizeSettings(value: unknown): Settings {
@@ -66,14 +76,17 @@ export function normalizeSettings(value: unknown): Settings {
     const v = typeof n === 'number' && Number.isFinite(n)
       ? clamp(n, range.min, range.max)
       : range.default
-    ranges[key as RangeSetting] = key === 'quality' ? Math.round(v) : v
+    ranges[key as RangeSetting] = key === 'quality' || key === 'autoSheath' ? Math.round(v) : v
   }
   const switches = { ...switchDefaults }
   for (const key of Object.keys(switchDefaults) as SwitchSetting[]) {
     const v = source[key]
     if (typeof v === 'boolean') switches[key] = v
   }
-  return { ...ranges, ...switches }
+  const pointerMode = source.pointerMode === 'drag' ? 'drag' : 'lock'
+  const enemyHealth = source.enemyHealth === 'off' || source.enemyHealth === 'always'
+    ? source.enemyHealth : 'auto'
+  return { ...ranges, ...switches, pointerMode, enemyHealth }
 }
 
 export function loadSettings(storage: BrowserStorage | undefined) {
@@ -182,6 +195,10 @@ export class JourneyStore {
 
   settle(result: JourneyResult) {
     return this.commit(null, result, false)
+  }
+
+  clear() {
+    return this.commit(null, null, false)
   }
 
   private commit(checkpoint: JourneySave | null, result: JourneyResult | null, replace: boolean) {

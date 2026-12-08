@@ -1,16 +1,20 @@
 import { clamp } from '../core/config'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
+export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'menuVolume'
+type Channel = 'effects' | 'opening' | 'menu' | 'master'
 
 export class Sound {
   ctx?: AudioContext
   mix?: GainNode
   bus?: BiquadFilterNode
   effects?: GainNode
+  private menu?: GainNode
   wind?: GainNode
   noise?: AudioBuffer
   volume = 0.72
   effectsVolume = 1
   ambienceVolume = 1
+  menuVolume = 0.8
   muted = false
   private openingMix?: GainNode
   private openingVoices = new Set<AudioScheduledSourceNode>()
@@ -31,6 +35,9 @@ export class Sound {
       this.bus.connect(this.mix)
       this.effects = c.createGain()
       this.effects.connect(this.bus)
+      this.menu = c.createGain()
+      this.menu.gain.value = this.menuVolume
+      this.menu.connect(this.bus)
       this.mix.connect(c.destination)
       const buffer = c.createBuffer(1, c.sampleRate * 3, c.sampleRate),
         d = buffer.getChannelData(0)
@@ -56,8 +63,25 @@ export class Sound {
     const now = this.ctx.currentTime
     this.mix.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.57, now, 0.07)
     this.effects?.gain.setTargetAtTime(this.effectsVolume, now, 0.07)
+    this.menu?.gain.setTargetAtTime(this.menuVolume, now, 0.05)
   }
-  private path(t: number, duration: number, level: number, pan: number, opening: boolean, attack: number) {
+
+  menuChime() {
+    if (this.menuVolume <= 0) return
+    this.init()
+    this.tone(590, 402, 0.13, 0.064, 'triangle', 0, 0, 'menu')
+    this.tone(1060, 1035, 0.23, 0.039, 'sine', 0.021, 0, 'menu')
+  }
+
+  previewVolume(key: VolumeSetting) {
+    if (this[key] <= 0) return
+    this.init()
+    if (key === 'menuVolume') this.menuChime()
+    else if (key === 'ambienceVolume')
+      this.air(270, 700, .58, .18 * this.ambienceVolume, .65, 0, 'master', .13)
+    else this.tone(420, 333, .22, .15, 'triangle', 0, 0, key === 'volume' ? 'master' : 'effects')
+  }
+  private path(t: number, duration: number, level: number, pan: number, channel: Channel, attack: number) {
     const c = this.ctx!,
       g = c.createGain(),
       p = c.createStereoPanner()
@@ -65,7 +89,9 @@ export class Sound {
     g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), t + attack)
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration)
     p.pan.value = clamp(pan, -1, 1)
-    g.connect(p).connect((opening ? this.openingMix : this.effects) ?? this.bus!)
+    const output = channel === 'opening' ? this.openingMix : channel === 'menu'
+      ? this.menu : channel === 'effects' ? this.effects : this.bus
+    g.connect(p).connect(output ?? this.bus!)
     return { g, p }
   }
   private tone(
@@ -76,20 +102,20 @@ export class Sound {
     type: OscillatorType = 'sine',
     delay = 0,
     pan = 0,
-    opening = false,
+    channel: Channel = 'effects',
   ) {
     if (!this.ctx) return
     const c = this.ctx,
       t = c.currentTime + delay,
       o = c.createOscillator(),
-      { g, p } = this.path(t, dur, volume, pan, opening, 0.005)
+      { g, p } = this.path(t, dur, volume, pan, channel, 0.005)
     o.type = type
     o.frequency.setValueAtTime(freq, t)
     o.frequency.exponentialRampToValueAtTime(end, t + dur)
     o.connect(g)
     o.start(t)
     o.stop(t + dur + 0.012)
-    if (opening) this.openingVoices.add(o)
+    if (channel === 'opening') this.openingVoices.add(o)
     o.onended = () => {
       o.disconnect()
       g.disconnect()
@@ -104,7 +130,7 @@ export class Sound {
     amp: number,
     q = 0.8,
     pan = 0,
-    opening = false,
+    channel: Channel = 'effects',
     attack = 0.005,
   ) {
     if (!this.ctx || !this.noise) return
@@ -112,7 +138,7 @@ export class Sound {
       t = c.currentTime,
       n = c.createBufferSource(),
       b = c.createBiquadFilter(),
-      { g, p } = this.path(t, dur, amp, pan, opening, attack)
+      { g, p } = this.path(t, dur, amp, pan, channel, attack)
     n.buffer = this.noise
     n.loop = true
     b.type = 'bandpass'
@@ -122,7 +148,7 @@ export class Sound {
     n.connect(b).connect(g)
     n.start(t, Math.random())
     n.stop(t + dur + 0.01)
-    if (opening) this.openingVoices.add(n)
+    if (channel === 'opening') this.openingVoices.add(n)
     n.onended = () => {
       n.disconnect()
       b.disconnect()
@@ -138,16 +164,16 @@ export class Sound {
   }
   openingCue(cue: OpeningCue, strength = 1) {
     if (!this.openingMix) return
-    if ((cue === 'wind' ? this.ambienceVolume : this.effectsVolume) <= 0) return
+    if ((cue === 'wind' ? this.ambienceVolume : this.menuVolume) <= 0) return
     if (cue === 'wind') {
-      this.air(180, 420, 2.6, 0.38 * strength * this.ambienceVolume, 0.5, -0.23, true, 0.9)
+      this.air(180, 420, 2.6, 0.38 * strength * this.ambienceVolume, 0.5, -0.23, 'opening', 0.9)
     } else if (cue === 'bell') {
-      this.tone(143, 141, 2.65, 0.25 * this.effectsVolume, 'sine', 0, -0.27, true)
-      this.tone(387, 384, 1.71, 0.10 * this.effectsVolume, 'sine', 0.014, -0.27, true)
-      this.tone(640, 637, 0.86, 0.047 * this.effectsVolume, 'sine', 0.021, -0.22, true)
+      this.tone(143, 141, 2.65, 0.25 * this.menuVolume, 'sine', 0, -0.27, 'opening')
+      this.tone(387, 384, 1.71, 0.10 * this.menuVolume, 'sine', 0.014, -0.27, 'opening')
+      this.tone(640, 637, 0.86, 0.047 * this.menuVolume, 'sine', 0.021, -0.22, 'opening')
     } else {
-      this.air(1480, 540, 0.18, 0.08 * this.effectsVolume, 1.4, 0.13, true)
-      this.tone(341, 184, 0.13, 0.055 * this.effectsVolume, 'sine', 0.024, 0.11, true)
+      this.air(1480, 540, 0.18, 0.08 * this.menuVolume, 1.4, 0.13, 'opening')
+      this.tone(341, 184, 0.13, 0.055 * this.menuVolume, 'sine', 0.024, 0.11, 'opening')
     }
   }
   endOpening() {
@@ -213,7 +239,23 @@ export class Sound {
     this.tone(117, 37, heavy ? 0.21 : 0.13, 0.54)
     this.tone(910, 465, 0.08, 0.13, 'triangle')
   }
-  cue(k: string, pan: number) {
+  enemyLoad(k: string, pan: number, red: boolean) {
+    const f = k === 'guardian' ? 73 : k === 'beast' ? 104 : k === 'duelist' ? 148 : 129
+    this.tone(f, f * (red ? 1.54 : 1.22), 0.3, 0.16, 'triangle', 0, pan)
+    this.tone(f * 2.16, f * 1.29, 0.19, 0.068, 'sine', 0.052, pan)
+  }
+  enemyWake(k: string, pan: number) {
+    if (k === 'guardian') {
+      this.air(430, 99, 0.55, 0.24, 0.74)
+      this.tone(93, 38, 0.4, 0.22, 'triangle', 0, pan)
+    } else if (k === 'beast') this.tone(81, 57, 0.29, 0.23, 'sawtooth', 0, pan)
+    else this.tone(710, 1190, k === 'duelist' ? 0.43 : 0.16, 0.1, 'triangle', 0.12, pan)
+  }
+  enemyFoot(k: string, pan: number, loud = false) {
+    const weight = k === 'guardian' ? 1 : k === 'beast' ? 0.32 : 0.47
+    this.tone(81 + 43 * (1 - weight), 36, 0.093 + weight * 0.065, (loud ? 0.41 : 0.19) * weight, 'triangle', 0, pan)
+  }
+  cue(k: string, pan: number, red = false) {
     const f =
       k === 'beast'
         ? 970
@@ -222,9 +264,15 @@ export class Sound {
           : k === 'duelist'
             ? 1170
             : 790
-    this.air(7100, 4000, 0.037, 0.25, 1.16, pan)
-    this.tone(f * 2.65, f * 1.66, 0.091, 0.21, 'triangle', 0, pan)
-    this.tone(f, f * 1.34, 0.105, 0.09, 'sine', 0.008, pan)
+    this.air(7100, 2900, 0.044, red ? 0.26 : 0.21, 1.6, pan)
+    this.tone(f, f * 1.34, 0.105, red ? 0.26 : 0.18, 'sine', 0, pan)
+    this.tone(f * 2.65, f * 2.14, 0.077, 0.09, 'triangle', 0.017, pan)
+    if (k === 'beast') this.tone(284, 132, .14, .11, 'sawtooth', .011, pan)
+  }
+  stoneBreak(pan: number) {
+    this.tone(78, 34, .28, .39, 'triangle', 0, pan)
+    this.tone(335, 218, .26, .19, 'sine', .01, pan)
+    this.tone(710, 680, .32, .12, 'triangle', .049, pan)
   }
   parry() {
     this.air(7400, 1800, 0.095, 0.81, 0.6)
@@ -247,13 +295,13 @@ export class Sound {
     this.tone(690, 530, 0.08, 0.08, 'sine', 0.013)
   }
   windStep() {
-    this.air(420, 2660, 0.18, 0.30, 0.68)
-    this.air(810, 270, 0.14, 0.22, 1.04)
-    this.tone(142, 54, 0.15, 0.22, 'triangle')
+    this.air(390, 1380, 0.20, 0.27, 0.68)
+    this.air(760, 245, 0.15, 0.25, 1.04)
+    this.tone(119, 43, 0.17, 0.24, 'triangle')
   }
   nearDodge() {
-    this.air(4500, 2050, 0.095, 0.21, 0.73)
-    this.tone(1280, 2110, 0.14, 0.105, 'sine')
+    this.air(3450, 1460, 0.11, 0.18, 1.27)
+    this.tone(1480, 1030, 0.15, 0.064, 'sine')
   }
   step(stone: boolean) {
     this.air(

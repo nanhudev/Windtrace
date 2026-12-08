@@ -92,6 +92,7 @@ type Piece = {
   segments: Segment[]
   age: number
   quiet: number
+  dissolve?: T.Material[]
 }
 type CutDisplay = {
   root: T.Group
@@ -123,6 +124,7 @@ function lengthSquared({ x, y, z }: RAPIER.Vector) {
 }
 export class Fragments {
   pieces: Piece[] = []
+  private looseWeapons: Piece[] = []
   private displays = new Set<CutDisplay>()
   last: {
     point: number[]
@@ -197,6 +199,41 @@ export class Fragments {
     this.launch(piece, start, hit.point, hit.direction)
     this.joinDisplay([piece])
   }
+  dissolveFrom(first: number) {
+    for (const piece of this.pieces.slice(first)) {
+      const clones = new Map<T.Material, T.Material>()
+      const material = (base: T.Material) => {
+        let clone = clones.get(base)
+        if (!clone) {
+          clone = base.clone()
+          clone.transparent = true
+          clone.depthWrite = false
+          if (clone instanceof T.MeshStandardMaterial) {
+            clone.emissive.set(0x439782)
+            clone.emissiveIntensity = 0.38
+          }
+          clones.set(base, clone)
+        }
+        return clone
+      }
+      for (const { mesh } of piece.segments)
+        mesh.traverse((child) => {
+          if (child instanceof T.Mesh)
+            child.material = Array.isArray(child.material) ? child.material.map(material) : material(child.material)
+        })
+      piece.dissolve = [...clones.values()]
+    }
+  }
+  dropWeapon(weapon: T.Object3D, velocity: T.Vector3, direction: T.Vector3) {
+    if (!weapon.visible) return
+    const [parts] = bakeBody(weapon, null, false)
+    if (!parts.length) return
+    const piece = this.spawn(parts, false, undefined, 1, this.looseWeapons)
+    const momentum = velocity.clone().clampLength(0, 2.3).addScaledVector(direction, 1.15)
+    this.launch(piece, momentum, weapon.getWorldPosition(vector()), direction)
+    weapon.visible = false
+    this.joinDisplay([piece])
+  }
   private launchVelocity(
     velocity: T.Vector3,
     direction: T.Vector3,
@@ -218,7 +255,7 @@ export class Fragments {
     piece.body.applyTorqueImpulse(arm.cross(strike).multiplyScalar(piece.body.mass() * 0.53), true)
     piece.body.setAngvel(vector().copy(piece.body.angvel()).clampLength(0, 7), true)
   }
-  private spawn(parts: BodyPart[], heavy: boolean, cut?: ContactPlane, side = 1): Piece {
+  private spawn(parts: BodyPart[], heavy: boolean, cut?: ContactPlane, side = 1, storage = this.pieces): Piece {
     const world = this.physics.world
     const root = new T.Group()
     const sections = parts.map((part) => {
@@ -340,7 +377,7 @@ export class Fragments {
       carrier.mesh.add(mesh)
     }
     const piece: Piece = { root, mesh: main.mesh, body: main.body, segments, age: 0, quiet: 0 }
-    this.pieces.push(piece)
+    storage.push(piece)
     return piece
   }
   private joinDisplay(pieces: Piece[]) {
@@ -353,16 +390,22 @@ export class Fragments {
     this.scene.add(root)
   }
   beforeStep() {
-    for (const piece of this.pieces)
+    for (const piece of [...this.pieces, ...this.looseWeapons])
       for (const segment of piece.segments) {
         segment.prev.copy(segment.body.translation())
         segment.rot.copy(segment.body.rotation())
       }
   }
   step(dt: number) {
-    for (let i = this.pieces.length - 1; i >= 0; i--) {
-      const p = this.pieces[i]
+    this.advance(this.pieces, dt)
+    this.advance(this.looseWeapons, dt)
+  }
+  private advance(pieces: Piece[], dt: number) {
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      const p = pieces[i]
       p.age += dt
+      if (p.dissolve) for (const material of p.dissolve)
+        material.opacity = clamp((2.35 - p.age) / 1.05, 0, 1)
       const resting =
         p.age > 0.85 &&
         p.segments.every(({ body }) =>
@@ -373,13 +416,14 @@ export class Fragments {
         for (const { body } of p.segments) if (!body.isSleeping()) body.sleep()
       if (
         p.age > dynamics.lifetime ||
+        (p.dissolve && p.age > 2.35) ||
         (p.age > dynamics.sleepRetention && p.segments.every(({ body }) => body.isSleeping()))
       )
-        this.remove(i)
+        this.remove(pieces, i)
     }
   }
   render(alpha: number) {
-    for (const piece of this.pieces) {
+    for (const piece of [...this.pieces, ...this.looseWeapons]) {
       for (const { mesh, body, prev, rot } of piece.segments) {
         mesh.position.lerpVectors(prev, body.translation() as T.Vector3, alpha)
         mesh.quaternion.copy(rot).slerp(targetRot.copy(body.rotation()), alpha)
@@ -387,8 +431,9 @@ export class Fragments {
     }
     for (const { batch } of this.displays) batch.sync()
   }
-  private remove(i: number) {
-    const p = this.pieces[i]
+  private remove(pieces: Piece[], i: number) {
+    const p = pieces[i]
+    for (const material of p.dissolve ?? []) material.dispose()
     p.root.visible = false
     for (const { body, mesh } of p.segments) {
       this.physics.world.removeRigidBody(body)
@@ -402,10 +447,11 @@ export class Fragments {
       display.root.removeFromParent()
       this.displays.delete(display)
     }
-    this.pieces.splice(i, 1)
+    pieces.splice(i, 1)
   }
   clear() {
-    while (this.pieces.length) this.remove(this.pieces.length - 1)
+    for (const pieces of [this.pieces, this.looseWeapons])
+      while (pieces.length) this.remove(pieces, pieces.length - 1)
     this.last = null
   }
 }

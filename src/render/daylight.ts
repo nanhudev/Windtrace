@@ -48,13 +48,15 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
 )
 
-type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'stone'
+type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'stone' | 'enemy' | 'enemy-stone'
+
 const injected = new WeakSet<T.Material>()
-export function daylight(mat: T.Material, style: Style = 'surface') {
+export function daylight(mat: T.Material, style: Style = 'surface', hit = { value: 0 }) {
   if (injected.has(mat)) return
   injected.add(mat)
   const cacheKey = mat.customProgramCacheKey()
   const previous = mat.onBeforeCompile.bind(mat)
+  const enemy = style === 'enemy' || style === 'enemy-stone'
   mat.onBeforeCompile = (s, renderer) => {
     previous(s, renderer)
     Object.assign(s.uniforms, cloudUniforms)
@@ -64,6 +66,8 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
       s.uniforms.fadeAnchor = foregroundFade.anchor
       s.uniforms.fadeAmount = foregroundFade.strength
     }
+    if (enemy) s.uniforms.enemyHit = hit
+
     s.vertexShader =
       'varying vec3 fieldPos;\n' +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
@@ -82,7 +86,14 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
       'varying vec3 fieldPos; uniform vec3 sunAxis;\n' + cloudShader +
       (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
+      (enemy ? 'uniform float enemyHit;\n' : '') +
       s.fragmentShader
+    if (style === 'enemy-stone')
+      s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 rockNormal = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+        float stoneGrowing = smoothstep(.34, .90, rockNormal.y) * smoothstep(.32,.84,cloudLight(fieldPos.xz*6.));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.58,.79,.39), stoneGrowing * .63);
+        roughnessFactor = mix(roughnessFactor, .96, stoneGrowing);`)
     if (style === 'grass') {
       s.fragmentShader = s.fragmentShader.replace(
         '#include <normal_fragment_begin>',
@@ -137,12 +148,16 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
         outgoingLight *= mix(.70,1.,smoothstep(0.,.48,grassTip));
         outgoingLight += diffuseColor.rgb * vec3(1.42,.91,.32) * tip * back * leafSun;
       #endif`
-        : style === 'actor'
+        : style === 'actor' || enemy
           ? `
       vec3 keyView=normalize(mat3(viewMatrix)*sunAxis);
       float fresnel=pow(1.-max(dot(normal,normalize(vViewPosition)),0.),3.);
       float rim=fresnel*smoothstep(-.13,.67,dot(normal,keyView))*sunAtPoint;
-      outgoingLight+=mix(vec3(.21,.126,.050),vec3(.78,.70,.52),metalnessFactor)*rim;`
+      outgoingLight+=mix(vec3(.21,.126,.050),vec3(.78,.70,.52),metalnessFactor)*rim;` +
+        (enemy ? `
+      float warmEdge = fresnel * smoothstep(-.43,.52,dot(normal,keyView));
+      outgoingLight += vec3(.65,.35,.12)*warmEdge*.30;
+      outgoingLight = mix(outgoingLight, vec3(1.55,1.43,1.20), .79*enemyHit);` : '')
           : ''
     s.fragmentShader = s.fragmentShader.replace(
       '#include <opaque_fragment>',

@@ -33,7 +33,7 @@ export const TUNE = {
     guardPose: 0.32,
     guardRaise: 0.12,
     blockDamage: 0.3,
-    whiteLead: 0.235,
+    whiteLead: 0.24,
     apexHold: 0.09,
     cueReserve: 0.035,
     blockHalfAngle: (75 * Math.PI) / 180,

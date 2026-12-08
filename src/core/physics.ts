@@ -16,6 +16,7 @@ export class Physics {
   character = this.world.createCharacterController(0.018)
   private cameraBall = new RAPIER.Ball(0.21)
   private spawnBall = new RAPIER.Ball(0.62)
+  private enemyBall = new RAPIER.Ball(0.3)
   private upright = { x: 0, y: 0, z: 0, w: 1 }
   crowd: { pos: Vector3; spec: { r: number; h: number }; state: string }[] = []
   body: RAPIER.RigidBody
@@ -222,8 +223,8 @@ export class Physics {
     )
     return hit ? hit.time_of_impact : length
   }
-  footGround(point: Vector3, normal: Vector3) {
-    const y = this.pos.y + 0.39
+  footGround(point: Vector3, normal: Vector3, baseY = this.pos.y) {
+    const y = baseY + 0.39
     const hit = this.world.castRayAndGetNormal(
       new RAPIER.Ray({ x: point.x, y, z: point.z }, down),
       0.81,
@@ -237,6 +238,14 @@ export class Physics {
     point.y = y - hit.timeOfImpact + 0.008
     normal.copy(hit.normal)
     return true
+  }
+  enemyClearance(from: Vector3, dir: Vector3, distance: number, radius: number) {
+    this.enemyBall.radius = radius
+    const hit = this.world.castShape(
+      from, this.upright, dir, this.enemyBall, 0.012, distance, false,
+      scenery | solid, corpseContacts,
+    )
+    return hit?.time_of_impact ?? distance
   }
   clearCameraAnchor(anchor: Vector3, radius: number) {
     this.cameraBall.radius = radius

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CutsceneDirector, type Timeline } from '../src/cinematic/director'
 import { GameFlow } from '../src/flow/flow'
+import { SettingsManager } from '../src/flow/settings'
 import { decodeJourney, JourneyStore, normalizeSettings, type JourneySave } from '../src/flow/persistence'
 import { totalFoes } from '../src/game/field'
 
@@ -76,6 +77,33 @@ test('legacy settings keep their values and malformed preferences use sane defau
   assert.equal(o.volume, 0)
   assert.equal(o.autoOpening, true)
   assert.equal(o.effectsVolume, 1)
+  assert.equal(o.pointerMode, 'lock')
+  assert.equal(o.enemyHealth, 'auto')
+})
+
+test('settings preview, page defaults and cancel leave the stored snapshot intact', () => {
+  const values = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+  }
+  const preferences = new SettingsManager(storage)
+  preferences.begin()
+  preferences.update({ pointerMode: 'drag', quality: 2, cameraShake: 0.4 })
+  preferences.restore(['quality'])
+  assert.equal(preferences.value.quality, 1)
+  assert.equal(preferences.value.cameraShake, 0.4)
+  assert.equal(values.size, 0)
+  preferences.cancel()
+  assert.equal(preferences.value.pointerMode, 'lock')
+  assert.equal(preferences.value.cameraShake, 1)
+  preferences.begin()
+  preferences.update({ pointerMode: 'drag', enemyHealth: 'off' })
+  preferences.begin()
+  preferences.save()
+  const restored = new SettingsManager(storage)
+  assert.equal(restored.value.pointerMode, 'drag')
+  assert.equal(restored.value.enemyHealth, 'off')
 })
 
 const checkpoint: JourneySave = {
@@ -104,6 +132,9 @@ test('journey, results and seen marker survive reloads without overwriting a new
   const settled = new JourneyStore(storage)
   assert.equal(settled.checkpoint, null)
   assert.equal(settled.result?.outcome, 'lost')
+  assert.ok(settled.clear())
+  assert.equal(new JourneyStore(storage).result, null)
+  assert.equal(new JourneyStore(storage).seenOpening, true)
   assert.equal(decodeJourney({ ...checkpoint, hp: NaN }), null)
   assert.equal(decodeJourney({ ...checkpoint, foes: [] }), null)
 })

@@ -1,76 +1,115 @@
 import { closestCamp, camps, totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
-import { settingRanges, type RangeSetting, type SwitchSetting } from '../flow/persistence'
+import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/persistence'
 
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
+const techniqueGlyph = '<svg viewBox="0 0 72 72" aria-hidden="true" fill="none"><path d="M10 61C30 59 50 39 60 10c-4 20-12 36-23 45 7-2 18-10 24-17-5 13-17 25-39 26" stroke="currentColor" stroke-width="1.35"/><path d="M28 30v15m-7-7h15M52 19v10m-5-5h10M18 51l4-4" stroke="currentColor" opacity=".63"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
-const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收刀拔刀</span>`
-export const settingsTabs = { input: '操控', video: '画面', audio: '声音', story: '序章' }
+const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
+const keys = '<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span><kbd>Q</kbd> 或 <kbd>右键</kbd> 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收刀拔刀</span>'
+export const settingsTabs = {
+  video: { label: '画面与性能', keys: ['quality', 'vignette', 'reducedFlash'] },
+  input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'pointerMode', 'invertY', 'cameraShake'] },
+  audio: { label: '音频', keys: ['volume', 'effectsVolume', 'ambienceVolume', 'menuVolume'] },
+  story: { label: '游戏与存档', keys: ['autoOpening', 'autoSheath', 'enemyHealth'] },
+} as const satisfies Record<string, { label: string; keys: readonly (keyof Settings)[] }>
 export type SettingsTab = keyof typeof settingsTabs
+export type MenuOverlay = 'clear-save' | 'techniques' | undefined
+export const windSlashHelp = '精准防反后，在褪色期间按 E 使出大斜斩。'
 
 const action = (id: string, label: string) =>
   `<button class="action" data-action="${id}">${label} ${arrow}</button>`
-const ghost = (id: string, label: string) => `<button class="ghost" data-action="${id}">${label}</button>`
+const backAction = (id: string, label: string) =>
+  `<button class="action back-action" data-action="${id}">${backArrow} ${label}</button>`
+const ghost = (id: string, label: string, disabled = false) =>
+  `<button class="ghost" data-action="${id}" ${disabled ? 'disabled' : ''}>${label}</button>`
 const box = (body: string, className = '') =>
-  `<div class="scrim"></div><section class="box ${className}" role="dialog" aria-labelledby="panel-heading">${body}</section>`
+  `<div class="scrim" aria-hidden="true"></div><section class="box ${className}" role="dialog" aria-modal="true" aria-labelledby="panel-heading">${body}</section>`
 
 export function formatSetting(key: RangeSetting, v: number) {
   if (key === 'quality') return ['流畅', '标准', '精细'][Math.round(v)]
   if (key === 'fov') return v + '°'
   if (key === 'distance') return v.toFixed(1) + ' m'
-  if (key === 'sensitivity') return v.toFixed(2) + '×'
+  if (key === 'sensitivity' || key === 'cameraShake') return v.toFixed(2) + '×'
+  if (key === 'autoSheath') return v > 0 ? v + ' 秒' : '关闭'
   return Math.round(v * 100) + '%'
+}
+
+export function rangeFill(key: RangeSetting, value: number) {
+  const { min, max } = settingRanges[key]
+  return ((value - min) / (max - min) * 100).toFixed(1) + '%'
 }
 
 function preferences(session: Session, tab: SettingsTab) {
   const o = session.settings
+  const hasSave = !!(session.saves.checkpoint ?? session.saves.result)
   const slider = (key: RangeSetting, label: string) => {
     const { min, max, step } = settingRanges[key]
-    return `<label class="slider"><span>${label}</span><input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${o[key]}"><output>${formatSetting(key, o[key])}</output></label>`
+    const value = formatSetting(key, o[key])
+    return `<label class="slider"><span>${label}</span><input type="range" data-key="${key}" min="${min}" max="${max}" step="${step}" value="${o[key]}" style="--range-fill:${rangeFill(key, o[key])}" aria-valuetext="${value}"><output>${value}</output></label>`
   }
   const toggle = (key: SwitchSetting, label: string) =>
     `<label class="preference-toggle"><span>${label}</span><input type="checkbox" data-key="${key}" ${o[key] ? 'checked' : ''}></label>`
+  const choice = (key: ChoiceSetting, label: string, options: readonly string[]) =>
+    `<label class="preference-toggle"><span>${label}</span><select data-key="${key}">${settingChoices[key].map((value, i) =>
+      `<option value="${value}" ${o[key] === value ? 'selected' : ''}>${options[i]}</option>`).join('')}</select></label>`
   const content = {
-    input: () => slider('sensitivity', '鼠标灵敏度') + slider('distance', '第三人称镜头距离') +
-      slider('fov', '视野角度') + toggle('invertY', '反转鼠标 Y 轴'),
     video: () => slider('quality', '画面质量') + slider('vignette', '胶片暗角') +
       toggle('reducedFlash', '减弱闪白与震动') +
-      `<button class="ghost" data-action="fullscreen" ${document.fullscreenEnabled ? '' : 'disabled'}>全屏</button>`,
-    audio: () => slider('volume', '总音量') + slider('effectsVolume', '战斗与演出音效') +
-      slider('ambienceVolume', '环境风声'),
-    story: () => toggle('autoOpening', '开场动画自动播放') +
-      '<p class="caption">首次开启旅程时播放序章。</p>' + ghost('replay-opening', '重温序章'),
+      '<button class="ghost" data-action="fullscreen"' + (document.fullscreenEnabled ? '' : ' disabled') + '>全屏</button>',
+    input: () => slider('sensitivity', '鼠标灵敏度') + slider('distance', '第三人称镜头距离') +
+      slider('fov', '视野角度') + choice('pointerMode', '鼠标视角', ['指针锁定', '按住拖拽']) +
+      toggle('invertY', '反转鼠标 Y 轴') + slider('cameraShake', '镜头震动'),
+    audio: () => slider('volume', '总音量') + slider('effectsVolume', '战斗音效') +
+      slider('ambienceVolume', '环境风声') + slider('menuVolume', '界面与演出'),
+    story: () => toggle('autoOpening', '首次旅程自动播放序章') +
+      slider('autoSheath', '脱战自动收刀') + choice('enemyHealth', '敌人血条', ['战斗时显示', '视野内显示', '隐藏']) +
+      `<div class="preference-links">${ghost('replay-opening', '重温序章')}${ghost('clear-save', '清空存档', !hasSave)}</div>`,
   }
   return box(`
     <h2 id="panel-heading">设置</h2>
-    <nav class="preference-tabs" aria-label="设置分类">
-      ${Object.entries(settingsTabs).map(([id, label]) =>
-        `<button data-action="settings-tab" data-tab="${id}" aria-pressed="${tab === id}">${label}</button>`).join('')}
+    <nav class="preference-tabs" role="tablist" aria-label="设置分类">
+      ${Object.entries(settingsTabs).map(([id, item]) =>
+        `<button id="settings-tab-${id}" role="tab" data-action="settings-tab" data-tab="${id}" aria-selected="${tab === id}" aria-controls="settings-content" tabindex="${tab === id ? '0' : '-1'}">${item.label}</button>`).join('')}
     </nav>
-    <div class="preference-body">${content[tab]()}</div>
-    <p class="settings-status" role="status">${session.canSaveSettings ? '' : '设置在当前标签页生效。'}</p>
-    <div class="preference-actions">${action('back', '返回')}${ghost('defaults', '恢复默认设置')}</div>
-  `, 'preference-box')
+    <div class="preference-body" id="settings-content" role="tabpanel" aria-labelledby="settings-tab-${tab}">${content[tab]()}</div>
+    <p class="settings-status" role="status">${session.preferences.available ? '' : '设置在当前标签页生效。'}</p>
+    <div class="preference-actions">
+      ${ghost('defaults', '恢复本页默认')}${ghost('cancel-settings', '取消')}${backAction('save-settings', '保存并返回')}
+    </div>`, 'preference-box')
 }
 
-export function menuMarkup(session: Session, tab: SettingsTab) {
+export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOverlay) {
   const g = session.game
   const state = g.flow.state
   if (state.mode === 'opening' || state.mode === 'play') return ''
+  if (overlay === 'clear-save' && state.panel === 'settings') return box(`
+    <h2 id="panel-heading">清空存档</h2>
+    <p class="caption">将删除当前浏览器里的旅途进度与上次结算记录。清空后无法恢复。</p>
+    <p class="settings-status" role="status"></p>
+    <div class="menu-actions">${backAction('dismiss-overlay', '返回设置')}${ghost('confirm-clear', '确认清空')}</div>
+  `, 'confirmation')
+  if (overlay === 'techniques' && state.mode === 'pause' && g.learnedWindSlash) return box(`
+    <h2 id="panel-heading">已习秘技</h2>
+    <button class="technique-card" data-action="inspect-technique" aria-expanded="false" aria-controls="technique-note">
+      ${techniqueGlyph}<span><b>大斜斩</b><small>已领悟</small></span><span class="technique-mark" aria-hidden="true">斩</span>
+    </button>
+    <p class="caption" id="technique-note" hidden>${windSlashHelp}</p>
+    <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
+  `)
   if (state.panel === 'settings') return preferences(session, tab)
   if (state.panel === 'replace') return box(`
-    <h2 id="panel-heading">开启新旅程</h2>
-    <p class="caption">踏入草原后，新旅程会覆盖当前存档。</p>
-    <div class="menu-actions">${action('confirm-new', '开启新旅程')}${ghost('back', '返回')}</div>
-  `)
+    <h2 id="panel-heading">新启旅途</h2>
+    <p class="caption">踏入草原后，新旅途会覆盖当前存档。</p>
+    <div class="menu-actions">${backAction('back', '返回')}${ghost('confirm-new', '确认开启新旅途')}</div>
+  `, 'confirmation')
   if (state.mode === 'title') {
     const saved = session.saves.checkpoint
     const result = session.saves.result
     const detail = saved
-      ? `${camps[closestCamp(...saved.position)].name}　击破 ${saved.foes.filter((hp) => hp === 0).length} / ${totalFoes}`
-      : result ? `上次旅程　${result.outcome === 'won' ? '通关' : '止步'}　${result.kills} / ${totalFoes}` : ''
+      ? `Lv.${saved.level} · 已清剿 ${saved.foes.filter(hp => hp === 0).length} / ${totalFoes} · ${camps[closestCamp(...saved.position)].name}`
+      : result ? `上次旅途 · ${result.outcome === 'won' ? '通关' : '止步'} · ${result.kills} / ${totalFoes}` : ''
     return `
       <div class="title-shade"></div>
       <header class="mast">
@@ -83,7 +122,7 @@ export function menuMarkup(session: Session, tab: SettingsTab) {
         <div class="latin" lang="en">Blade of the Quiet Wind</div>
         <p class="story">故乡从地图上消失之后，风还记得那条路。</p>
         <div class="menu-actions">${saved
-          ? action('continue', '继续旅程') + ghost('start', '新旅程')
+          ? action('continue', '继续旅途') + ghost('start', '新启旅途')
           : action('start', '踏入草原')}</div>
         ${detail ? `<p class="journey-detail">${detail}</p>` : ''}
         <div class="title-secondary">${ghost('practice', '防反试炼')}${ghost('replay-opening', '重温序章')}</div>
@@ -94,25 +133,32 @@ export function menuMarkup(session: Session, tab: SettingsTab) {
     const status = session.saves.status
     const saveStatus = !g.practice && session.saves.checkpoint
       ? `<p class="caption save-status">${status === 'saved'
-        ? '旅程已保存' : status === 'conflict' ? '另一标签页已更新存档。' : '旅程在当前标签页可继续。'}</p>`
+        ? '旅途已保存' : status === 'conflict' ? '另一标签页已更新存档。' : '旅途在当前标签页可继续。'}</p>`
       : ''
     return box(`
       <h2 id="panel-heading">风声暂歇</h2>
-      <div class="stack">${action('resume', '继续挑战')}${ghost('settings', '设置')}${ghost('title', '回到标题')}</div>
+      <div class="stack">${action('resume', '继续挑战')}${ghost('settings', '设置')}
+      ${g.learnedWindSlash ? ghost('techniques', '已习秘技') : ''}${ghost('title', '回到标题')}</div>
       ${saveStatus}`)
   }
   const won = state.mode === 'won'
   const heading = g.practice ? won ? '试炼已成' : '再候刃光' : won ? '风又认得这条路' : '止步于风中'
   const caption = g.practice ? '风息古道仍在前方。' : won ? '残塔的风幡落下，一条旧路重新显现。' : '古道还记得你的脚步。'
-  const stat = (label: string, value: string | number) => `<span>${label}<b>${value}</b></span>`
+  const canStay = won && !g.practice && g.remaining > 0
+  const rating = won ? g.practice ? '合格' : canStay ? '通关' : '全清' : '止步'
+  const stat = (label: string, value: string | number) => `<div><dt>${label}</dt><dd>${value}</dd></div>`
   return box(`
-    <h2 id="panel-heading">${heading}</h2><p class="caption">${caption}</p>
-    <div class="result">
-      ${stat('击破', g.kills + ' / ' + g.fieldCount)}
-      ${g.practice ? '' : stat('最高等级', g.growth.level)}
+    <div class="result-heading"><h2 id="panel-heading">${heading}</h2><span class="result-seal" aria-label="评级 ${rating}">${rating}</span></div>
+    <p class="caption">${caption}</p>
+    <dl class="result">
+      ${g.practice ? '' : stat('等级', 'Lv.' + g.growth.level)}
+      ${stat('清剿', g.kills + ' / ' + g.fieldCount)}
       ${stat('精准防反', g.parries)}
-      ${stat('用时', Math.floor(g.elapsed / 60) + '′ ' + Math.floor(g.elapsed % 60) + '″')}
+      ${stat('耗时', Math.floor(g.elapsed / 60) + '′ ' + String(Math.floor(g.elapsed % 60)).padStart(2, '0') + '″')}
+    </dl>
+    <div class="menu-actions">
+      ${canStay ? action('continue-field', '继续留图清剿') + ghost('retry', '再走一次') : action('retry', g.practice ? '再练一次' : '再走一次')}
+      ${ghost('title', '回到标题')}
     </div>
-    <div class="menu-actions">${action('retry', g.practice ? '再练一次' : '再走一次')}${ghost('title', '回到标题')}</div>`
-  )
+  `, 'result-box' + (won ? ' won' : ' lost'))
 }

@@ -293,7 +293,7 @@ export async function fieldChecks(g: Run) {
     g.sword.parry()
     tick(4)
     tap(0)
-    tick(155)
+    tick(270)
     const parts = g.fragments.pieces
     profiles.push({
       kind,
@@ -310,7 +310,7 @@ export async function fieldChecks(g: Run) {
     })
   }
   expect(
-    '四种原始 GLB 的反击切面与落点',
+    '四种敌人的反击切面与落点',
     profiles.every(
       (p) => p.parts === 2 && p.caps > 0 && p.segments > 4 && p.travel.every((d) => d < 6),
     ),
@@ -323,7 +323,7 @@ export async function fieldChecks(g: Run) {
   ordinary.camp = -1
   ordinary.enter('broken', 10)
   tap(0)
-  tick(85)
+  tick(137)
   const severed = g.events.some((event) => event.name === 'sever' && event.id === ordinary.id)
   expect(
     '普通一段斩击也切开倒地并发放基础经验',
@@ -388,6 +388,14 @@ export async function fieldChecks(g: Run) {
       remaining: g.remaining,
       level: g.growth.level,
     },
+  )
+  const positionAtVictory = g.physics.pos.clone()
+  document.querySelector<HTMLElement>('[data-action="continue-field"]')?.click()
+  expect(
+    '部分清剿结算后继续留图',
+    g.flow.state.mode === 'play' && g.kills === 1 && g.remaining === 12 &&
+      g.physics.pos.distanceTo(positionAtVictory) === 0,
+    { mode: g.mode, kills: g.kills, remaining: g.remaining },
   )
   start()
   expect(

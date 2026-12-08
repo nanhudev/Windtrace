@@ -1,7 +1,9 @@
-import type { PerspectiveCamera } from 'three'
+import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps } from '../game/field'
 import type { Run } from '../game/run'
+import type { Settings } from '../flow/persistence'
+import { windSlashHelp } from './menu'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
 
 const clamp01 = (value: number) => clamp(value, 0, 1)
@@ -33,6 +35,10 @@ export class HUD {
   private region: HTMLElement
   private counter: HTMLElement
   private clock: HTMLElement
+  private guidance: HTMLElement
+  private direction: HTMLElement
+  private medallion: HTMLElement
+  private heading = new Vector3()
   private zone: HTMLElement
   private zoneTitle: HTMLElement
   private zoneSubtitle: HTMLElement
@@ -49,14 +55,17 @@ export class HUD {
         <div class="vital-label"><span>生命</span><b data-life>100 / 100</b></div>
         <div class="life-line"><i></i><b></b></div>
         <div class="growth"><i></i><small data-level></small></div>
+        <span class="learned-mark" title="${windSlashHelp}" aria-label="已领悟大斜斩" hidden>斩</span>
       </div>
-      <div class="locale"><strong></strong><small><span data-count></span><time></time></small></div>
+      <div class="locale"><strong></strong><small><span data-count></span><time></time></small>
+        <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
+      </div>
       <div class="zone" aria-live="polite"><i></i><strong></strong><em lang="en"></em><i></i></div>
       <div class="boss-line" hidden><span>草原剑士</span><div class="life-line"><i></i><b></b></div></div>
       <div class="enemy-meters"></div>
       <div class="battle-hint"></div>
       <div class="view-prompt"></div>
-      <div class="wind-seal" aria-label="E 弹反斜斩" hidden><span>风</span><kbd>E</kbd></div>
+      <div class="wind-seal" aria-label="E 弹反斜斩" hidden><span>斩</span><small><kbd>E</kbd> 大斜斩</small></div>
       <div class="lowlife"></div>`
     const element = (selector: string) => root.querySelector<HTMLElement>(selector)!
     this.life = element('.vital .life-line')
@@ -66,6 +75,9 @@ export class HUD {
     this.region = element('.locale strong')
     this.counter = element('[data-count]')
     this.clock = element('.locale time')
+    this.guidance = element('[data-waypoint]')
+    this.direction = element('.wayfinder-arrow')
+    this.medallion = element('.learned-mark')
     this.zone = element('.zone')
     this.zoneTitle = element('.zone strong')
     this.zoneSubtitle = element('.zone em')
@@ -76,7 +88,7 @@ export class HUD {
     this.enemies = new EnemyHealth(element('.enemy-meters'))
   }
 
-  update(g: Run, camera: PerspectiveCamera, dt: number, entry: number) {
+  update(g: Run, camera: PerspectiveCamera, dt: number, entry: number, settings: Settings) {
     if (g.mode !== 'play') return
     if (this.lastRun !== g.seed || this.lastTime > g.elapsed) {
       this.player = freshMeter(g.hp)
@@ -89,8 +101,9 @@ export class HUD {
     }
     this.lastTime = g.elapsed
     this.root.style.setProperty('--reveal', clamp01((entry - .42) / .58).toFixed(3))
-    const danger = clamp01((25 - g.hp) / 25)
-    this.root.style.setProperty('--danger', (danger * (.47 + .15 * Math.sin(g.elapsed * 3.2))).toFixed(3))
+    const danger = clamp01(1 - 4 * g.hp / TUNE.health)
+    this.root.style.setProperty('--danger', (danger > 0 ? .09 + danger * .25 : 0).toFixed(3))
+    this.root.classList.toggle('still', settings.reducedFlash)
     health(this.life, this.player, g.hp, TUNE.health, dt)
     this.lifeText.textContent = g.hp + ' / ' + TUNE.health
     this.growth.hidden = g.practice
@@ -104,15 +117,16 @@ export class HUD {
     this.counter.textContent = '残敌 ' + g.remaining
     this.clock.textContent = seconds(g.elapsed)
     this.markZone(g, dt, entry)
-    this.markEnemies(g, camera, dt)
+    this.markWayfinding(g, camera)
+    this.markEnemies(g, camera, dt, settings.enemyHealth)
 
     const previousView = this.eyeView
     this.eyeView = g.input.firstPerson
     this.bindings = previousView !== this.eyeView ? 2.2 : Math.max(0, this.bindings - dt)
     this.prompt.textContent = 'V  ' + (this.eyeView ? '切至第三人称' : '切至第一人称') + '    Esc  暂停'
     this.prompt.style.opacity = clamp01(this.bindings / .55).toFixed(2)
-    this.seal.hidden = !g.learnedWindSlash
-    this.seal.classList.toggle('ready', g.canWindSlash)
+    this.medallion.hidden = !g.learnedWindSlash
+    this.seal.hidden = !g.canWindSlash
     const message = g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · 反击</span>' +
       (g.canWindSlash ? '<span>E · 大斜斩</span>' : '') :
       g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
@@ -150,12 +164,41 @@ export class HUD {
     this.zone.style.opacity = fade.toFixed(3)
   }
 
-  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number) {
-    const keep = new Set<number>()
-    const boss = g.enemies.find(e => e.spec.rank === 'boss' && e.alert)
+  private markWayfinding(g: Run, camera: PerspectiveCamera) {
+    const pos = g.physics.pos
+    const alive = g.enemies.filter(enemy => enemy.hp > 0)
+    const boss = alive.find(enemy => enemy.spec.rank === 'boss')
+    let destination = boss ? camps[boss.camp].center : undefined
+    let label = '前往残塔'
+    if (!destination && !g.practice) {
+      let closest = Infinity
+      for (const enemy of alive) {
+        const distance = enemy.pos.distanceToSquared(pos)
+        if (distance >= closest) continue
+        closest = distance
+        const camp = camps[enemy.camp] ?? camps[g.region]
+        destination = camp.center
+        label = camp.name + ' 残敌'
+      }
+    }
+    this.guidance.parentElement!.hidden = g.practice || !destination
+    if (g.practice || !destination) return
+
+    const dx = destination[0] - pos.x, dz = destination[1] - pos.z
+    const distance = Math.round(Math.hypot(dx, dz))
+    const caption = label + ' · ' + distance + ' m'
+    if (this.guidance.textContent !== caption) this.guidance.textContent = caption
+    camera.getWorldDirection(this.heading)
+    const angle = Math.atan2(dx, -dz) - Math.atan2(this.heading.x, -this.heading.z)
+    this.direction.style.transform = `rotate(${angle.toFixed(3)}rad)`
+  }
+
+  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number, strategy: Settings['enemyHealth']) {
+    const boss = strategy === 'off' ? undefined : g.enemies.find(e => e.spec.rank === 'boss' && e.hp > 0 &&
+      (e.alert || strategy === 'always' && e.pos.distanceToSquared(g.physics.pos) < 18 ** 2))
     this.boss.hidden = !boss
     if (boss) health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)
     else this.bossMeter = freshMeter(0)
-    this.enemies.update(g, camera, dt)
+    this.enemies.update(g, camera, dt, strategy)
   }
 }

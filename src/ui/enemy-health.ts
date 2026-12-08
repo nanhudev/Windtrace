@@ -2,6 +2,7 @@ import { type PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../actors/enemy'
 import { TUNE, clamp, damp } from '../core/config'
 import type { Run } from '../game/run'
+import type { Settings } from '../flow/persistence'
 
 type Health = { hp: number; trail: number; wait: number }
 export const freshMeter = (hp: number): Health => ({ hp, trail: hp, wait: 0 })
@@ -21,7 +22,9 @@ export function health(node: HTMLElement, state: Health, hp: number, cap: number
 
 type Meter = {
   box: HTMLDivElement
+  arc: HTMLSpanElement
   health: Health
+
   posture: HTMLElement
   occluded: boolean
 }
@@ -31,6 +34,7 @@ export class EnemyHealth {
   private anchor = new Vector3()
   private screen = new Vector3()
   private direction = new Vector3()
+  private eye = new Vector3()
 
   private coverTime = 0
 
@@ -43,38 +47,47 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number) {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: Settings['enemyHealth'] = 'auto') {
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
     camera.updateWorldMatrix(true, false)
+    for (const [enemy, meter] of this.meters) {
+      if (!enemy.removed) continue
+      meter.box.remove()
+      meter.arc.remove()
+      this.meters.delete(enemy)
+    }
     for (const enemy of game.enemies) {
-      if (enemy.spec.rank === 'boss') continue
       const rank = enemy.spec.rank,
         root = enemy.rig.root,
         fraction = enemy.hp / enemy.spec.hp,
+        attacking = enemy.secondsToImpact <= 0.64,
         existing = this.meters.get(enemy)
       if (enemy.hp <= 0) {
         existing?.box.remove()
+        existing?.arc.remove()
         this.meters.delete(enemy)
         continue
       }
-      if (!root.visible || (!enemy.alert && fraction >= 1)) {
-        if (existing) existing.box.hidden = true
+      if (!root.visible || (strategy === 'off' && !attacking) || (strategy === 'auto' && !enemy.alert && fraction >= 1)) {
+        if (existing) existing.box.hidden = existing.arc.hidden = true
         continue
       }
 
       this.anchor.copy(root.position)
       this.anchor.y += enemy.spec.h + 0.19
       this.screen.copy(this.anchor).project(camera)
+      this.eye.copy(attacking ? enemy.rig.tip : this.anchor).applyMatrix4(camera.matrixWorldInverse)
       this.direction.subVectors(this.anchor, camera.position)
       const distance = this.direction.length()
-      if (distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
-        if (existing) existing.box.hidden = true
+      const meter = existing ?? this.mount(enemy)
+      this.warning(meter.arc, enemy, camera, attacking && distance < 26)
+      if (strategy === 'off' || distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
+        meter.box.hidden = true
         continue
       }
 
-      const meter = existing ?? this.mount(enemy)
       if (checkCover || !existing) {
         this.direction.multiplyScalar(1 / Math.max(0.001, distance))
         meter.occluded = game.physics.blocked(camera.position, this.direction, distance - 0.13)
@@ -90,19 +103,47 @@ export class EnemyHealth {
       meter.box.classList.toggle('at-execute', breakable)
       meter.box.classList.toggle('execute-ready', breakable && game.canWindSlash)
       meter.box.classList.toggle('broken', broken)
+      meter.box.classList.toggle('posture-hit', enemy.posture > 0)
       health(meter.box, meter.health, enemy.hp, enemy.spec.hp, dt)
-      meter.posture.style.transform = `scaleX(${1 - enemy.phase})`
+      meter.posture.style.transform = `scaleX(${enemy.posture})`
     }
+  }
+
+  private warning(arc: HTMLSpanElement, enemy: Enemy, camera: PerspectiveCamera, armed: boolean) {
+    if (armed) {
+      this.anchor.copy(enemy.rig.tip).project(camera)
+      armed = this.eye.z > -camera.near || Math.abs(this.anchor.x) > 0.98 || Math.abs(this.anchor.y) > 0.98
+
+    }
+    arc.hidden = !armed
+    if (!armed) return
+    const x = this.eye.x, y = -this.eye.y
+    const length = Math.hypot(x, y)
+    const angle = length > 0.15 ? Math.atan2(y, x) : Math.PI / 2
+    const px = Math.cos(angle), py = Math.sin(angle)
+    const edge = 1 / Math.max(Math.abs(px), Math.abs(py))
+    arc.style.left = `${50 + 47 * px * edge}%`
+    arc.style.top = `${50 + 44 * py * edge}%`
+    arc.style.transform = `translate(-50%, -50%) rotate(${angle + Math.PI / 2}rad)`
+    arc.classList.toggle('red', enemy.beat.red)
+    arc.classList.toggle('flash', enemy.secondsToCue <= 0)
   }
 
   private mount(enemy: Enemy) {
     const box = document.createElement('div')
+    const arc = document.createElement('span')
+    arc.className = 'enemy-edge'
+    arc.hidden = true
+    arc.innerHTML = '<svg viewBox="0 0 44 25"><path d="M3 22 Q22 1 41 22" fill="none" stroke="currentColor" stroke-width="2.6"/></svg>'
     box.className = 'enemy-meter life-line' + (enemy.spec.rank === 'elite' ? ' armor' : '')
     box.innerHTML = '<i></i><b></b><span class="enemy-posture"><i></i></span>'
-    this.host.appendChild(box)
+    this.host.append(box, arc)
+
     const meter = {
       box,
+      arc,
       health: freshMeter(enemy.spec.hp),
+
       posture: box.querySelector<HTMLElement>('.enemy-posture i')!,
       occluded: false,
     }
