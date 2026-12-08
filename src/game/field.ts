@@ -17,11 +17,11 @@ export const camps: readonly Camp[] = [
   {
     name: '风息古道',
     subtitle: 'The Quiet Road',
-    center: [0, -9],
-    sight: 12,
+    center: [0, -13],
+    sight: 11,
     posts: [
-      ['roamer', -3.5, -7.6, 0],
-      ['roamer', 3.7, -10.1, 1.45],
+      ['roamer', -3.1, -12.2, 0],
+      ['roamer', 3.55, -13.6, 1.15],
     ],
   },
   {
@@ -74,6 +74,7 @@ export const camps: readonly Camp[] = [
     posts: [['duelist', 25.5, -38.4, 0]],
   },
 ]
+export const journeyOrder = [0, 3, 1, 2, 4, 5] as const
 export const totalFoes = camps.reduce((n, c) => n + c.posts.length, 0)
 export const bossId = 1 + camps.flatMap((camp) => camp.posts).findIndex(([kind]) => kind === 'duelist')
 export type SkillId = 'wind-slash'

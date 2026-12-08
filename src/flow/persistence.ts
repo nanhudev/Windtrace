@@ -1,5 +1,6 @@
 import { TUNE, deltaAngle } from '../core/config'
 import { bossId, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
+import { duelRules, type BreathSave } from '../game/duel'
 import { isTechnique, type Technique } from '../game/techniques'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
@@ -28,6 +29,7 @@ export type JourneySave = {
   tutorialReleased: boolean
   defeated: number[]
   techniques?: Technique[]
+  breath?: BreathSave
 
   foes: number[]
   completed: boolean
@@ -81,6 +83,10 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
       !whole(pendingUpgrades, level - 1) || !Array.isArray(owned) ||
       owned.some((skill) => skill !== 'wind-slash') || new Set(owned).size !== owned.length) return null
 
+  const savedBreath = record(s.breath)
+  const breath = whole(savedBreath.charges, duelRules.maxBreaths) && whole(savedBreath.wind, 99) &&
+    whole(savedBreath.kills, 3) && whole(savedBreath.parries, 2)
+    ? { charges: savedBreath.charges, wind: savedBreath.wind, kills: savedBreath.kills, parries: savedBreath.parries } : undefined
   const growth = new Growth()
   growth.restore(totalXp, Array.isArray(s.techniques) ? s.techniques.filter(isTechnique) : [])
   return {
@@ -89,6 +95,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
     ...(Array.isArray(s.techniques) ? { techniques: [...growth.learned] } : {}),
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...foes], completed,
+    ...(breath ? { breath } : {}),
 
   }
 }

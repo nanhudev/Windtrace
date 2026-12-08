@@ -102,6 +102,7 @@ type SwordIntent = {
   holdGuard?: boolean
   stepping?: boolean
   guardDelay?: number
+  finisher?: boolean
 }
 export class Sword {
   stage = -1
@@ -198,7 +199,7 @@ export class Sword {
     this.lowerGuard()
   }
   tick(real: number, actorDt: number, strike: boolean, guard: boolean, intent: SwordIntent = {}) {
-    const startWindSlash = intent.windSlash && this.canCounter
+    const startWindSlash = intent.windSlash && (this.canCounter || intent.finisher)
     this.guardOpened = this.started = false
     this.drive = 0
     // Keep an early click through the committed part of a move with a combo link.
@@ -264,9 +265,9 @@ export class Sword {
       this.stage < 0 &&
       this.buffer > 0 &&
       this.stun === 0 &&
-      (!intent.holdGuard || this.canCounter)
+      (!intent.holdGuard || this.canCounter || intent.finisher)
     ) {
-      if (this.canCounter) {
+      if (this.canCounter || intent.finisher) {
         this.counterLeft = 0
         this.cut(3)
       } else {
@@ -291,12 +292,12 @@ export class Sword {
     this.counterLeft = TUNE.combat.counterGrace
     this.comboGrace = 0
   }
-  hit() {
+  hit(stun: number = TUNE.combat.stagger) {
     this.stage = -1
     this.lowerGuard()
     this.counterLeft = this.buffer = this.comboGrace = this.guardBuffer = 0
     this.lastStage = -1
-    this.stun = TUNE.combat.stagger
+    this.stun = stun
   }
   lowerGuard() {
     this.guardLeft = this.guardAge = this.guardPoseLeft = this.guardBuffer = this.guardDelay = 0

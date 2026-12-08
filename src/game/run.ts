@@ -9,6 +9,8 @@ import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from './combat'
 import { camps, closestCamp, Growth, totalFoes } from './field'
+import { DuelDefense, duelRules, SwordTrial, trialDistance } from './duel'
+import { TargetLock } from './target-lock'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
@@ -34,13 +36,14 @@ type Strike = {
 type Defeat = { cut: ContactPlane; carry: Vector3; force: number; impact: boolean }
 type Crescent = {
   owner: Enemy
-  mesh: ReturnType<Effects['crescent']>
+  mesh: NonNullable<ReturnType<Effects['crescent']>>
   pos: Vector3
   dir: Vector3
   tail: Vector3
   life: number
   reflected: boolean
   warned: boolean
+  whiteAt: number
 }
 const up = new Vector3(0, 1, 0)
 const freshStroke = (): TechniqueStroke => ({
@@ -63,6 +66,9 @@ const deathDuration = 1.08
 const crescentSpeed = 15.5
 const crescentReach = 1.1
 const crescentStart = 0.81
+const jumpFoot = new Vector3()
+const bossCamp = camps.length - 1
+
 export class Run {
   readonly flow = new GameFlow()
   get mode() {
@@ -70,7 +76,20 @@ export class Run {
   }
   hero = new Rig('traveler')
   sword = new Sword()
+  readonly defense = new DuelDefense()
+  readonly lock = new TargetLock()
+  readonly trial = new SwordTrial()
   enemies: Enemy[] = []
+  trialEnemy: Enemy | null = null
+  duelArena = false
+  dodgeSlow = 0
+  timingText = ''
+  timingLeft = 0
+  private pressedAt = -Infinity
+  private lastImpactAt = -Infinity
+  private lastJumpAt = -Infinity
+  private groveReward = false
+  private finisherStrike: Enemy | null = null
   seed = 0
   growth = new Growth()
   defeated = new Set<number>()
@@ -110,17 +129,18 @@ export class Run {
   }
   get sheathCinema() {
     const focus = sheathFocus(this.hero.carry)
-    return focus > 0 && !this.fighting ? focus : 0
+    return focus > 0 && !this.fighting && this.defense.breathing === 0 ? focus : 0
   }
   get worldRate() {
     return this.slow > 0
       ? TUNE.combat.slow
-      : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
+      : this.dodgeSlow > 0 ? 0.56 : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
     return this.practice ? '防反试炼' : camps[this.region].name
   }
   get cameraTarget() {
+    if (this.lock.target) return this.lock.target.pos
     if (this.target?.alert && this.target.pos.distanceToSquared(this.physics.pos) < 9 ** 2)
       return this.target.pos
     let nearest: Enemy | null = null, distance = 9 ** 2
@@ -183,7 +203,7 @@ export class Run {
     return this.mode === 'play' && !this.practice && this.growth.pending > 0 &&
       this.deathTime === 0 && this.ending === 0 && !this.canWindSlash &&
       this.sword.stage < 0 && this.sword.stun === 0 && !this.sword.guarding &&
-      this.dodgeTime === 0 && this.stop === 0
+      this.dodgeTime === 0 && this.stop === 0 && this.defense.breathing === 0
   }
   private get insightSafe() {
     const near = techniqueTune.insightClearance ** 2
@@ -211,10 +231,27 @@ export class Run {
     return (
       this.mode === 'play' &&
       this.deathTime === 0 &&
-      this.ending === 0 &&
-      this.slow > TUNE.combat.filmSlowThreshold &&
-      this.sword.canCounter
+      (this.ending === 0 || (this.practice && this.trial.finished)) &&
+      this.defense.breathing === 0 &&
+      ((this.slow > TUNE.combat.filmSlowThreshold && this.sword.canCounter) || !!this.finishTarget)
     )
+  }
+  get attackTokens() { return this.director }
+  get finishTarget() {
+    if (this.sword.stage >= 0 || this.sword.stun > 0 || this.dodgeTime > 0 || this.defense.breathing > 0)
+      return null
+    const p = this.physics.pos
+    let nearest: Enemy | null = null, best = Infinity
+    for (const e of this.enemies) {
+      if (!e.canFinish || !e.hp) continue
+      const d = e.pos.distanceToSquared(p)
+      if (d > TUNE.combat.counterRange ** 2) continue
+      const priority = e === this.lock.target ? -2 : e === this.target ? -1 : d
+      if (priority >= best || !this.clearPath(e)) continue
+      nearest = e
+      best = priority
+    }
+    return nearest
   }
   constructor(
     public scene: Object3D,
@@ -275,7 +312,10 @@ export class Run {
     this.hero.resetAction()
     this.sword.reset()
     this.input.clear()
-    this.target = this.riposteTarget = null
+    this.target = this.riposteTarget = this.finisherStrike = this.trialEnemy = null
+    this.lock.clear()
+    this.input.targetLocked = false
+    this.trial.reset()
     this.debug = false
     this.sound.resetCinema()
   }
@@ -316,6 +356,12 @@ export class Run {
     this.resetField()
     this.defeated.clear()
     this.completed = saved?.completed ?? false
+    this.defense.reset(saved?.breath)
+    this.dodgeSlow = this.timingLeft = 0
+    this.pressedAt = this.lastImpactAt = this.lastJumpAt = -Infinity
+    this.timingText = ''
+    this.duelArena = false
+    this.groveReward = false
     this.growth.restore(saved?.totalXp ?? 0, saved?.techniques)
     this.swordIntent = this.strideMeters = this.trialAttempts = this.trialStreak = this.trialGlow = 0
     this.autoInsight = true
@@ -387,10 +433,10 @@ export class Run {
       this.region = closestCamp(this.physics.pos.x, this.physics.pos.z)
     }
     this.sound.init()
-    if (practice) this.spawn('roamer', -0.45, 0.52)
+    if (practice) this.spawnTrial()
     else
       camps.forEach((c, camp) =>
-        c.posts.forEach(([kind, x, z, patrol]) => {
+        c.posts.forEach(([kind, x, z, patrol], post) => {
           const health = saved?.foes[this.uid]
           if (health === 0) {
             this.defeated.add(++this.uid)
@@ -404,10 +450,12 @@ export class Run {
             pz = z + Math.sin(i * 2.39996) * r
           }
           const enemy = this.spawn(kind, px, pz, camp, patrol)
+          enemy.ranged = camp === 3 && post === 2
           if (health !== undefined) enemy.hp = Math.min(enemy.hp, health)
         }),
       )
     this.kills = this.defeated.size
+    this.groveReward = this.defeated.has(3) && this.defeated.has(4)
     this.safePosition.copy(this.physics.pos)
     this.safeClock = 0
     this.hero.update(0, this.physics.pos, this.physics.facing, 0, true, 0)
@@ -450,6 +498,7 @@ export class Run {
 
       foes,
       completed: this.completed,
+      breath: this.defense.snapshot(),
     }
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
@@ -462,25 +511,63 @@ export class Run {
     else e.rig.carry.draw('alert')
     return e
   }
+  private spawnTrial() {
+    if (this.trialEnemy) {
+      const old = this.trialEnemy
+      old.rig.dispose()
+      this.effects.remove(old.id)
+      const index = this.enemies.indexOf(old)
+      if (index >= 0) this.enemies.splice(index, 1)
+      this.lock.clear()
+      this.target = this.riposteTarget = this.finisherStrike = null
+      this.sword.lowerGuard()
+      this.sword.counterLeft = 0
+      this.director.clear()
+    }
+    this.physics.reset(0, 5)
+    this.input.yaw = 0
+    this.hero.carry.draw('manual')
+    this.hero.carry.advance(TUNE.carry.alertDraw)
+    const e = this.spawn(this.trial.lesson.kind, 0, 5 - trialDistance)
+    e.enterTrial(this.trial.tier)
+    this.trialEnemy = e
+    this.timingLeft = 0
+    this.emit('trial-tier', this.trial.tier + 1)
+  }
+  private advanceTrial(action: 'parry' | 'evade' | 'break', e: Enemy) {
+    if (!this.practice || e !== this.trialEnemy || !this.trial.earn(action)) return
+    if (this.trial.finished) {
+      this.ending = duelRules.postureBreak
+      this.emit('trial-complete')
+    } else {
+      e.retreat()
+      this.emit('trial-advance', this.trial.tier + 1)
+    }
+  }
+
   private watchPosts() {
     const p = this.physics.pos
     const nearest = closestCamp(p.x, p.z)
+    const altar = camps[bossCamp]
+    const atAltar = Math.hypot(altar.center[0] - p.x, altar.center[1] - p.z) <= altar.sight
+    this.duelArena = !this.practice && atAltar && this.enemies.some(e => e.camp === bossCamp && e.hp > 0)
     for (const e of this.enemies) {
       if (e.camp < 0 || e.state === 'dead') continue
       const c = camps[e.camp]
-      if (Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 28) {
+      if (this.duelArena && e.camp !== bossCamp || Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 28) {
         if (e.alert) e.retreat()
         continue
       }
-      if (
-        e.camp === nearest && (e.camp !== 0 || this.openingReleased || e.id === 1) &&
-        (e.state === 'idle' || e.state === 'patrol') &&
-        Math.hypot(c.center[0] - p.x, c.center[1] - p.z) <= c.sight &&
-        e.pos.distanceToSquared(p) < (c.sight - e.slot * .18) ** 2
-      ) e.wake()
+      if (e.camp !== nearest || (e.state !== 'idle' && e.state !== 'patrol')) continue
+      if (e.camp === 0) {
+        if (!e.sees(p, c.sight) || !this.clearPath(e)) continue
+      } else if (Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > c.sight ||
+          e.pos.distanceToSquared(p) >= (c.sight - e.slot * 0.18) ** 2) continue
+      e.wake()
     }
     this.region = nearest
   }
+
   title() {
     if (this.mode === 'opening') return
     this.resetField()
@@ -498,8 +585,7 @@ export class Run {
     this.defeats.clear()
     for (const { mesh, owner } of this.crescents) {
       this.effects.remove(-owner.id)
-      mesh.removeFromParent()
-      mesh.material.dispose()
+      this.effects.signals.releaseProjectile(mesh)
     }
     this.crescents.length = 0
   }
@@ -534,7 +620,7 @@ export class Run {
   private guardDelay() {
     let remaining = Infinity
     for (const e of this.enemies) {
-      if (!e.cueShown || e.landed) continue
+      if (!e.cueShown || e.landed || e.beat.danger) continue
       if (e.beat.style === 'crescent') remaining = Math.min(remaining, this.crescentImpact(e))
       else if (e.pos.distanceToSquared(this.physics.pos) <= Math.max(3, e.beat.reach + 0.8) ** 2)
         remaining = Math.min(remaining, e.secondsToImpact)
@@ -574,6 +660,14 @@ export class Run {
   }
   private damage(e: Enemy, n: number, force: number, strike: Strike, execute: boolean) {
     if (e.state === 'dead') return
+    if (this.practice && e === this.trialEnemy) n = Math.min(n, e.hp - 1)
+    const rearX = this.physics.pos.x - e.pos.x, rearZ = this.physics.pos.z - e.pos.z
+    const behind = rearX * Math.sin(e.face) + rearZ * Math.cos(e.face) < -0.45
+    if (e.exposed > 0 && behind) {
+      n *= 1.35
+      if (this.practice && e === this.trialEnemy) n = Math.min(n, e.hp - 1)
+      if (this.strainEnemy(e, 0.12)) this.emit('back-opening', e.id)
+    }
     vec.subVectors(e.pos, strike.origin ?? this.physics.pos)
     vec.y = 0
     vec.normalize()
@@ -606,6 +700,13 @@ export class Run {
       this.hero.carry.kill()
       if (e.camp === 0 && e.id === 1) this.openingReleased = true
       if (!this.practice) {
+        this.defense.kill()
+        if (!this.groveReward && e.camp === 1 && this.defeated.has(3) && this.defeated.has(4)) {
+          this.groveReward = true
+          this.hp = Math.min(TUNE.health, this.hp + duelRules.groveHeal)
+          this.defense.gainWind(30)
+          this.emit('grove-reprieve', e.id)
+        }
         const xp = this.growth.award(e.kind, !!strike.technical)
         this.lastXP = xp.value
         this.lastXPBonus = xp.bonus
@@ -622,7 +723,7 @@ export class Run {
         }
         if (xp.levels) this.levelUp(xp.levels)
       }
-      if (this.practice || this.remaining === 0 || (e.kind === 'duelist' && !this.completed))
+      if (!this.practice && (this.remaining === 0 || (e.kind === 'duelist' && !this.completed)))
         this.ending = Math.max(2.05, e.duration + 1.05)
       if (!this.practice && e.kind === 'duelist') this.completed = true
       this.emit('kill', e.id)
@@ -744,8 +845,13 @@ export class Run {
     }
 
     const pierces = stroke.resonant || stroke.cloudbreak
-    if (stroke.resonant || (stroke.cloudbreak && e.armored)) e.break(undefined, true)
-    const damage = hit.execute ? hit.damage : hit.damage * this.growth.damageScale *
+    if (stroke.resonant || (stroke.cloudbreak && e.armored)) {
+      if (e.break(undefined, true)) this.onPostureBreak(e)
+    }
+    const finishing = this.finisherStrike === e && e.canFinish
+    if (finishing) e.consumeFinish()
+    const damage = finishing ? Math.max(e.spec.hp * 0.37, hit.damage * (windSlash ? 2.4 : 1.65))
+      : hit.execute ? hit.damage : hit.damage * this.growth.damageScale *
       (stroke.chargingStride ? techniqueTune.strideDamage : 1) *
       (stroke.resonant ? 2 : 1) *
       (stroke.cloudbreak ? techniqueTune.cloudbreakDamage : 1) *
@@ -755,16 +861,28 @@ export class Run {
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     this.hitDirection.copy(impactDir)
     const hpBefore = e.hp
-    const firstExecution = hit.execute && !this.windSlashExecuted
+    const execution = !this.practice && (hit.execute || (finishing && damage >= hpBefore))
+    const firstExecution = execution && !this.windSlashExecuted
     this.damage(e, damage, stroke.chargingStride ? 13 : heavy ? 8 : 3, {
-      sweep, cut, point, tone: this.strokeTone, technical: riposte || s.iai,
-    }, hit.execute)
+      sweep, cut, point, tone: finishing ? 'ember' : this.strokeTone, technical: riposte || s.iai,
+    }, execution)
+    const broke = this.strainEnemy(e, windSlash ? 0.38 : s.stage === 2 ? 0.31 : riposte ? 0.22
+      : stroke.chargingStride ? 0.25 : s.iai ? 0.17 : 0.10)
+    if (finishing) {
+      this.hp = Math.min(TUNE.health, this.hp + duelRules.finisherHeal)
+      this.defense.gainWind(duelRules.windPerFinisher)
+      this.pulse = Math.max(this.pulse, 0.72)
+      this.effects.signals.impact(point, impactDir, 2)
+      this.sound.postureBreak()
+      this.emit('riposte-finisher', e.id)
+      if (!this.practice) this.onCheckpointChange()
+    }
     if (windSlash) {
       this.windSlashDamage += hpBefore - e.hp
       this.windSlashNotice = 0.82
-      this.windSlashExecuted ||= hit.execute
+      this.windSlashExecuted ||= execution
     }
-    if (hit.execute) {
+    if (execution) {
       if (firstExecution) this.sound.windSlashExecute()
       this.emit('execute', e.id)
     } else if (!windSlash || first) {
@@ -773,9 +891,9 @@ export class Run {
     if (!windSlash || first || firstExecution) {
       this.stop = Math.max(
         this.stop,
-        hit.execute ? TUNE.combat.windSlash.executeStop : TUNE.combat.hitstop[s.stage],
+        finishing || broke || execution ? 0.045 : TUNE.combat.hitstop[s.stage],
       )
-      this.pulse = Math.max(this.pulse, hit.execute ? 0.67 : windSlash ? 0.48 : 0.28)
+      this.pulse = Math.max(this.pulse, finishing || broke || execution ? 0.71 : windSlash ? 0.43 : 0.19)
     }
     if (s.stage === 3) {
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
@@ -917,44 +1035,124 @@ export class Run {
     const p = this.physics.pos, yaw = this.input.yaw
     return clamp(((e.pos.x - p.x) * Math.cos(yaw) - (e.pos.z - p.z) * Math.sin(yaw)) / 5, -1, 1)
   }
-  private enemyContact(e: Enemy, projectile?: Crescent) {
-    if (!this.director.impact()) return
-    e.landed = true
-    const p = this.physics.pos
-    const dodgeAge = TUNE.dodge.duration - this.dodgeTime
-    if (this.ending > 0) return
-    if (this.dodgeTime > 0 && dodgeAge < TUNE.dodge.invulnerable) {
-      this.emit('dodge', e.id)
-      if (this.dodgeNotice === 0) {
-        this.dodgeNotice = 0.62
-        this.pulse = Math.max(this.pulse, 0.18)
-        this.effects.whiteSparks(contact, 7)
-        this.sound.nearDodge()
-        this.emit('near-dodge', e.id)
-      }
-      if (!this.dodgedPrecisely && this.growth.learned.has('afterimage')) {
-        this.dodgedPrecisely = true
-        this.dodgeCooldown = 0
-        const origin = this.dodgeOrigin.clone()
-        this.echoes.push({ origin, time: techniqueTune.echo.delay })
-        this.effects.techniques.ghost(origin, this.dodgeFacing, true)
-        this.emit('afterimage', e.id)
-      }
+  private noteTiming(message: string) {
+    if (!this.practice) return
+    this.timingText = message
+    this.timingLeft = 1.7
+  }
+
+  private diagnoseGuard() {
+    this.pressedAt = this.elapsed
+    if (!this.practice) return
+    if (this.defense.broken > 0) {
+      this.noteTiming('架势崩溃 · 先拉开距离')
       return
     }
-    if (this.sword.guardLeft > 0) {
+    const here = this.physics.pos
+    let danger = false, upcoming = Infinity, sinceWhite = Infinity
+    for (const e of this.enemies) {
+      if (e.landed || e.pos.distanceToSquared(here) > Math.max(4, e.beat.reach + 1) ** 2) continue
+      const impact = e.beat.style === 'crescent' ? this.crescentImpact(e) : e.secondsToImpact
+      if (impact < -TUNE.step || impact >= upcoming) continue
+      upcoming = impact
+      danger = e.beat.danger
+      sinceWhite = e.secondsToCue
+    }
+    for (const wave of this.crescents) {
+      if (wave.reflected) continue
+      const impact = this.crescentTravelTime(wave.pos, wave.dir)
+      if (impact >= upcoming) continue
+      upcoming = impact
+      sinceWhite = impact - TUNE.combat.whiteLead
+      danger = false
+    }
+    const sinceImpact = this.elapsed - this.lastImpactAt
+    if (sinceImpact <= 0.55 && upcoming > 0.42) {
+      this.noteTiming('晚了 ' + Math.max(1, Math.round(sinceImpact * 1000)) + ' ms')
+    } else if (danger) {
+      this.noteTiming('猩红危技 · 风步或跳跃')
+    } else if (this.sword.guardCD > 0) {
+      this.noteTiming('防反冷却 ' + Math.ceil(this.sword.guardCD * 1000) + ' ms')
+    } else if (Number.isFinite(sinceWhite) && sinceWhite > 0) {
+      this.noteTiming('早了 ' + Math.max(1, Math.round(sinceWhite / this.worldRate * 1000)) + ' ms')
+    } else {
+      this.noteTiming(Number.isFinite(upcoming) ? '等待接刃' : '观察对手的刃光')
+    }
+  }
+
+  private strainEnemy(e: Enemy, amount: number, direction?: Vector3) {
+    if (!e.addPosture(amount, direction)) return false
+    this.onPostureBreak(e)
+    return true
+  }
+
+  private onPostureBreak(e: Enemy) {
+    mid.copy(e.pos).y += e.spec.h * 0.56
+    this.effects.signals.impact(mid, e.hitDirection, 2)
+    this.sound.postureBreak()
+    this.stop = Math.max(this.stop, 0.045)
+    this.pulse = Math.max(this.pulse, 0.65)
+    this.emit('posture-break', e.id)
+    this.advanceTrial('break', e)
+  }
+
+  private evade(e: Enemy, danger: boolean, vault: boolean) {
+    this.emit('dodge', e.id)
+    if (this.dodgeNotice === 0 || danger) {
+      this.dodgeNotice = 0.64
+      this.pulse = Math.max(this.pulse, 0.18)
+      this.effects.signals.impact(contact, impactDir, 1)
+      this.sound.nearDodge()
+      this.emit('near-dodge', e.id)
+    }
+    if (danger) {
+      this.dodgeSlow = duelRules.perfectDodge
+      this.defense.gainWind(duelRules.windPerDodge)
+      e.exposed = duelRules.exposedTime
+      this.noteTiming('完美闪避 · 背后空门')
+      this.emit('perfect-dodge', e.id)
+    }
+    if (!vault && !this.dodgedPrecisely && this.growth.learned.has('afterimage')) {
+      this.dodgedPrecisely = true
+      this.dodgeCooldown = 0
+      const origin = this.dodgeOrigin.clone()
+      this.echoes.push({ origin, time: techniqueTune.echo.delay })
+      this.effects.techniques.ghost(origin, this.dodgeFacing, true)
+      this.emit('afterimage', e.id)
+    }
+    this.advanceTrial('evade', e)
+  }
+
+  private enemyContact(e: Enemy, projectile?: Crescent, vaulted = false) {
+    if (this.ending > 0 || !this.director.impact()) return
+    if (!projectile) e.landed = true
+    const p = this.physics.pos
+    const danger = !projectile && e.beat.danger
+    const dodgeAge = TUNE.dodge.duration - this.dodgeTime
+    if (!danger) this.lastImpactAt = this.elapsed
+    if (projectile) impactDir.copy(projectile.dir)
+    else impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+    if (impactDir.lengthSq() < 0.001) impactDir.subVectors(p, e.pos).normalize()
+    if (vaulted || (this.dodgeTime > 0 && dodgeAge < TUNE.dodge.invulnerable)) {
+      if (!vaulted || this.elapsed - this.lastJumpAt <= 0.43) this.evade(e, danger, vaulted)
+      else this.emit('dodge', e.id)
+      return
+    }
+    if (!danger && this.sword.guardLeft > 0 && this.defense.broken === 0) {
       this.sword.parry()
-      if (projectile) impactDir.copy(projectile.dir)
-      else impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+      this.defense.parry()
       this.hitDirection.copy(impactDir)
       this.hero.recoil(impactDir, 5.5)
       this.hero.motion.contact(3)
       vec.subVectors(e.pos, p).y = 0
-      if (!projectile || e.state !== 'dead') e.break(vec.normalize())
+      vec.normalize()
       this.target = e
       this.parries++
       if (this.growth.learned.has('resonance')) this.swordIntent = Math.min(2, this.swordIntent + 1)
       if (this.practice) {
+        const white = projectile?.whiteAt ?? e.whiteAt
+        const margin = Number.isFinite(white) ? Math.max(0, Math.round((this.pressedAt - white) * 1000)) : 0
+        this.noteTiming('完美 +' + margin + ' ms')
         this.trialStreak++
         this.trialBest = Math.max(this.trialBest, this.trialStreak)
         if (this.trialStreak === 3 || this.trialStreak === 5) {
@@ -969,65 +1167,73 @@ export class Run {
       this.film = Math.max(this.film, .92)
       this.pulse = 1
       this.guardFX = TUNE.combat.counterGrace
-      mid.copy(contact)
-      this.effects.clash(mid, this.input.yaw)
-      this.effects.burst(mid, 64, 1.58, true)
+      this.effects.signals.impact(contact, impactDir, 0)
       this.sound.parry()
-      if (e.kind === 'guardian') this.sound.stoneBreak(this.enemyPan(e))
       this.cueGuard('perfect')
       this.emit('parry', e.id)
       this.learnWindSlash()
+      const broke = this.strainEnemy(e, duelRules.parryPosture[e.kind], vec)
+      if (!broke && !projectile) e.deflect(vec)
+      this.advanceTrial('parry', e)
       if (projectile) {
         projectile.reflected = true
         projectile.dir.subVectors(e.pos, projectile.pos).y = 0
         projectile.dir.normalize()
         projectile.life = 1.9
-        projectile.mesh.material.color.setRGB(2.4, 1.73, 0.53)
+        this.effects.signals.reflect(projectile.mesh)
         this.emit('reflect', e.id)
       }
+      if (!this.practice && this.defense.parries === 0) this.onCheckpointChange()
       return
     }
     if (this.hurt > 0 || this.hitProtection > 0) return
     const incoming = projectile ? Math.atan2(-projectile.dir.x, -projectile.dir.z) : this.angleTo(e)
     const front = Math.abs(deltaAngle(this.physics.facing, incoming)) <= TUNE.combat.blockHalfAngle
-    const blocked = this.input.guardHeld && this.sword.guarding && front
-    const chip = TUNE.combat.blockDamage * (this.growth.learned.has('listen') ? .5 : 1)
-    const damage = Math.max(1, Math.round(e.spec.damage * (projectile ? 1.18 : e.beat.weight) * (blocked ? chip : 1)))
+    const blocked = !danger && this.input.guardHeld && this.sword.guarding && front
+    const weight = projectile ? e.ranged ? 0.7 : 1.18 : e.beat.weight
+    const heavy = weight >= 1.24
+    const chip = this.growth.learned.has('listen') ? 0.15 : TUNE.combat.blockDamage
+    const damage = blocked && !heavy ? 0 : Math.round(e.spec.damage * weight * (blocked ? chip : 1))
     this.swordIntent = this.trialStreak = 0
     this.hp = Math.max(0, this.hp - damage)
-    this.taken++
+    if (damage > 0) this.taken++
+    this.defense.breathing = 0
     this.hero.carry.hurt()
-    if (projectile) impactDir.copy(projectile.dir)
-    else impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
     this.hitDirection.copy(impactDir)
-    if (!blocked && e.beat.red) this.physics.repel(e.pos, e.beat.style === 'hammer' ? 6 : 4.5)
+    if (!blocked && e.beat.red) this.physics.repel(e.pos, e.beat.style === 'stomp' ? 6 : 4.5)
     this.hero.recoil(impactDir, blocked ? 3 : 8)
+    this.hurt = TUNE.combat.damageSpacing
     if (blocked) {
-      this.hurt = TUNE.combat.damageSpacing
-      this.pulse = 0.29
-      this.stop = 0.042
-      this.physics.repel(e.pos, 1.95)
-      this.effects.whiteSparks(contact, 20)
+      const breakGuard = this.defense.block(weight)
+      this.pulse = breakGuard ? 0.66 : 0.20
+      this.stop = breakGuard ? 0.045 : 0.022
+      this.physics.repel(e.pos, breakGuard ? 4.9 : 1.85)
+      this.effects.signals.impact(contact, impactDir, breakGuard ? 2 : 3)
       this.sound.guard()
       this.cueGuard(this.sword.guardAge > this.sword.window ? 'early' : 'blocked')
       this.emit('block', e.id)
+      if (breakGuard) {
+        this.sword.hit(duelRules.playerBreak)
+        this.input.strike = 0
+        this.sound.postureBreak()
+        this.noteTiming('架势崩溃 · 松开格挡')
+        this.emit('guard-break', e.id)
+      }
     } else {
       this.sword.hit()
       this.input.strike = 0
       this.dodgeTime = 0
-      this.hurt = TUNE.combat.damageSpacing
       if (this.elapsed - this.lastHitAt <= TUNE.combat.damagePairTime) {
         this.hitProtection = TUNE.combat.damageProtection
         this.lastHitAt = -Infinity
         this.physics.repel(e.pos, e.beat.red ? 6 : 4.7)
         this.emit('hurt-protection', e.id)
-      } else {
-        this.lastHitAt = this.elapsed
-      }
+      } else this.lastHitAt = this.elapsed
       this.sound.hurt()
-      this.pulse = 0.5
-      this.stop = 0.045
+      this.pulse = danger ? 0.65 : 0.44
+      this.stop = danger ? 0.045 : 0.022
       this.cueGuard('late')
+      if (danger) this.noteTiming('猩红危技 · 风步或跳跃')
       this.emit('hurt', e.id)
     }
     if (this.hp === 0) {
@@ -1037,8 +1243,9 @@ export class Run {
       this.pulse = 0.68
     }
   }
-  private couldHit(e: Enemy) {
-    const p = this.physics.pos
+  private couldHit(e: Enemy, ground = false) {
+    const p = ground ? jumpFoot.copy(this.physics.pos) : this.physics.pos
+    if (ground) p.y = height(p.x, p.z)
     const dx = p.x - e.pos.x, dz = p.z - e.pos.z, dist = Math.hypot(dx, dz)
     const altitude = p.y - e.pos.y
     if (dist > e.beat.reach + 0.31 || altitude > (e.radial ? 0.61 : 1.38) || altitude < -1.65)
@@ -1054,7 +1261,8 @@ export class Run {
     )) return true
     if (!e.contactNear(0.012)) return false
     const angle = Math.abs(deltaAngle(e.face, Math.atan2(dx, dz)))
-    if (!e.radial && angle > (e.beat.style === 'thrust' ? 0.35 : e.kind === 'guardian' ? 0.91 : 0.71))
+    if (!e.radial && angle > (e.beat.style === 'thrust' || (e.beat.danger && e.beat.style === 'iai') ? 0.39
+      : e.beat.style === 'low-sweep' ? 1.08 : e.kind === 'guardian' ? 0.91 : 0.71))
       return false
     contact.copy(p).y += e.radial ? 0.19 : 0.86
     return true
@@ -1076,10 +1284,13 @@ export class Run {
     const dir = new Vector3(Math.sin(e.face), 0, Math.cos(e.face))
     const pos = e.pos.clone().addScaledVector(dir, crescentStart)
     pos.y = height(pos.x, pos.z) + 0.73
-    const mesh = this.effects.crescent()
+    const mesh = this.effects.crescent(e.ranged)
+    if (!mesh) return
     mesh.position.copy(pos)
     mesh.rotation.y = e.face
-    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: 1.45, reflected: false, warned: e.cueShown })
+    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: 1.45, reflected: false,
+      warned: e.cueShown, whiteAt: e.whiteAt })
+    if (e.ranged) this.emit('wind-arrow', e.id)
     this.sound.windSlash()
     this.emit('crescent', e.id)
   }
@@ -1099,14 +1310,16 @@ export class Run {
         const secondsToCue = this.crescentTravelTime(wave.pos, wave.dir) - TUNE.combat.whiteLead
         if (!wave.warned && secondsToCue <= 0) {
           wave.warned = true
-          this.sound.cue('duelist', this.enemyPan(owner), true)
+          wave.whiteAt = this.elapsed
+          this.sound.cue(owner.kind, this.enemyPan(owner), !owner.ranged)
           this.emit('crescent-cue', owner.id)
         }
         wave.tail.copy(wave.pos).sub(wave.dir)
         if (wave.warned) this.effects.warn(-owner.id, wave.tail, wave.pos, secondsToCue, true, true)
       }
       const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : crescentReach)
-      let consumed = ended || wave.life <= 0 || owner.state === 'dead'
+      let consumed = ended || wave.life <= 0 || owner.state === 'dead' ||
+        (this.duelArena && owner.camp >= 0 && owner.camp !== bossCamp)
       if (!consumed && close && Math.abs(target.y + 0.75 - wave.pos.y) < 1.15) {
         if (wave.reflected) {
           const along = new Vector3(-wave.dir.z, 0.44, wave.dir.x).multiplyScalar(1.1)
@@ -1115,7 +1328,7 @@ export class Run {
             a0: back.clone().sub(along), b0: back.clone().add(along),
             a1: wave.pos.clone().sub(along), b1: wave.pos.clone().add(along),
           } }, false)
-          this.effects.clash(wave.pos, this.input.yaw)
+          this.effects.signals.impact(wave.pos, wave.dir, 0)
           consumed = true
         } else if (!this.stop && this.director.canImpact()) {
           contact.copy(wave.pos)
@@ -1126,12 +1339,25 @@ export class Run {
       }
       if (consumed) {
         this.effects.remove(-owner.id)
-        wave.mesh.removeFromParent()
-        wave.mesh.material.dispose()
+        this.effects.signals.releaseProjectile(wave.mesh)
         this.crescents.splice(i, 1)
       }
     }
   }
+  private startBreathing() {
+    const p = this.physics, s = this.sword
+    if (this.hp >= TUNE.health || !p.grounded || s.stun > 0 || s.stage >= 0 ||
+        this.dodgeTime > 0 || this.ending > 0 || !this.defense.begin()) return
+    s.lowerGuard()
+    s.counterLeft = 0
+    this.input.strike = 0
+    this.dodgeBuffer = 0
+    p.vel.x = p.vel.z = 0
+    if (this.hero.carry.sheath(true, false)) this.hero.carry.duration = duelRules.breatheTime
+    this.sound.breathe()
+    this.emit('breathe-start')
+  }
+
   tick(h: number) {
     if (this.mode !== 'play') return
     if (this.input.windSlash > 0 && this.openInsight()) return
@@ -1155,7 +1381,22 @@ export class Run {
       if (this.deathTime === 0) this.setMode('lost')
       return
     }
+    if (this.practice && this.trial.advance(h)) this.spawnTrial()
     this.watchPosts()
+    this.defense.tick(h, this.input.guardHeld)
+    this.timingLeft = Math.max(0, this.timingLeft - h)
+    this.dodgeSlow = Math.max(0, this.dodgeSlow - h)
+    if (this.input.guard > 0) this.diagnoseGuard()
+    this.input.yaw = this.lock.update(h, this.enemies, this.physics, this.input.yaw,
+      this.input.lockToggle, this.input.lockStep)
+    this.input.targetLocked = !!this.lock.target
+    this.input.lockToggle = false
+    this.input.lockStep = 0
+    if (this.input.breathe) this.startBreathing()
+    this.input.breathe = false
+    if (this.defense.breathing > 0 && (this.input.strike > 0 || this.input.guard > 0 ||
+        this.input.sheath > 0 || this.input.dodge > 0 || this.input.jump > 0 || this.input.windSlash > 0))
+      this.defense.breathing = 0
     this.safeClock += h
     if (this.safeClock >= 0.25) {
       this.safeClock = 0
@@ -1172,7 +1413,9 @@ export class Run {
     this.windSlashNotice = Math.max(0, this.windSlashNotice - h)
     this.hurt = Math.max(0, this.hurt - h)
     this.pulse = Math.max(0, this.pulse - h * 5)
+    const finishing = this.finishTarget
     const pressedWindSlash = this.input.windSlash > 0 && this.canWindSlash
+    const breathing = this.defense.breathing > 0
     const frozen = this.stop > 0
     this.stop = Math.max(0, this.stop - h)
     if (!frozen) this.slow = Math.max(0, this.slow - h)
@@ -1199,16 +1442,19 @@ export class Run {
       this.dodgeBuffer = TUNE.combat.inputBuffer
       if (carrying.state === 'sheathing') carrying.draw('manual')
     }
-    if (this.dodgeBuffer > 0 && this.dodgeCooldown === 0 && this.dodgeTime === 0 && s.canStep)
+    if (this.dodgeBuffer > 0 && this.dodgeCooldown === 0 && this.dodgeTime === 0 &&
+        this.defense.broken === 0 && !breathing && s.canStep)
       this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
-    const pressedCut = !dodging && s.buffer === 0 && i.takeStrike(), pressedGuard = i.guard > 0
+    const pressedCut = !dodging && !breathing && s.buffer === 0 && i.takeStrike()
+    const pressedGuard = i.guard > 0 && this.defense.broken === 0 && !breathing
     s.tick(h, actor, pressedCut, pressedGuard, {
       windSlash: !dodging && pressedWindSlash,
       sheathed: carrying.readyForIai,
-      holdGuard: !dodging && i.guardHeld,
-      stepping: dodging,
+      holdGuard: !dodging && !breathing && this.defense.broken === 0 && i.guardHeld,
+      stepping: dodging || breathing,
       guardDelay: s.pendingGuard || pressedGuard ? this.guardDelay() : 0,
+      finisher: !!finishing,
     })
     if (this.practice) {
       if (s.guardOpened) this.trialAttempts++
@@ -1222,7 +1468,7 @@ export class Run {
       !dodging && (pressedCut || s.started),
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
-      s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
+      s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep || breathing,
       learned.has('return') ? techniqueTune.quietScale : 1,
     )
     i.sheath = 0
@@ -1232,7 +1478,8 @@ export class Run {
       this.stroke.resonant = this.swordIntent === 2 && (followup || s.iai)
       this.stroke.cloudbreak = s.iai && learned.has('cloudbreak')
       this.stroke.chargingStride = this.strideReady
-      const target = s.stage === 3 ? this.target : null
+      this.finisherStrike = followup ? finishing : null
+      const target = s.stage === 3 ? this.finisherStrike ?? this.target : null
       this.riposteTarget = target && target.state !== 'dead' &&
         target.pos.distanceToSquared(p.pos) <= TUNE.combat.counterRange ** 2 &&
         this.clearPath(target) ? target : null
@@ -1263,6 +1510,13 @@ export class Run {
         drive = clamp(gap / actor, 0, TUNE.combat.counterSpeed)
       } else if (dodging) {
         if (this.backstep || i.firstPerson) turn = 0
+      } else if (this.finisherStrike && s.stage === WIND_SLASH_STAGE && this.windSlashFront === 0) {
+        p.facing = this.angleTo(this.finisherStrike)
+        turn = 0
+      } else if (this.lock.target) {
+        const offset = deltaAngle(p.facing, this.angleTo(this.lock.target))
+        p.facing += clamp(offset, -15 * actor, 15 * actor)
+        turn = 0
       } else if (s.stage >= 0 && !followup) {
         const facing = i.firstPerson ? cameraFacing : moving ? Math.atan2(mx, mz) : p.facing
         const target = this.attackTarget(facing)
@@ -1284,15 +1538,16 @@ export class Run {
         turn = 0
       }
       const dodgePhase = 1 - this.dodgeTime / TUNE.dodge.duration
-      const runSpeed = dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
+      const runSpeed = breathing ? 0 : dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
         : s.stun > 0 ? 2.1
         : s.stage >= 0 ? 2.5
         : s.guarding ? 3.65
         : carrying.state === 'drawn' ? TUNE.move.combatSpeed : TUNE.move.speed
       this.fragments.beforeStep()
       p.tick(
-        actor, moveX, moveZ, !dodging && i.jump > 0, runSpeed, drive, turn, world,
+        actor, moveX, moveZ, !breathing && !dodging && i.jump > 0, runSpeed, drive, turn, world,
       )
+      if (!p.grounded && p.vel.y >= TUNE.move.jump - 0.01) this.lastJumpAt = this.elapsed
       this.fragments.step(world)
       i.jump = 0
       const traveled = Math.hypot(p.pos.x - p.previous.x, p.pos.z - p.previous.z)
@@ -1383,11 +1638,11 @@ export class Run {
     this.tickTechniques(frozen ? 0 : h, world)
     if ((oldStage === 3 || oldStage === WIND_SLASH_STAGE) && s.stage !== oldStage)
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
-    this.director.update(this.worldTime, p.pos, this.enemies, this.practice)
+    this.director.update(this.worldTime, p.pos, this.enemies)
     for (const e of this.enemies) {
       e.rig.setHitFlash(e.materialFlash)
       e.materialFlash = Math.max(0, e.materialFlash - h)
-      e.tick(world, p.pos, this.enemies, this.director.order(e), this.physics)
+      e.tick(world, p.pos, this.enemies, this.director.order(e), this.physics, frozen ? 0 : h)
       if (e.state === 'dead') {
         const pending = this.defeats.get(e.id)
         if (e.kind === 'roamer' && pending && e.phase >= .52) {
@@ -1419,8 +1674,14 @@ export class Run {
         this.emit('boss-phase-two', e.id)
       }
       if (e.flash) {
-        this.sound.cue(e.kind, pan, e.beat.red)
-        this.emit('cue', e.id)
+        if (e.beat.danger) {
+          this.sound.danger(pan)
+          this.emit('danger-cue', e.id)
+        } else {
+          e.whiteAt = this.elapsed
+          this.sound.cue(e.kind, pan, e.beat.red)
+          this.emit('cue', e.id)
+        }
       }
       if (e.pos.distanceToSquared(p.pos) < 32 ** 2)
         this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
@@ -1436,20 +1697,33 @@ export class Run {
         this.effects.shock(e.pos, e.beat.reach + 0.3, 0xdca15f)
         this.sound.enemyFoot(e.kind, pan, true)
       }
-      if (e.active && !frozen && this.stop <= 0 && this.couldHit(e)) this.enemyContact(e)
+      if (e.active && !frozen && this.stop <= 0) {
+        const vaulted = e.beat.danger && !p.grounded && p.pos.y - height(p.pos.x, p.pos.z) > 0.44
+        if (this.couldHit(e, vaulted)) this.enemyContact(e, undefined, vaulted)
+      }
       let cue = e.secondsToCue
       if (e.beat.style === 'crescent' && Number.isFinite(cue)) {
         const approach = this.crescentImpact(e) - TUNE.combat.whiteLead
         if (approach <= 0 && e.announceCue()) {
-          this.sound.cue(e.kind, pan, true)
+          e.whiteAt = this.elapsed
+          this.sound.cue(e.kind, pan, !e.ranged)
           this.emit('crescent-cue', e.id)
         }
         cue = e.cueShown ? approach : Math.max(TUNE.step, Math.min(cue, approach))
       }
-      this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.cueShown, e.beat.red)
+      if (e.beat.danger && Number.isFinite(cue)) {
+        const progress = 1 - clamp(e.secondsToImpact / (e.beat.wind + e.beat.swing * e.beat.contact), 0, 1)
+        this.effects.signals.danger(e.id, e.pos, progress, e.radial ? e.beat.reach : e.spec.r + 0.83)
+      } else this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.cueShown, e.beat.red)
       if (this.mode !== 'play') break
     }
     this.advanceCrescents(world)
+    if (!frozen && this.defense.breathe(h)) {
+      this.hp = Math.min(TUNE.health, this.hp + duelRules.heal)
+      this.effects.signals.impact(this.physics.pos, up, 1)
+      this.emit('breathe-heal')
+      if (!this.practice) this.onCheckpointChange()
+    }
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j]
       if (e.removed) {

@@ -4,8 +4,9 @@ import { Rig, type Kind } from './rig'
 import { height } from '../world/terrain'
 import { TUNE, clamp, deltaAngle, damp } from '../core/config'
 import type { Physics } from '../core/physics'
-import { attacks, cueLead, impactStart, impactEnd, pickAttack, type EnemyAttack } from '../game/enemy-attacks'
+import { attacks, cueLead, impactStart, impactEnd, pickAttack, windArrow, type EnemyAttack } from '../game/enemy-attacks'
 import type { FightOrder } from '../game/combat-director'
+import { duelRules, trialEntry } from '../game/duel'
 
 export type EnemyKind = Exclude<Kind, 'traveler'>
 export const foes = {
@@ -66,7 +67,14 @@ export class Enemy {
   attack: EnemyAttack
   attackIndex = 0
   attackLive = false
-  private parriedBeats = 0
+  posture = 0
+  exposed = 0
+  whiteAt = -Infinity
+  ranged = false
+  trialTier = -1
+  private postureHold = 0
+  private finishable = false
+  private formal = false
   private warned = false
   private charged = false
   private nextPhase = false
@@ -109,8 +117,22 @@ export class Enemy {
       this.secondsToImpact <= impactStart && this.secondsToImpact >= -impactEnd
   }
   get radial() { return this.beat.style === 'tail' || this.beat.style === 'stomp' }
-  get posture() {
-    return this.state === 'broken' ? 1 - this.phase : this.parriedBeats / this.attack.beats.length
+  get canFinish() { return this.state === 'broken' && this.finishable }
+  consumeFinish() { this.finishable = false }
+
+  enterTrial(tier: number) {
+    this.trialTier = tier
+    this.formal = true
+    this.enter('intro', trialEntry)
+    this.rig.carry.draw('manual')
+    this.rig.carry.advance(TUNE.carry.alertDraw)
+    this.pose(0)
+  }
+
+  sees(player: Vector3, range: number) {
+    const dx = player.x - this.pos.x, dz = player.z - this.pos.z
+    const d = Math.hypot(dx, dz)
+    return d <= range && (d < 2.1 || (dx * Math.sin(this.face) + dz * Math.cos(this.face)) / d >= 0.34)
   }
   get armored() {
     return this.kind === 'guardian' && this.state !== 'broken' || this.kind === 'duelist' &&
@@ -123,7 +145,7 @@ export class Enemy {
     this.patrolRadius = patrol
     this.home.copy(this.pos)
     this.enter(patrol ? 'patrol' : 'idle', 1)
-    this.face = this.kind === 'duelist' ? PI * 0.08 : camp === 0 && !patrol ? 0 : this.slot
+    this.face = this.kind === 'duelist' ? PI * 0.08 : camp === 0 ? 0 : this.slot
     this.pose(0)
     if (!viewer || this.pos.distanceToSquared(viewer) > 25 ** 2) {
       this.distant = distantSilhouette(this.kind, this.rig.root)
@@ -147,6 +169,10 @@ export class Enemy {
     this.attackLive = false
   }
   enter(s: State, duration: number) {
+    if (this.state === 'broken' && s !== 'broken') {
+      this.posture = 0
+      this.finishable = false
+    }
     this.state = s
     this.timer = 0
     this.duration = duration
@@ -155,13 +181,14 @@ export class Enemy {
     if (this.rig.scabbard && move.beats[0].style !== 'iai' && this.rig.carry.state === 'sheathed')
       this.rig.carry.draw('alert')
     this.attack = move
-    this.attackIndex = this.parriedBeats = 0
+    this.attackIndex = 0
     this.serial++
     this.attackLive = true
     this.loadBeat()
   }
   private loadBeat() {
     this.landed = this.warned = this.charged = false
+    this.whiteAt = -Infinity
     const move = this.beat
     if (move.style === 'iai' && this.rig.carry.state === 'drawn') {
       this.rig.carry.sheath(false)
@@ -194,24 +221,48 @@ export class Enemy {
     }
     return false
   }
-  break(direction?: Vector3, forcePosture = false) {
+  addPosture(amount: number, direction?: Vector3) {
+    if (this.hp <= 0 || this.state === 'broken') return false
+    this.postureHold = duelRules.postureRest
+    this.posture = Math.min(1, this.posture + amount)
+    return this.posture === 1 && this.break(direction, true)
+  }
+
+  deflect(direction: Vector3) {
     this.landed = true
     this.air = 0
-    const shove = this.kind === 'guardian' ? 2.9 : this.kind === 'beast' ? 6.8 : 4.8
+    this.knock.copy(direction).multiplyScalar(this.kind === 'guardian' ? 1.9 : 3.3)
+    this.hitDirection.copy(direction)
+    this.hitPower = 0.85
+    if (this.state === 'swing')
+      this.enter('recover', Math.max(0.20, this.beat.swing - this.timer + this.beat.recovery))
+  }
+
+  break(direction?: Vector3, forcePosture = false) {
+    if (this.hp <= 0 || this.state === 'broken') return false
+    this.landed = true
+    this.air = 0
+    this.attackLive = false
     if (direction) {
+      const shove = this.kind === 'guardian' ? 2.9 : this.kind === 'beast' ? 5.8 : 4.1
       this.knock.copy(direction).multiplyScalar(shove)
       this.hitDirection.copy(direction)
-      this.hitPower = 1.2
     }
-    // A boss's multihit attack keeps its cadence after an early deflection.
-    if (!forcePosture && this.kind === 'duelist' && this.attackIndex < this.attack.beats.length - 1) {
-      this.parriedBeats++
-      this.enter('recover', Math.max(0.24, this.beat.swing - this.timer + this.beat.recovery))
-    } else {
-      this.attackLive = false
-      this.enter('broken', this.kind === 'guardian' ? 2.05 : this.kind === 'beast' ? 1.72
-        : this.parriedBeats >= 2 ? 2.1 : TUNE.combat.breakTime)
+    this.hitPower = 1.2
+    this.posture = forcePosture ? 1 : this.posture
+    this.finishable = forcePosture
+    this.enter('broken', duelRules.postureBreak)
+    return true
+  }
+
+  private chooseAttack(distance: number, behind: boolean) {
+    if (this.ranged) return windArrow
+    if (this.camp === 0 || this.trialTier === 0) return attacks.roamer[0]
+    if (this.trialTier === 2) {
+      const cycle = this.serial % 4
+      return attacks.duelist[cycle === 1 ? 4 : cycle === 3 ? 5 : 1]
     }
+    return pickAttack(this.kind, this.serial, distance, behind, this.second)
   }
   private pose(dt: number, physics?: Physics, turn = 0, travelled = 0) {
     poseHit.copy(this.hitDirection).applyAxisAngle(up, -this.face)
@@ -292,11 +343,15 @@ export class Enemy {
     this.dormantClock = 0
   }
 
-  tick(dt: number, player: Vector3, others: Enemy[], order: FightOrder, physics: Physics) {
+  tick(dt: number, player: Vector3, others: Enemy[], order: FightOrder, physics: Physics, real = dt) {
     this.previous.copy(this.pos)
     this.lastPoseStep = dt
     this.flash = this.charge = this.shot = this.phaseBurst = this.stepSound = this.deathImpact = false
-    this.timer += dt
+    this.timer += this.state === 'broken' || (this.state === 'intro' && this.formal) ? real : dt
+    this.exposed = Math.max(0, this.exposed - real)
+    this.postureHold = Math.max(0, this.postureHold - real)
+    if (this.postureHold === 0 && this.state !== 'broken')
+      this.posture = Math.max(0, this.posture - real * duelRules.postureDecay)
     this.ready = Math.max(0, this.ready - dt)
     this.hitPower = damp(this.hitPower, 0, 12, dt)
     if (this.state === 'dead') {
@@ -321,7 +376,7 @@ export class Enemy {
     this.outer = !order.primary && this.state === 'chase'
     this.feint = this.outer ? Math.max(0, Math.sin(this.timer * 2.08 + this.slot) - .88) / .12 : 0
     const oldFace = this.face
-    if ((this.nextPhase || this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * .5) && this.state !== 'intro') {
+    if ((this.nextPhase || this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * .5) && this.state !== 'intro' && this.state !== 'broken') {
       this.nextPhase = false
       this.second = true
       this.phaseBurst = true
@@ -330,23 +385,28 @@ export class Enemy {
     }
     if (this.state === 'intro' || this.state === 'awaken') {
       this.facePlayer(dx, dz, this.kind === 'duelist' ? 3.1 : 6.8, dt)
-      if (this.kind === 'duelist' && this.state === 'intro' && this.phase > 0.24 && distance > 2.45)
+      if (this.formal && distance > 3.25)
+        this.steer(dx * 0.92 / distance, dz * 0.92 / distance, dt, physics, others)
+      if (!this.formal && this.kind === 'duelist' && this.state === 'intro' && this.phase > 0.24 && distance > 2.45)
         this.steer(dx * .79 / distance, dz * .79 / distance, dt, physics, others)
       if (this.state === 'intro' && this.phase > 0.43 && this.rig.carry.state === 'sheathed') {
         if (this.rig.carry.draw('alert') && this.kind === 'duelist') this.rig.carry.duration = 0.64
       }
-      if (this.timer >= this.duration) this.enter('chase', 1)
+      if (this.timer >= this.duration) {
+        this.formal = false
+        this.enter('chase', 1)
+      }
     } else if (this.state === 'chase') {
       this.facePlayer(dx, dz, this.kind === 'guardian' ? 3.6 : 8, dt)
       const behind = Math.cos(deltaAngle(this.face, Math.atan2(dx, dz))) < 0.26
-      const move = pickAttack(this.kind, this.serial, distance, behind, this.second)
+      const move = this.chooseAttack(distance, behind)
       if (order.primary && this.ready <= 0 && distance <= move.beats[0].reach + 0.16 &&
           Math.abs(player.y - this.pos.y) < 1.4 && order.reserve(move)) {
         this.wind(move)
       } else {
         const center = order.primary ? player : order.anchor
         const vx = center.x - this.pos.x, vz = center.z - this.pos.z, length = Math.hypot(vx, vz)
-        const stay = order.primary ? this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
+        const stay = order.primary ? this.ranged ? 7.1 : this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
         if (length > stay + 0.07) {
           const speed = Math.min((length - stay) * 4, this.spec.speed * (order.primary ? 1 : 0.72))
           this.steer(vx * speed / length, vz * speed / length, dt, physics, others)
@@ -374,6 +434,8 @@ export class Enemy {
         this.steer(Math.sin(this.face) * drive, Math.cos(this.face) * drive, dt, physics, others)
       if (b.style === 'leap' || b.style === 'cross-leap')
         this.air = Math.sin(PI * this.phase) * (b.style === 'leap' ? 0.37 : 0.25)
+      if (b.style === 'stomp')
+        this.air = 0.82 * Math.sin(PI * Math.min(1, this.phase / b.contact))
       if (b.style === 'crescent' && !this.landed && this.secondsToImpact <= 0) {
         this.landed = true
         this.shot = true
@@ -388,7 +450,6 @@ export class Enemy {
         this.loadBeat()
       } else {
         this.attackLive = false
-        this.parriedBeats = 0
         this.enter('chase', 1)
         this.ready = this.second ? 0.24 : 0.38
       }

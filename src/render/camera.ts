@@ -3,7 +3,7 @@ import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
 
-type ShotIntent = { drawn: boolean; target: Vector3 | null }
+type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number }
 
 export class ChaseCamera {
   camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
@@ -24,6 +24,7 @@ export class ChaseCamera {
   private boom = new Vector3()
   private bank = 0
   private framing = 0
+  private lockBlend = 0
   private ready = false
 
   get eyeView() {
@@ -37,7 +38,7 @@ export class ChaseCamera {
   reset() {
     this.ready = false
     this.impact = 0
-    this.battle = this.bank = this.framing = 0
+    this.battle = this.bank = this.framing = this.lockBlend = 0
     this.eyeRetreat = 0
   }
 
@@ -54,8 +55,12 @@ export class ChaseCamera {
     this.center.copy(position)
     this.center.y += 1.23
     const starting = !this.ready || this.follow.distanceToSquared(this.center) > 9
+    const target = scene?.target
+    this.lockBlend = starting ? Number(!!scene?.locked) : damp(this.lockBlend, scene?.locked ? 1 : 0, 8, dt)
+    const range = target ? Math.hypot(target.x - position.x, target.z - position.z) : 0
     const view = input.firstPerson ? 1 : 0,
-      pitch = input.pitch - (input.firstPerson ? 0 : TUNE.camera.framingTilt)
+      pitch = input.pitch - (input.firstPerson ? 0 : TUNE.camera.framingTilt) -
+        this.lockBlend * (target ? clamp(Math.atan2(target.y + (scene?.targetHeight ?? 1.3) - this.center.y, Math.max(2.3, range)), -.12, .19) : 0)
     this.viewProgress = starting
       ? view
       : approach(this.viewProgress, view, dt * 4.6)
@@ -65,6 +70,11 @@ export class ChaseCamera {
     this.battle = damp(this.battle, scene?.drawn ? 1 : 0, scene?.drawn ? 6.4 : 2.85, dt)
     const close = this.battle * chase
     this.center.y -= close * .14
+    if (target && range > 0.01) {
+      const together = this.lockBlend * chase * Math.min(.84, range * .24) / range
+      this.center.x += (target.x - position.x) * together
+      this.center.z += (target.z - position.z) * together
+    }
     const inputTurn = deltaAngle(this.yaw, input.yaw)
 
     if (starting) {
@@ -88,7 +98,6 @@ export class ChaseCamera {
     this.impact *= Math.exp(-20 * dt)
     this.bank = damp(this.bank, clamp(-inputTurn * .17, -.02094, .02094) *
       clamp(speed / 7, 0, 1) * chase * (1 - close * .7), 9.2, dt)
-    const target = scene?.target
     const aim = target ? deltaAngle(input.yaw, Math.atan2(position.x - target.x, position.z - target.z)) : 0
     this.framing = damp(this.framing, Math.abs(aim) < 1.05 ? clamp(aim * .32, -.14, .14) * close : 0, 6.7, dt)
     this.lag.subVectors(this.follow, this.center)
@@ -102,8 +111,9 @@ export class ChaseCamera {
       armPitch = this.pitch + TUNE.camera.framingTilt * chase,
       pitchCos = Math.cos(armPitch),
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
-      shoulder = 1.02 - close * .34 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
-      distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema
+      shoulder = 1.02 - close * .34 - this.lockBlend * .35 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
+      distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema +
+        this.lockBlend * chase * clamp(range * .09, .08, .80)
 
     // Move the eye backward a little when a nearby actor fills the lens.
     let retreat = 0

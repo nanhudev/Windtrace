@@ -234,7 +234,12 @@ async function boot() {
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
         game.hitDirection,
-        { drawn: game.hero.carry.state !== 'sheathed', target: game.cameraTarget },
+        {
+          drawn: game.hero.carry.state !== 'sheathed',
+          target: game.lock.target?.rig.root.position ?? game.cameraTarget,
+          locked: !!game.lock.target,
+          targetHeight: game.lock.target ? game.lock.target.spec.h * 0.66 : undefined,
+        },
       )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
@@ -301,6 +306,9 @@ async function boot() {
       game.hero.batch?.sync()
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
+    if (game.mode === 'play')
+      effects.signals.present(game.enemies, active, game.lock.target, position, session.settings.reducedFlash)
+    else effects.signals.hideTactical()
     try {
       if (game.mode !== 'title' && game.mode !== 'opening')
         enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
@@ -311,6 +319,7 @@ async function boot() {
         game.mode === 'title' || game.mode === 'opening' ? 0 : game.film,
         game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
         gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
+        game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
       )
     } finally {
       enemyVisibility.restore()
