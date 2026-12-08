@@ -2,7 +2,8 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TUNE } from '../core/config'
 import { vistaGrid, height, roadCenter, type GroundContact } from './terrain'
-import { meadowColors, meadowFinish, meadowWarmth } from './materials'
+import { meadowClock, meadowWind, windCrestGLSL } from './clouds'
+import { meadowColors, meadowFinish, meadowWarmth, roadHalfWidth } from './materials'
 import { distantRidges } from './ridges'
 
 function contactMap(contacts: readonly GroundContact[]) {
@@ -37,13 +38,42 @@ const landscapeColor = `
   vec3 tint = landscapeTint;
   if (terrainShape.z < .5) {
     float z = fieldPos.z;
-    float shoulder = .18 * sin(z * .46) + .12 * sin(z * .84 + .8);
-    float across = abs(terrainShape.x) + shoulder;
-    float feather = .23 + min(.85, fwidth(across));
-    road = (1. - smoothstep(1.26 - feather, 1.26 + feather, across))
-      * (1. - smoothstep(67., 77., abs(z)));
-    float clay = .48 + .36 * sin(z * .14 + fieldPos.x * .09) + .06 * clamp(across, 0., 2.);
-    vec3 earth = mix(${linear('#b89570')}, ${linear('#cfae86')}, clay);
+    float side = sign(terrainShape.x);
+    float bites = .51*sin(z*.31 + side*1.7) + .23*cos(z*.72 - side*.91) + .21*sin(z*.105-side);
+    float across = abs(terrainShape.x) - bites;
+    float shoulder = across - interpolatedWidth;
+    float feather = .28 + min(.85, fwidth(across));
+    road = (1. - smoothstep(-feather, feather, shoulder))
+      * smoothstep(-132.,-121.,z) * (1. - smoothstep(86.,108.,z));
+
+    // Wind moves through the painted hillside as the near blade geometry recedes.
+    vec2 p = fieldPos.xz;
+    float traverse = dot(p, vec2(-meadowAxis.y, meadowAxis.x));
+    float downwind = dot(p, meadowAxis);
+    float windrow = downwind*.47 + fieldPos.y*.31 + 1.04*sin(traverse*.117)
+      + .82*sin(traverse*.058+downwind*.042) - meadowTime*.58;
+    float groups = .56*sin(traverse*.127 + .57*sin(downwind*.086)) + .47*cos(downwind*.162-traverse*.051);
+    float sheaves = smoothstep(.09,.64,groups) * smoothstep(.23,.89,cos(windrow));
+    float grassWind = meadowCrest(p);
+    tint *= mix(vec3(.91,.95,.965), vec3(1.18,1.106,.90), grassWind);
+    tint = mix(tint, tint*vec3(1.52,1.22,.81)+vec3(.027,.022,.002), sheaves*.66);
+
+    vec3 earth = tint;
+    if (road > 0.) {
+      float clay = .43 + .21*sin(z*.091 + p.x*.15) + .17*cos(p.x*.6 - z*.22);
+      earth = mix(${linear('#ae9167')}, ${linear('#d4b985')}, clay);
+      // Fleeting patches of old flagstones survive in the dirt. A broken edge gives way to ochre turf.
+      float surviving = smoothstep(.26,.81, sin(z*.154+.4) + .51*cos(z*.237-.8));
+      float course = z*.74 + .20*terrainShape.x + .24*sin(z*.35);
+      float row = floor(course);
+      vec2 block = abs(fract(vec2(terrainShape.x*.69 + mod(row,2.)*.44 + .19*sin(row*1.51),course))-.5);
+      float joint = max(max(block.x*.98,block.y), (block.x+block.y)*.58);
+      float stone = (1.-smoothstep(.394,.489,joint)) * surviving
+        * (1.-smoothstep(.23,1.65,abs(terrainShape.x+.79*sin(z*.267))));
+      earth = mix(earth, ${linear('#a99f87')}*(.95+.07*sin(row*1.51)), stone*.81);
+      float verge = smoothstep(-.80,.17,shoulder);
+      earth = mix(earth, mix(tint, ${linear('#ab9e66')}, .53), verge*.84);
+    }
     rock = 1. - smoothstep(.61, .87, up + .055 * terrainShape.y);
     vec3 ledge = mix(${linear('#858779')}, ${linear('#b1a189')}, up);
     tint = mix(mix(tint, ledge, rock * .87), earth, road);
@@ -51,7 +81,7 @@ const landscapeColor = `
     tint *= mix(vec3(1.), vec3(.59,.67,.68), contact * .68);
   } else if (terrainShape.z > 2.5) {
     // Let the bevels and real shadows contour the sandstone.
-    tint *= mix(vec3(.83,.90,.96), vec3(1.08,1.05,.97), up);
+    tint *= mix(vec3(.73,.86,.99), vec3(1.10,1.055,.93), up);
   } else if (terrainShape.z > 1.5) {
     tint *= mix(vec3(.92,.94,1.0), vec3(1.06,1.035,.94), up);
   }
@@ -80,6 +110,7 @@ function landscapePart(g: T.BufferGeometry, part: number, colors?: T.BufferAttri
   for (let i = 2; i < shape.length; i += 3) shape[i] = part
   g.setAttribute('terrainRelief', new T.BufferAttribute(shape, 3))
   g.setAttribute('landscapeColor', colors ?? new T.BufferAttribute(new Float32Array(count * 3), 3))
+  g.setAttribute('roadWidth', new T.BufferAttribute(new Float32Array(count), 1))
   g.deleteAttribute('uv')
   g.deleteAttribute('color')
   return g
@@ -94,18 +125,28 @@ function hillside() {
   const normals = geometry.attributes.normal
   const shape = new Float32Array(p.length)
   const colors = new Float32Array(p.length)
+  const widths = new Float32Array(p.length / 3)
   const hollow = new T.Color(meadowColors.hollow), crest = new T.Color(meadowColors.sunlit)
-  const color = new T.Color()
+  const color = new T.Color(), glade = new T.Color('#315f48'), ripe = new T.Color('#abac55')
   for (let i = 0; i < p.length; i += 3) {
     const x = p[i], y = p[i + 1], z = p[i + 2], d = 2.8
     const curvature = T.MathUtils.clamp(
       (y * 4 - height(x-d,z) - height(x+d,z) - height(x,z-d) - height(x,z+d)) * .82, -1, 1)
     const aspect = normals.getX(i / 3) * -.12 + normals.getZ(i / 3) * .07
     const light = T.MathUtils.clamp(meadowWarmth(x,y,z) + .13 * curvature + aspect, 0, 1)
+    widths[i / 3] = roadHalfWidth(z)
     shape[i] = x - roadCenter(z)
     shape[i + 1] = curvature
-    color.copy(hollow).lerp(crest, light).multiplyScalar(.98 + .09 * curvature).toArray(colors, i)
+    // Bake low-frequency swards onto the actual slope; the moving highlights are shaded per pixel.
+    const nx = normals.getX(i / 3), nz = normals.getZ(i / 3)
+    const contour = y*.155 + x*.063 + z*.041
+    const drift = .66*Math.sin(contour + .77*Math.sin(z*.087)) + .36*Math.cos(x*.12-z*.038)
+    const lee = T.MathUtils.smoothstep(-drift - nx*.70, -.12, .59)
+    const dry = T.MathUtils.smoothstep(drift + nx*.43 - nz*.38, .13, .68)
+    color.copy(hollow).lerp(crest, light).multiplyScalar(.98 + .09 * curvature)
+      .lerp(glade, lee*.44).lerp(ripe, dry*.48).toArray(colors, i)
   }
+  geometry.setAttribute('roadWidth', new T.BufferAttribute(widths, 1))
   geometry.setAttribute('terrainRelief', new T.BufferAttribute(shape, 3))
   geometry.setAttribute('landscapeColor', new T.BufferAttribute(colors, 3))
   return geometry
@@ -124,7 +165,7 @@ export function painterlyGround(
     return landscapePart(g, kind === 'bark' ? 2 : 3, g.attributes.color)
   })
   // Keep the sky in the opaque landscape batch, behind all world geometry.
-  const dome = landscapePart(new T.SphereGeometry(270, 28, 16), 4)
+  const dome = landscapePart(new T.SphereGeometry(1, 28, 16), 4)
   const domeIndices = dome.index!
   for (let i = 0; i < domeIndices.count; i += 3) {
     const second = domeIndices.getX(i + 1)
@@ -140,16 +181,21 @@ export function painterlyGround(
   const stamps = contactMap(contacts)
   material.addEventListener('dispose', () => stamps.dispose())
   material.onBeforeCompile = shader => {
+    shader.uniforms.meadowTime = meadowClock
+    shader.uniforms.meadowAxis = { value: meadowWind }
     shader.uniforms.groundContacts = { value: stamps }
     shader.uniforms.groundExtent = { value: TUNE.map.extent }
-    shader.vertexShader = `attribute vec3 terrainRelief, landscapeColor;
+    shader.vertexShader = `attribute vec3 terrainRelief, landscapeColor; attribute float roadWidth;
+      varying float interpolatedWidth;
       varying vec3 terrainShape, landscapeTint;\n` + shader.vertexShader
     shader.vertexShader = shader.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        terrainShape=terrainRelief; landscapeTint=landscapeColor;`)
+        terrainShape=terrainRelief; landscapeTint=landscapeColor; interpolatedWidth=roadWidth;
+        if (terrainShape.z > 3.5) transformed += cameraPosition;`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         if (terrainShape.z > 3.5) gl_Position.z=gl_Position.w*.99999;`)
-    shader.fragmentShader = `varying vec3 terrainShape, landscapeTint;
+    shader.fragmentShader = windCrestGLSL + `varying vec3 terrainShape, landscapeTint;
+      varying float interpolatedWidth;
       uniform sampler2D groundContacts;
       uniform float groundExtent;\n` + shader.fragmentShader
       .replace('void main() {', skyColor + `void main() {

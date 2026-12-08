@@ -8,7 +8,7 @@ import { TUNE } from '../core/config'
 
 // Explicit development URL only. The same Run.tick, Rapier world, GLBs and film pass power all shots.
 export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,chase:ChaseCamera){
-  const camera=new PerspectiveCamera(44,innerWidth/innerHeight,.10,320),target=new Vector3()
+  const camera=new PerspectiveCamera(44,innerWidth/innerHeight,.10,TUNE.camera.far),target=new Vector3()
   const step=(n:number)=>{for(let i=0;i<n;i++)g.tick(TUNE.step)}
   const render=(view: string | PerspectiveCamera='play')=>{
     const p=g.physics.pos

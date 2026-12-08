@@ -111,9 +111,10 @@ export async function verifyDuel(page, url) {
     g.start(571)
     step(240)
     // Controlled line of sight and distance for the two input devices.
-    g.spawn('roamer', 0, 1)
-    g.spawn('roamer', 1.9, 0.5)
-    g.spawn('roamer', -2.2, 0.5)
+    const { x, z } = g.physics.pos
+    g.spawn('roamer', x, z - 4)
+    g.spawn('roamer', x + 1.9, z - 4.5)
+    g.spawn('roamer', x - 2.2, z - 4.5)
   })
   await page.keyboard.press('Tab')
   const primary = await page.evaluate(() => {
@@ -154,12 +155,13 @@ export async function verifyDuel(page, url) {
       g.hero.carry.draw('manual')
       g.hero.carry.advance(1)
     }
+    const ahead = (kind, distance) => g.spawn(kind, g.physics.pos.x, g.physics.pos.z - distance)
     const until = (test, limit = 224) => {
       for (let frame = 0; frame < limit && !test(); frame++) step(1)
       return test()
     }
     start()
-    const roamer = g.spawn('roamer', 0, 3.35)
+    const roamer = ahead('roamer', 1.65)
     roamer.face = 0
     roamer.wind()
     g.defense.posture = .87
@@ -169,7 +171,7 @@ export async function verifyDuel(page, url) {
     key('KeyQ', 'keyup')
 
     start()
-    const guardian = g.spawn('guardian', 0, 3.36)
+    const guardian = ahead('guardian', 1.64)
     guardian.face = 0
     guardian.wind(attacks.guardian[2])
     const colors = new Set()
@@ -187,7 +189,7 @@ export async function verifyDuel(page, url) {
 
     const evadeWith = (code) => {
       start()
-      const e = g.spawn('guardian', 0, 3.36)
+      const e = ahead('guardian', 1.64)
       e.face = 0
       e.wind(attacks.guardian[2])
       until(() => e.secondsToImpact <= (code === 'Space' ? .13 : .065))
@@ -199,7 +201,7 @@ export async function verifyDuel(page, url) {
     const jump = evadeWith('Space')
 
     start()
-    const first = g.spawn('roamer', 0, 3.35)
+    const first = ahead('roamer', 1.65)
     first.face = 0
     first.wind()
     until(() => first.flash)
@@ -214,7 +216,7 @@ export async function verifyDuel(page, url) {
     const finisher = { hp: g.hp, foeHP: first.hp }
 
     start()
-    const scout = g.spawn('wisp', 0, -1.5)
+    const scout = ahead('wisp', 6.5)
     scout.face = 0
     scout.wind()
     const arrowCue = until(() => g.events.some(event => event.name === 'wind-arrow-cue'), 280)

@@ -1,5 +1,5 @@
 import { CatmullRomCurve3, PerspectiveCamera, Vector3 } from 'three'
-import { clamp } from '../core/config'
+import { TUNE, clamp } from '../core/config'
 
 export type Point = readonly [number, number, number]
 export type Key<T> = readonly [seconds: number, value: T]
@@ -81,7 +81,7 @@ export type CinematicFrame = {
 }
 
 export class CutsceneDirector<Event> {
-  readonly camera = new PerspectiveCamera(50, 1, 0.09, 320)
+  readonly camera = new PerspectiveCamera(50, 1, 0.09, TUNE.camera.far)
   time = 0
   private held = 0
   private exit: number | undefined

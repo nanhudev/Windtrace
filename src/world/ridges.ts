@@ -1,13 +1,19 @@
 import * as T from 'three'
 
-const around = 220
-const cross = 14
+const around = 168
+const cross = 10
 const turn = Math.PI * 2
 const ranges = [
-  { center: 132, width: 65, rise: 29, crest: '#76968f', valley: '#576f69' },
-  { center: 177, width: 72, rise: 50, crest: '#6e90a5', valley: '#57788b' },
-  { center: 232, width: 81, rise: 69, crest: '#819cb4', valley: '#658198' },
+  { center: 246, width: 80, rise: 42, crest: '#92aca1', valley: '#77978d' },
+  { center: 317, width: 88, rise: 66, crest: '#9ab3bd', valley: '#7998aa' },
+  { center: 404, width: 98, rise: 89, crest: '#adbfd1', valley: '#90a9bf' },
 ]
+
+// Each asymmetric spur reads as a long shoulder climbing to a cut peak.
+function peak(angle: number, summit: number, west: number, east: number) {
+  const offset = Math.atan2(Math.sin(angle-summit), Math.cos(angle-summit))
+  return Math.max(0, 1 - Math.abs(offset) / (offset < 0 ? west : east))
+}
 
 function ridgeNoise(angle: number, frequency: number, seed: number) {
   const sector = angle * frequency
@@ -37,10 +43,23 @@ export function distantRidges() {
         const furrow = ridgeNoise(u + .052 * slope + .02 * mass, 31, layer + 1)
         const fold = ridgeNoise(u - .034 * slope, 17, layer + 9)
         const spur = T.MathUtils.smoothstep(ridgeNoise(u + .011 * slope, 21, layer + 17), .35, .83)
-        const y = -12 + profile * (range.rise * (.25 + 1.28 * mass + .24 * spur) +
-          6 * fold - 5.2 * (1 - furrow) ** 2)
+        // The northern saddle clears the tower silhouette and opens a line
+        // between two mountain shoulders when viewed from the cliff above it.
+        const angle = turn*u
+        const pass = Math.exp(-((Math.sin(angle-.07*layer)/(.24+layer*.04))**2)) *
+          T.MathUtils.smoothstep(-Math.cos(angle),.68,1)
+        const shoulder = .87 + .18*Math.cos(3*angle+layer)
+        const spines = layer===0
+          ? 23*peak(angle,Math.PI+.68,.31,.17) + 11*peak(angle,Math.PI+.47,.16,.13)
+          : layer===1
+            ? 39*peak(angle,Math.PI+.46,.31,.19) + 20*peak(angle,Math.PI+.68,.11,.27)
+              + 25*peak(angle,Math.PI-.86,.32,.11)
+            : 52*peak(angle,Math.PI-.42,.25,.39) + 25*peak(angle,Math.PI-.69,.26,.15)
+              + 35*peak(angle,Math.PI+.92,.3,.22)
+        const y = -12 + profile * (1 - pass*(.93-layer*.06)) *
+          (range.rise * (.30 + 1.26*mass + .23*spur) * shoulder + spines + 6*fold - 5*(1-furrow)**2)
         const rad = range.center + (slope - .54) * range.width +
-          (fold - .5) * 13 + (furrow - .5) * 5
+          (fold - .5) * 20 + (furrow - .5) * 7 + 8*Math.cos(2*angle+.47*layer)
         positions.push(Math.sin(u * turn) * rad, y, Math.cos(u * turn) * rad)
         color.copy(valley).lerp(crest, .17 + .49 * profile + .25 * fold)
         color.toArray(colors, colors.length)

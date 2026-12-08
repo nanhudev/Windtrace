@@ -7,7 +7,8 @@ import { report, screenshot } from '../core/capture'
 import { TUNE, deltaAngle } from '../core/config'
 import { turnCamera } from './replay-input'
 import { walkingRoute } from './replay-route'
-import { journeyOrder } from './field'
+import { camps, journeyOrder } from './field'
+import { height, meadowSpawn } from '../world/terrain'
 let mode = '',
   done = false,
   clock = 0,
@@ -66,10 +67,15 @@ const motionFrames: {
   hip: number
   cape: number
 }[] = []
+const grove = camps[1].center
+const viewPoint = (x: number, z: number, above: number) =>
+  [x, height(x, z) + above, z] as const
+const groveEye = viewPoint(grove[0] + 8, grove[1] + 11, 2.45)
+const groveLook = viewPoint(grove[0], grove[1], 1.9)
 const shots = [
-  { name: 'road', at: [1.5, 2.4, 9.8], look: [-1.7, 1.5, -6], t: 3 },
-  { name: 'grove', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 3 },
-  { name: 'grove-cloud', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 36 },
+  { name: 'road', at: viewPoint(meadowSpawn.x + 1.5, meadowSpawn.z + 3.8, 2.4), look: viewPoint(...camps[0].center, 1.5), t: 3 },
+  { name: 'grove', at: groveEye, look: groveLook, t: 3 },
+  { name: 'grove-cloud', at: groveEye, look: groveLook, t: 36 },
 ] as const
 export function review(camera: PerspectiveCamera, p: Vector3, t: number) {
   if (mode === 'motion' && observed?.mode === 'play') {

@@ -6,7 +6,7 @@ import type { Physics } from '../core/physics'
 type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; hitLens?: number; hitShake?: number }
 
 export class ChaseCamera {
-  camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
+  camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, TUNE.camera.far)
   distance: number = TUNE.camera.distance
   fov: number = TUNE.camera.fov
   impact = 0

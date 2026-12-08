@@ -114,7 +114,9 @@ try {
     const spacing = contacts.slice(1).map((t, i) => t - contacts[i])
 
     g.start(571, false)
-    g.physics.reset(4.5, -23.9)
+    const { camps } = await import('/src/game/field.ts')
+    const [archX, archZ] = camps[3].center
+    g.physics.reset(archX, archZ + 3.1)
     const archFoes = g.enemies.filter((enemy) => enemy.camp === 3)
     let archAttackers = 0, archAlerts = 0, archOutside = 0, archGap = 10
     for (let i = 0; i < 940; i++) {

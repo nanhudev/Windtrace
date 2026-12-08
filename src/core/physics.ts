@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
-import { boundaryWind, groundGrid, height } from '../world/terrain'
+import { boundaryNormal, boundaryWind, groundGrid, height, meadowSpawn } from '../world/terrain'
 import { TUNE, clamp, approach, deltaAngle } from './config'
 import type { MotionInput, Traversal } from '../maps/types'
 export async function initPhysics() {
@@ -24,6 +24,7 @@ type TerrainSource = {
 export class Physics {
   readonly world: RAPIER.World
   private readonly character: RAPIER.KinematicCharacterController
+  readonly extent: number
   readonly height: typeof height
   private readonly rimWind: typeof boundaryWind
   private readonly sampleTraversal?: TerrainSource['movement']
@@ -52,6 +53,7 @@ export class Physics {
   constructor(source?: TerrainSource) {
     this.world = source?.world ?? new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
     this.character = this.world.createCharacterController(0.018)
+    this.extent = source ? source.size / 2 : TUNE.map.extent
     this.height = source?.height ?? height
     this.sampleTraversal = source?.movement
     this.rimWind = source ? (x, z) => Math.max(
@@ -77,7 +79,7 @@ export class Physics {
     this.character.setMaxSlopeClimbAngle(0.85)
     this.character.setMinSlopeSlideAngle(0.98)
     if (source) this.reset(source.spawn[0], source.spawn[2], source.spawn[1])
-    else this.reset(0, 5)
+    else this.reset(meadowSpawn.x, meadowSpawn.z)
   }
   reset(x: number, z: number, hint?: number) {
     let y = this.height(x, z)
@@ -217,7 +219,9 @@ export class Physics {
     const rimWind = this.rimWind(this.pos.x, this.pos.z)
     if (rimWind > 0) {
       const radius = Math.hypot(this.pos.x,this.pos.z)
-      const x = this.pos.x/radius, z = this.pos.z/radius
+      if (this.rimWind === boundaryWind) boundaryNormal(this.pos.x, this.pos.z, this.wish)
+      else this.wish.set(this.pos.x/radius, 0, this.pos.z/radius)
+      const {x, z} = this.wish
       const away = Math.max(0,mx*x+mz*z)
       const returnStep = rimWind * (away + 2.75*dt*rimWind)
       mx -= x*returnStep
