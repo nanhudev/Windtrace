@@ -70,16 +70,20 @@ async function verifyTrial() {
   const practice = page.getByRole('button', { name: /防反试炼/ })
   await practice.waitFor()
   await page.evaluate(async () => {
-    const [{ Run }, { Film }, { Sound }] = await Promise.all([
+    const [{ Run }, { Film }, { Sound }, { attacks, contactTime, cueLead }, { TUNE }] = await Promise.all([
       import('/src/game/run.ts'),
       import('/src/render/film.ts'),
       import('/src/game/audio.ts'),
+      import('/src/game/enemy-attacks.ts'),
+      import('/src/core/config.ts'),
     ])
     const tick = Run.prototype.tick
     const render = Film.prototype.render
     const check = window.warningCheck = {
       next: 'charge', hold: '', chargeAt: null, flashAt: null, frame: null,
       renderNext: false, anchorError: {}, cues: 0,
+      expectedLeadMs: (contactTime(attacks.roamer[0].beats[0]) - cueLead) * 1000,
+      tickMs: TUNE.step * 1000,
     }
     const cue = Sound.prototype.cue
     Sound.prototype.cue = function (...args) {
@@ -164,11 +168,14 @@ async function verifyTrial() {
   await page.locator('.battle-hint .parry-clock:visible').waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError, flashColor, cuesAtFlash } = window.warningCheck
-    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError, flashColor, cuesAtFlash }
+    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed,
+      anchorError, flashColor, cuesAtFlash, expectedLeadMs, tickMs } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed,
+      anchorError, flashColor, cuesAtFlash, expectedLeadMs, tickMs }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
-  assert.ok(leadMs >= 395 && leadMs <= 425, 'Unexpected cue lead: ' + leadMs)
+  assert.ok(Math.abs(leadMs - details.expectedLeadMs) <= details.tickMs,
+    'Unexpected cue lead: ' + leadMs + ', authored ' + details.expectedLeadMs)
   assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
   assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
   const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
