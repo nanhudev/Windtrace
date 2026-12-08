@@ -75,6 +75,7 @@ export type State =
 const probe = new Vector3(),
   dir = new Vector3()
 const detailRange = 12
+const launchToContact = TUNE.combat.whiteLead - TUNE.combat.apexHold
 export class Enemy {
   rig: Rig
   home = new Vector3()
@@ -82,6 +83,7 @@ export class Enemy {
   patrolRadius = 0
   private distant?: Mesh
   private dormantClock = 0
+  private impactPhase = 0.37
   get alert() {
     return (
       this.state !== 'idle' &&
@@ -167,10 +169,15 @@ export class Enemy {
     this.timer = 0
     this.duration = d
   }
-  wind() {
+  wind(distance: number = this.spec.reach) {
     this.combo = this.kind === 'duelist' ? this.serial % 3 : 0
     this.stage =
       this.kind === 'guardian' ? 1 : this.kind === 'duelist' ? this.combo : 0
+    // The marker is sampled on the strike pose. A long pounce needs more travel before it reaches that pose.
+    this.impactPhase = this.kind === 'beast' ? clamp((distance - 1.48) / (13.3 * this.spec.cut), 0.23, 0.48)
+      : this.kind === 'guardian' ? 0.46
+      : this.kind === 'duelist' ? [0.38, 0.38, 0.35][this.combo]
+      : 0.37
     this.serial++
     this.warned = false
     this.landed = false
@@ -180,21 +187,30 @@ export class Enemy {
         (this.kind === 'duelist' ? [1.22, 0.76, 1.64][this.combo] : 1),
     )
   }
-  get phase() {
-    return clamp(this.timer / this.duration, 0, 1)
+  private swingPhase(time: number) {
+    return time <= launchToContact
+      ? this.impactPhase * Math.max(0, time) / launchToContact
+      : clamp(this.impactPhase + (time - launchToContact) / this.spec.cut, 0, 1)
   }
-  // Use the same clock for the sound and the two stages of the visual cue.
-  get secondsToCue() {
-    const lead = (this.kind === 'beast' ? 0.08 : 0.055) + TUNE.combat.cueAdvance
-    if (this.state === 'windup') return this.duration - this.timer - lead
-    if (this.state === 'swing' && !this.landed) return -lead - this.timer
+  get phase() {
+    return this.state === 'swing'
+      ? this.swingPhase(this.timer)
+      : clamp(this.timer / this.duration, 0, 1)
+  }
+  get secondsToImpact() {
+    if (this.landed) return Infinity
+    if (this.state === 'windup') return this.duration - this.timer + launchToContact
+    if (this.state === 'swing') return launchToContact - this.timer
     return Infinity
+  }
+  get secondsToCue() {
+    return this.secondsToImpact - TUNE.combat.whiteLead
   }
   get active() {
     return (
       this.state === 'swing' &&
       !this.landed &&
-      this.phase >= (this.kind === 'beast' ? 0.1 : 0.16) &&
+      this.timer + 1e-9 >= launchToContact &&
       this.phase < 0.79
     )
   }
@@ -338,7 +354,7 @@ export class Enemy {
         d <= this.spec.reach + 0.1 &&
         Math.abs(target.y - this.pos.y) < 1.7
       ) {
-        this.wind()
+        this.wind(d)
       } else {
         const stop = allow
           ? this.spec.reach * 0.82
@@ -376,13 +392,13 @@ export class Enemy {
           -dt * 4.5,
           dt * 4.5,
         )
-      if (!this.warned && this.secondsToCue <= 0) {
+      if (!this.warned && this.secondsToCue <= 1e-9) {
         this.warned = true
         this.flash = true
       }
       if (this.timer >= this.duration) {
         this.landed = false
-        this.enter('swing', this.spec.cut)
+        this.enter('swing', launchToContact + (1 - this.impactPhase) * this.spec.cut)
       }
     } else if (this.state === 'swing') {
       const lunge =
@@ -393,16 +409,17 @@ export class Enemy {
             : this.kind === 'guardian'
               ? 1.3
               : 1.65
-      if (this.phase < 0.66 && d > this.spec.r + 0.35)
+      const movePhase = Math.min(0.66, this.phase) - Math.min(0.66, this.swingPhase(this.timer - dt))
+      if (movePhase > 0 && d > this.spec.r + 0.35)
         this.move(
           Math.sin(this.face) * lunge,
           Math.cos(this.face) * lunge,
-          dt,
+          movePhase * this.spec.cut,
           physics,
         )
       if (this.timer >= this.duration) {
         if (this.kind === 'duelist' && this.combo < 2 && d < 2.9) {
-          this.wind()
+          this.wind(d)
         } else this.enter('recover', this.spec.rest)
       }
     } else if (this.timer >= this.duration) {
@@ -432,6 +449,8 @@ export class Enemy {
         : this.state === 'recover'
           ? 'idle'
           : this.state
+    const raise = clamp(this.timer / Math.max(TUNE.step, this.duration - TUNE.combat.apexHold), 0, 1)
+    const posePhase = this.state === 'windup' ? raise * raise * (3 - 2 * raise) : this.phase
     this.rig.update(
       dt,
       this.pos,
@@ -440,7 +459,7 @@ export class Enemy {
       true,
       0,
       pose,
-      this.phase,
+      posePhase,
       this.stage,
     )
   }

@@ -96,7 +96,13 @@ export function swordContact(
   }
   return false
 }
-type SwordIntent = { windSlash?: boolean; sheathed?: boolean; holdGuard?: boolean }
+type SwordIntent = {
+  windSlash?: boolean
+  sheathed?: boolean
+  holdGuard?: boolean
+  stepping?: boolean
+  guardDelay?: number
+}
 export class Sword {
   stage = -1
   time = 0
@@ -107,6 +113,8 @@ export class Sword {
   guardAge = 0
   guardPoseLeft = 0
   private guardBuffer = 0
+  private guardDelay = 0
+  private iaiFollowup = 0
   stun = 0
   counterLeft = 0
   comboGrace = 0
@@ -133,6 +141,8 @@ export class Sword {
       guardAge: 0,
       guardPoseLeft: 0,
       guardBuffer: 0,
+      guardDelay: 0,
+      iaiFollowup: 0,
       stun: 0,
       counterLeft: 0,
       comboGrace: 0,
@@ -162,6 +172,16 @@ export class Sword {
   get canCounter() {
     return this.stage < 0 && this.counterLeft > 0 && this.stun === 0
   }
+  get pendingGuard() {
+    return this.guardBuffer > 0
+  }
+  get canDefend() {
+    const spec = this.spec
+    return this.stage < 0 || ('guardCancel' in spec && this.phase >= spec.guardCancel)
+  }
+  get canStep() {
+    return this.canDefend && this.stun <= TUNE.combat.stagger - TUNE.dodge.hitstunLock + 1e-9
+  }
   cut(s: number) {
     this.stage = s
     this.time = 0
@@ -178,9 +198,14 @@ export class Sword {
     this.buffer = Math.max(0, this.buffer - real)
     this.guardBuffer = Math.max(0, this.guardBuffer - real)
     this.guardLeft = Math.max(0, this.guardLeft - real)
+    if (this.guardDelay > 0) {
+      const remaining = this.guardDelay - real
+      this.guardDelay = Math.max(0, remaining)
+      if (remaining <= 0) this.guardLeft = this.window + remaining
+    }
     this.guardCD = Math.max(0, this.guardCD - real)
     this.guardPoseLeft = Math.max(0, this.guardPoseLeft - real)
-    this.stun = Math.max(0, this.stun - actorDt)
+    this.stun = Math.max(0, this.stun - real)
     this.counterLeft = Math.max(0, this.counterLeft - real)
     this.comboGrace = Math.max(0, this.comboGrace - real)
     if (startWindSlash) {
@@ -191,23 +216,21 @@ export class Sword {
     if (strike) this.buffer = TUNE.combat.inputBuffer
     if (guard) this.guardBuffer = TUNE.combat.inputBuffer
     const spec = this.spec
-    const canRaise =
-      this.stun <= 0 &&
-      (this.stage < 0 || ('guardCancel' in spec && this.phase >= spec.guardCancel))
-    if (canRaise && this.guardBuffer > 0) {
+    if (!intent.stepping && this.stun <= 0 && this.canDefend && this.guardBuffer > 0) {
       this.stage = -1
       this.lastStage = -1
       this.guardBuffer = 0
       this.guardPoseLeft = TUNE.combat.guardPose
       if (this.guardCD <= 0) {
-        this.guardLeft = this.window
+        this.guardDelay = intent.guardDelay ?? 0
+        this.guardLeft = this.guardDelay > 0 ? 0 : this.window
         this.guardCD = TUNE.combat.guardRecovery
       }
       this.buffer = 0
     }
     this.guarding =
-      this.stage < 0 && this.stun === 0 &&
-      (!!intent.holdGuard || this.guardPoseLeft > 0 || this.guardLeft > 0)
+      !intent.stepping && this.stage < 0 && this.stun === 0 &&
+      (!!intent.holdGuard || this.guardPoseLeft > 0 || this.guardLeft > 0 || this.guardDelay > 0)
     this.guardAge = this.guarding ? this.guardAge + actorDt : 0
     if (this.stage >= 0) {
       const from = this.phase
@@ -220,30 +243,35 @@ export class Sword {
         'chain' in spec && p >= spec.chain &&
         this.buffer > 0
       )
-        this.cut(this.iai ? 0 : this.stage + 1)
+        this.cut(this.iai ? this.iaiFollowup : this.stage + 1)
       else if (p >= 1) {
-        this.lastStage = this.stage
+        this.lastStage = this.iai ? this.iaiFollowup - 1 : this.stage
         this.stage = -1
-        this.comboGrace = 0.21
+        this.comboGrace = TUNE.combat.comboGrace
       }
     }
     if (
+      !intent.stepping &&
       this.stage < 0 &&
       this.buffer > 0 &&
       this.stun === 0 &&
-      (!this.guarding || this.counterLeft > 0) &&
-      (intent.sheathed || this.guardCD <= 0.26 || this.canCounter)
+      (!intent.holdGuard || this.canCounter)
     ) {
-      if (this.counterLeft > 0) {
+      if (this.canCounter) {
         this.counterLeft = 0
         this.cut(3)
-      } else
-        this.cut(
-          intent.sheathed ? IAI_STAGE :
-            this.comboGrace > 0 && this.lastStage >= 0 && this.lastStage < 2
-              ? this.lastStage + 1 : 0,
-        )
+      } else {
+        const next = this.comboGrace > 0 && this.lastStage >= 0 && this.lastStage < 2
+          ? this.lastStage + 1 : 0
+        this.iaiFollowup = next === 1 ? 1 : 0
+        this.cut(intent.sheathed ? IAI_STAGE : next)
+      }
     }
+  }
+  windStep() {
+    this.stage = this.lastStage = -1
+    this.stun = this.drive = this.comboGrace = 0
+    this.lowerGuard()
   }
   parry() {
     this.lowerGuard()
@@ -262,7 +290,7 @@ export class Sword {
     this.stun = TUNE.combat.stagger
   }
   lowerGuard() {
-    this.guardLeft = this.guardAge = this.guardPoseLeft = this.guardBuffer = 0
+    this.guardLeft = this.guardAge = this.guardPoseLeft = this.guardBuffer = this.guardDelay = 0
     this.guarding = false
   }
 }

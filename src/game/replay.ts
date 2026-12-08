@@ -176,16 +176,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
     if (name === 'cue') {
-      const e = g.enemies.find((e) => e.id === event.id)
-      const delay =
-        e?.kind === 'guardian'
-          ? 0.12
-          : e?.kind === 'beast'
-            ? 0.055
-            : e?.kind === 'duelist'
-              ? 0.058
-              : 0.079
-      guardAt = g.elapsed + delay + TUNE.combat.cueAdvance
+      guardAt = g.elapsed + TUNE.step
     }
     if (name === 'parry') strikeAt = g.elapsed + 0.088
     if (name === 'kill')

@@ -25,6 +25,8 @@ const contact = new Vector3(),
   mid = new Vector3(),
   vec = new Vector3(),
   impactDir = new Vector3(),
+  aimOrigin = new Vector3(),
+  aimRay = new Vector3(),
   windSight = new Vector3(),
   windDirection = new Vector3()
 const deathDuration = 1.08
@@ -92,12 +94,17 @@ export class Run {
   film = 0
   hitDirection = new Vector3()
   pulse = 0
-  hurt = 0.0
+  hurt = 0
+  hitProtection = 0
+  private lastHitAt = -Infinity
   guardFX = 0
   guardFeedback: GuardFeedback | null = null
   guardFeedbackTime = 0
   dodgeTime = 0
+  dodgeNotice = 0
   private dodgeCooldown = 0
+  private dodgeBuffer = 0
+  private backstep = false
   private dodgeDirection = new Vector3()
   private windSlashOrigin = new Vector3()
   private windSlashFacing = 0
@@ -110,6 +117,7 @@ export class Run {
   private uid = 0
   private lastFace = Math.PI
   private target: Enemy | null = null
+  private riposteTarget: Enemy | null = null
   debug = false
   events: { t: number; name: string; id?: number }[] = []
   onEvent = (_name: string) => {}
@@ -145,7 +153,10 @@ export class Run {
     this.fragments = new Fragments(scene, physics)
     this.hero.traveler?.setFootGround(physics)
     this.flow.subscribe((state, previous) => {
-      if (state.mode !== previous.mode) this.input.setActive(state.mode === 'play')
+      if (state.mode !== previous.mode) {
+        this.input.setActive(state.mode === 'play')
+        this.dodgeBuffer = 0
+      }
     })
     this.effects.player = physics.pos
     this.effects.onAbsorb = () => this.sound.absorb()
@@ -201,7 +212,10 @@ export class Run {
     this.lastFace = Math.PI
     this.physics.crowd = this.enemies
     this.events = []
-    this.target = null
+    this.target = this.riposteTarget = null
+    this.lastHitAt = -Infinity
+    this.hitProtection = this.dodgeBuffer = this.dodgeNotice = 0
+    this.backstep = false
     this.hitDirection.set(0, 0, 0)
     this.guardFeedback = null
     this.windSlashDamage = 0
@@ -360,17 +374,70 @@ export class Run {
     const state = this.flow.state
     if (state.mode === 'pause' && state.panel === 'home') this.setMode('play')
   }
-  private nearest() {
-    let e: Enemy | null = null,
-      d = Infinity
-    for (const o of this.enemies) {
-      const dist = o.pos.distanceToSquared(this.physics.pos)
-      if (o.state !== 'dead' && dist < d) {
-        e = o
-        d = dist
-      }
+  private angleTo(e: Enemy) {
+    const { x, z } = this.physics.pos
+    return Math.atan2(e.pos.x - x, e.pos.z - z)
+  }
+  private clearPath(e: Enemy) {
+    aimOrigin.copy(this.physics.pos)
+    aimOrigin.y += 0.85
+    aimRay.copy(e.pos)
+    aimRay.y += Math.min(0.85, e.spec.h * 0.59)
+    aimRay.sub(aimOrigin)
+    const length = aimRay.length()
+    return length < 0.02 || !this.physics.blocked(aimOrigin, aimRay.divideScalar(length), length)
+  }
+  private attackTarget(facing: number) {
+    let target: Enemy | null = null
+    let range = TUNE.combat.assistRange ** 2
+    for (const e of this.enemies) {
+      const distance = e.pos.distanceToSquared(this.physics.pos)
+      if (
+        e.state === 'dead' || distance > range ||
+        Math.abs(deltaAngle(facing, this.angleTo(e))) > TUNE.combat.assistHalfAngle ||
+        !this.clearPath(e)
+      ) continue
+      target = e
+      range = distance
     }
-    return e
+    return target
+  }
+  private guardDelay() {
+    let impact = Infinity
+    for (const e of this.enemies) {
+      const remaining = e.secondsToImpact
+      if (
+        !e.warned || e.landed || !Number.isFinite(remaining) ||
+        remaining > TUNE.combat.whiteLead + TUNE.step * 2 ||
+        e.pos.distanceToSquared(this.physics.pos) > Math.max(3.25, e.spec.reach + 0.8) ** 2
+      ) continue
+      const slowPart = Math.min(remaining, this.slow * TUNE.combat.slow)
+      impact = Math.min(impact, remaining + slowPart * (1 / TUNE.combat.slow - 1) + this.stop)
+    }
+    // A fresh white cue also accepts a tap just before the timed guard opens.
+    return Number.isFinite(impact)
+      ? Math.max(0, impact - TUNE.combat.guardWindow + TUNE.combat.cueReserve)
+      : 0
+  }
+  private beginWindStep(x: number, z: number) {
+    const p = this.physics
+    this.backstep = Math.abs(x) + Math.abs(z) < 0.01
+    this.dodgeDirection.set(
+      this.backstep ? Math.sin(this.input.yaw) : x,
+      0,
+      this.backstep ? Math.cos(this.input.yaw) : z,
+    ).normalize()
+    this.dodgeTime = TUNE.dodge.duration
+    this.dodgeCooldown = TUNE.dodge.cooldown
+    this.dodgeBuffer = this.dodgeNotice = 0
+    const launch = TUNE.dodge.speed * (this.backstep ? 0.64 : 0.88)
+    p.vel.x = this.dodgeDirection.x * launch
+    p.vel.z = this.dodgeDirection.z * launch
+    this.sword.windStep()
+    if (this.hero.carry.state === 'sheathing') this.hero.carry.draw('manual')
+    this.sound.windStep()
+    this.effects.windStep(p.pos, this.dodgeDirection)
+    this.emit('wind-step')
   }
   private damage(e: Enemy, n: number, force: number, strike: Strike, execute: boolean) {
     if (e.state === 'dead') return
@@ -545,8 +612,17 @@ export class Run {
   private enemyContact(e: Enemy) {
     e.landed = true
     const dodgeAge = TUNE.dodge.duration - this.dodgeTime
-    if (this.ending > 0 || (this.dodgeTime > 0 && dodgeAge <= TUNE.dodge.invulnerable))
+    if (this.ending > 0) return
+    if (this.dodgeTime > 0 && dodgeAge < TUNE.dodge.invulnerable) {
+      if (this.dodgeNotice === 0) {
+        this.dodgeNotice = 0.62
+        this.pulse = Math.max(this.pulse, 0.18)
+        this.effects.whiteSparks(contact, 7)
+        this.sound.nearDodge()
+        this.emit('near-dodge', e.id)
+      }
       return
+    }
     if (this.sword.guardLeft > 0) {
       this.sword.parry()
       impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
@@ -569,8 +645,9 @@ export class Run {
       this.emit('parry', e.id)
       return
     }
-    if (this.hurt > 0) return
-    const blocked = this.sword.guarding
+    if (this.hurt > 0 || this.hitProtection > 0) return
+    const front = Math.abs(deltaAngle(this.physics.facing, this.angleTo(e))) <= TUNE.combat.blockHalfAngle
+    const blocked = this.input.guardHeld && this.sword.guarding && front
     const damage = Math.round(e.spec.damage * (blocked ? TUNE.combat.blockDamage : 1))
     this.hp = Math.max(0, this.hp - damage)
     this.taken++
@@ -579,7 +656,7 @@ export class Run {
     this.hitDirection.copy(impactDir)
     this.hero.recoil(impactDir, blocked ? 3 : 8)
     if (blocked) {
-      this.hurt = 0.19
+      this.hurt = TUNE.combat.damageSpacing
       this.pulse = 0.29
       this.stop = 0.042
       this.physics.repel(e.pos, 1.95)
@@ -589,7 +666,16 @@ export class Run {
       this.emit('block', e.id)
     } else {
       this.sword.hit()
-      this.hurt = 0.49
+      this.dodgeTime = 0
+      this.hurt = TUNE.combat.damageSpacing
+      if (this.elapsed - this.lastHitAt <= TUNE.combat.damagePairTime) {
+        this.hitProtection = TUNE.combat.damageProtection
+        this.lastHitAt = -Infinity
+        this.physics.repel(e.pos, 4.7)
+        this.emit('hurt-protection', e.id)
+      } else {
+        this.lastHitAt = this.elapsed
+      }
       this.sound.hurt()
       this.pulse = 0.5
       this.stop = 0.045
@@ -630,6 +716,9 @@ export class Run {
     this.guardFX = Math.max(0, this.guardFX - h)
     this.guardFeedbackTime = Math.max(0, this.guardFeedbackTime - h)
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - h)
+    this.dodgeBuffer = Math.max(0, this.dodgeBuffer - h)
+    this.dodgeNotice = Math.max(0, this.dodgeNotice - h)
+    this.hitProtection = Math.max(0, this.hitProtection - h)
     this.windSlashNotice = Math.max(0, this.windSlashNotice - h)
     this.hurt = Math.max(0, this.hurt - h)
     this.pulse = Math.max(0, this.pulse - h * 5)
@@ -653,43 +742,35 @@ export class Run {
       oldStage = s.stage
     const [mx, mz] = i.direction()
     const carrying = this.hero.carry
-    if (
-      i.dodge > 0 && !frozen && this.dodgeCooldown === 0 &&
-      carrying.state === 'drawn' && p.grounded && s.stage < 0 && !s.stun
-    ) {
-      this.dodgeTime = TUNE.dodge.duration
-      this.dodgeCooldown = TUNE.dodge.duration + TUNE.dodge.recovery
-      this.dodgeDirection.set(mx, 0, mz)
-      if (this.dodgeDirection.lengthSq() < 0.01)
-        this.dodgeDirection.set(Math.sin(p.facing), 0, Math.cos(p.facing))
-      this.dodgeDirection.normalize()
-      s.lowerGuard()
-      this.sound.windStep()
-      this.effects.windStep(p.pos, this.dodgeDirection)
-      this.emit('wind-step')
-    }
+    if (i.dodge > 0) this.dodgeBuffer = TUNE.combat.inputBuffer
+    if (this.dodgeBuffer > 0 && this.dodgeCooldown === 0 && this.dodgeTime === 0 && s.canStep)
+      this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
-    const pressedCut = !dodging && i.strike > 0,
-      pressedGuard = !dodging && i.guard > 0
+    const pressedCut = i.strike > 0, pressedGuard = i.guard > 0
     s.tick(h, actor, pressedCut, pressedGuard, {
       windSlash: !dodging && pressedWindSlash,
       sheathed: carrying.readyForIai,
       holdGuard: !dodging && i.guardHeld,
+      stepping: dodging,
+      guardDelay: s.pendingGuard || pressedGuard ? this.guardDelay() : 0,
     })
     const windSlash = s.stage === WIND_SLASH_STAGE
     const followup = s.stage === 3 || windSlash
     carrying.intent(
       h,
       this.fighting,
-      pressedCut || s.started,
-      pressedGuard || s.guarding,
+      !dodging && (pressedCut || s.started),
+      !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
       s.stage >= 0 || s.guarding || s.stun > 0 || dodging,
     )
     i.sheath = 0
-    i.strike = i.guard = i.windSlash = 0
-    if (!frozen) i.dodge = 0
+    i.strike = i.guard = i.windSlash = i.dodge = 0
     if (s.started) {
+      const target = s.stage === 3 ? this.target : null
+      this.riposteTarget = target && target.state !== 'dead' &&
+        target.pos.distanceToSquared(p.pos) <= TUNE.combat.counterRange ** 2 &&
+        this.clearPath(target) ? target : null
       if (windSlash) {
         this.windSlashFront = 0
         this.windSlashDamage = this.windSlashNotice = 0
@@ -703,46 +784,49 @@ export class Run {
       if (followup) this.counters++
     }
     if (!frozen) {
-      const moving = Math.abs(mx) + Math.abs(mz) > 0.01,
-        turn = s.stage >= 0 ? 8 : TUNE.move.turn
-      if (i.firstPerson) {
-        const angle = deltaAngle(p.facing, i.yaw + Math.PI)
-        p.facing += clamp(angle, -turn * actor, turn * actor)
-      } else if (s.stage >= 0 && !moving && (!windSlash || this.windSlashFront === 0)) {
-        const target = followup ? this.target : this.nearest()
-        if (
-          target &&
-          target.state !== 'dead' &&
-          target.pos.distanceTo(p.pos) < (followup ? 4.5 : 2.65)
-        ) {
-          const diff = deltaAngle(
-            p.facing,
-            Math.atan2(target.pos.x - p.pos.x, target.pos.z - p.pos.z),
-          )
-          if (followup || Math.abs(diff) < 0.78)
-            p.facing += clamp(
-              diff,
-              -actor * (followup ? 24 : 9),
-              actor * (followup ? 24 : 9),
-            )
+      const moving = Math.abs(mx) + Math.abs(mz) > 0.01
+      const cameraFacing = i.yaw + Math.PI
+      let turn = s.stage >= 0 ? 8 : TUNE.move.turn
+      let moveX = dodging ? this.dodgeDirection.x : mx
+      let moveZ = dodging ? this.dodgeDirection.z : mz
+      let drive = s.drive
+      const riposte = s.stage === 3 ? this.riposteTarget : null
+      if (riposte && riposte.state !== 'dead' && !s.seen.has(riposte.id) && this.clearPath(riposte)) {
+        const gap = Math.hypot(riposte.pos.x - p.pos.x, riposte.pos.z - p.pos.z) - riposte.spec.r - 0.58
+        p.facing = this.angleTo(riposte)
+        moveX = moveZ = turn = 0
+        drive = clamp(gap / actor, 0, TUNE.combat.counterSpeed)
+      } else if (dodging) {
+        if (this.backstep || i.firstPerson) turn = 0
+      } else if (s.stage >= 0 && !followup) {
+        const facing = i.firstPerson ? cameraFacing : moving ? Math.atan2(mx, mz) : p.facing
+        const target = this.attackTarget(facing)
+        if (target) {
+          const diff = deltaAngle(p.facing, this.angleTo(target))
+          p.facing += clamp(diff, -TUNE.combat.assistTurn * actor, TUNE.combat.assistTurn * actor)
+          turn = 0
         }
+      } else if (
+        windSlash && !moving && this.windSlashFront === 0 &&
+        this.target && this.target.state !== 'dead' && this.target.pos.distanceToSquared(p.pos) < 4.5 ** 2
+      ) {
+        const diff = deltaAngle(p.facing, this.angleTo(this.target))
+        p.facing += clamp(diff, -24 * actor, 24 * actor)
+      }
+      if (i.firstPerson && turn > 0) {
+        const diff = deltaAngle(p.facing, cameraFacing)
+        p.facing += clamp(diff, -turn * actor, turn * actor)
+        turn = 0
       }
       const dodgePhase = 1 - this.dodgeTime / TUNE.dodge.duration
-      const runSpeed = dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2)
+      const runSpeed = dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
         : s.stun > 0 ? 2.1
         : s.stage >= 0 ? 2.5
         : s.guarding ? 3.65
         : carrying.state === 'drawn' ? TUNE.move.combatSpeed : TUNE.move.speed
       this.fragments.beforeStep()
       p.tick(
-        actor,
-        dodging ? this.dodgeDirection.x : mx,
-        dodging ? this.dodgeDirection.z : mz,
-        !dodging && i.jump > 0,
-        runSpeed,
-        s.drive,
-        i.firstPerson ? 0 : turn,
-        world,
+        actor, moveX, moveZ, !dodging && i.jump > 0, runSpeed, drive, turn, world,
       )
       this.fragments.step(world)
       i.jump = 0
@@ -790,35 +874,28 @@ export class Run {
     if (s.active && !frozen && this.hero.exposed && !windSlash) {
       const sweep: Sweep = { a0: prevBase, b0: prevTip, a1: base, b1: tip }
       for (const e of this.enemies) {
-        if (
-          e.state === 'dead' ||
-          s.seen.has(e.id) ||
-          e.pos.distanceToSquared(p.pos) > 16
+        if (e.state === 'dead' || s.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 16) continue
+        const locked = s.stage === 3 && e === this.riposteTarget
+        if (locked && !this.clearPath(e)) continue
+        const physical = swordContact(
+          prevBase, prevTip, base, tip, e.pos, e.spec.r, e.spec.h, 0.09, contact,
         )
-          continue
-        if (
-          swordContact(
-            prevBase,
-            prevTip,
-            base,
-            tip,
-            e.pos,
-            e.spec.r,
-            e.spec.h,
-            0.09,
-            contact,
-          )
-        ) {
-          let cut: ContactPlane | undefined
-          if (s.stage === 3) {
-            e.rig.root.position.copy(e.pos)
-            const exact = findCut(e.rig.root, sweep, contact)
-            if (!exact) continue
-            cut = exact
-          }
-          s.seen.add(e.id)
-          this.bladeHit(e, sweep, cut)
+        if (!physical) {
+          if (!locked || s.phase < 0.43) continue
+          contact.copy(e.pos)
+          contact.y += clamp(base.y - e.pos.y, 0.2, e.spec.h - 0.16)
+          if (contact.distanceTo(base) > base.distanceTo(tip) + e.spec.r + 0.07) continue
+          // Give the locked strike the same reach as the weapon and target capsule.
+          aimRay.subVectors(base, contact).normalize()
+          contact.addScaledVector(aimRay, e.spec.r * 0.6)
         }
+        let cut: ContactPlane | undefined
+        if (s.stage === 3) {
+          e.rig.root.position.copy(e.pos)
+          cut = findCut(e.rig.root, sweep, contact) ?? undefined
+        }
+        s.seen.add(e.id)
+        this.bladeHit(e, sweep, cut)
       }
     }
     if ((oldStage === 3 || oldStage === WIND_SLASH_STAGE) && s.stage !== oldStage)
@@ -873,7 +950,7 @@ export class Run {
         )
       )
         this.enemyContact(e)
-      this.effects.warn(e.id, e.rig.base, e.rig.tip, e.secondsToCue)
+      this.effects.warn(e.id, e.rig.base, e.rig.tip, e.secondsToCue, e.warned)
       if (this.mode !== 'play') break
     }
     for (let j = this.enemies.length - 1; j >= 0; j--) {
@@ -886,7 +963,7 @@ export class Run {
     }
     this.effects.shadow(0, p.pos, height(p.pos.x, p.pos.z), 1.31)
     this.effects.update(this.slow > 0 && !frozen ? h * 0.55 : world)
-    this.dodgeTime = Math.max(0, this.dodgeTime - actor)
+    if (!frozen) this.dodgeTime = Math.max(0, this.dodgeTime - h)
     if (this.ending > 0 && this.mode === 'play') {
       this.ending = Math.max(0, this.ending - h)
       if (this.ending === 0) {

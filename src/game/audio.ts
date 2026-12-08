@@ -222,8 +222,9 @@ export class Sound {
           : k === 'duelist'
             ? 1170
             : 790
-    this.tone(f, f * 1.34, 0.105, 0.18, 'sine', 0, pan)
-    this.tone(f * 2.65, f * 2.14, 0.077, 0.09, 'triangle', 0.017, pan)
+    this.air(7100, 4000, 0.037, 0.25, 1.16, pan)
+    this.tone(f * 2.65, f * 1.66, 0.091, 0.21, 'triangle', 0, pan)
+    this.tone(f, f * 1.34, 0.105, 0.09, 'sine', 0.008, pan)
   }
   parry() {
     this.air(7400, 1800, 0.095, 0.81, 0.6)
@@ -246,8 +247,13 @@ export class Sound {
     this.tone(690, 530, 0.08, 0.08, 'sine', 0.013)
   }
   windStep() {
-    this.air(500, 2340, 0.18, 0.26, 0.68)
-    this.air(810, 290, 0.14, 0.21, 1.04)
+    this.air(420, 2660, 0.18, 0.30, 0.68)
+    this.air(810, 270, 0.14, 0.22, 1.04)
+    this.tone(142, 54, 0.15, 0.22, 'triangle')
+  }
+  nearDodge() {
+    this.air(4500, 2050, 0.095, 0.21, 0.73)
+    this.tone(1280, 2110, 0.14, 0.105, 'sine')
   }
   step(stone: boolean) {
     this.air(

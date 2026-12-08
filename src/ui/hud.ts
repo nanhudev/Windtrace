@@ -118,6 +118,7 @@ export class HUD {
       g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
         (g.windSlashExecuted ? '斩杀' : '斜斩命中') + '</strong><span>−' +
         Math.round(g.windSlashDamage) + ' HP</span>' :
+          g.dodgeNotice > 0 ? '<strong>极限闪避</strong>' :
           g.guardFeedback && g.guardFeedbackTime > 0 ? '<strong class="guard-text">' + guardHints[g.guardFeedback] + '</strong>' :
           g.openingPhase === 'followup' && g.elapsed < 10 ? '防反后按左键反击，或按 E 大斜斩' :
             g.elapsed < 7.5 ? '刃光转白时轻点 Q 或右键防反 · 按住架刀' : ''

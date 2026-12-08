@@ -41,6 +41,7 @@ export class Effects {
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
+  private warningCross: T.CanvasTexture
   private shadows = new Map<number, GroundContact>()
   private shadowBatch: T.InstancedMesh
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
@@ -201,6 +202,28 @@ export class Effects {
     })
     this.warningFlare.name = 'Weapon tip warning'
     this.warningFlare.colorSpace = T.SRGBColorSpace
+    this.warningCross = tex((c) => {
+      const core = c.createRadialGradient(64, 64, 1, 64, 64, 59)
+      core.addColorStop(0, 'rgba(255,255,255,0.97)')
+      core.addColorStop(0.22, 'rgba(235,245,255,0.3)')
+      core.addColorStop(0.70, 'rgba(218,238,255,0.06)')
+      core.addColorStop(1, 'rgba(218,238,255,0)')
+      c.fillStyle = core
+      c.fillRect(0, 0, 128, 128)
+      c.beginPath()
+      c.moveTo(5, 64)
+      c.quadraticCurveTo(58, 61, 64, 14)
+      c.quadraticCurveTo(70, 61, 123, 64)
+      c.quadraticCurveTo(70, 67, 64, 114)
+      c.quadraticCurveTo(58, 67, 5, 64)
+      c.lineWidth = 3.5
+      c.strokeStyle = 'rgba(30,34,43,0.83)'
+      c.stroke()
+      c.fillStyle = '#ffffff'
+      c.fill()
+    })
+    this.warningCross.name = 'White parry cross'
+    this.warningCross.colorSpace = T.SRGBColorSpace
     this.highlight = new T.Sprite(
       new T.SpriteMaterial({
         map: this.flare,
@@ -301,7 +324,7 @@ export class Effects {
     spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
     spot.size = size * (1 + 0.18 * air)
   }
-  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number) {
+  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number, white: boolean) {
     let mark = this.marks.get(id)
     if (secondsToCue > warningLead || secondsToCue <= -warningTail) {
       if (mark) mark.visible = false
@@ -329,21 +352,19 @@ export class Effects {
 
     mark.visible = true
     mark.position.copy(tip)
-    if (secondsToCue <= 0) {
-      const fade = 1 + secondsToCue / warningTail
-      mark.material.color.setRGB(
-        1.31 + fade,
-        0.87 + 0.91 * fade,
-        0.47 + 1.24 * fade,
-      )
+    if (white) {
+      const fade = clamp(1 + secondsToCue / warningTail, 0, 1)
+      mark.material.map = this.warningCross
+      mark.material.color.setRGB(1.5, 1.5, 1.5)
       mark.material.opacity = Math.sqrt(fade)
-      mark.scale.set(0.73 + 0.16 * fade, 0.39 + 0.12 * fade, 1)
+      mark.scale.set(0.80 + 0.18 * fade, 0.59 + 0.24 * fade, 1)
     } else {
+      mark.material.map = this.warningFlare
       const progress = 1 - secondsToCue / warningLead
       mark.material.color.setRGB(
-        1.06 + 0.34 * progress,
-        0.62 + 0.32 * progress,
-        0.32 + 0.27 * progress,
+        0.82 + 0.45 * progress,
+        0.36 + 0.27 * progress,
+        0.24 + 0.07 * progress,
       )
       mark.material.opacity = 0.62 + 0.29 * progress
       mark.scale.set(0.58 + 0.15 * progress, 0.39 + 0.04 * progress, 1)
@@ -366,8 +387,8 @@ export class Effects {
     this.burst(point, count, 0.78, false, true)
   }
   windStep(at: T.Vector3, direction: T.Vector3) {
-    for (let i = 0; i < 15; i++) {
-      const side = (Math.random() - 0.5) * 2.1
+    for (let i = 0; i < 24; i++) {
+      const side = (Math.random() - 0.5) * 3.8
       const life = 0.17 + Math.random() * 0.21
       this.particles.push({
         p: at.clone().addScaledVector(up, 0.15).addScaledVector(direction, Math.random() * 0.5),

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from '../src/game/combat'
-import { TUNE, WIND_SLASH_STAGE } from '../src/core/config'
+import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../src/core/config'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
 }
@@ -29,6 +29,47 @@ test('guard has a 210 ms window and cannot be refreshed by mashing', () => {
   tick(s, 61)
   s.tick(0, 0, false, true)
   assert.equal(s.guardLeft, 0.21)
+})
+test('a cue can queue guard before its 210 ms active span', () => {
+  const s = new Sword()
+  s.tick(0, 0, false, true, { guardDelay: 0.06 })
+  assert.equal(s.guardLeft, 0)
+  s.tick(0.06, 0.06, false, false)
+  assert.equal(s.guardLeft, 0.21)
+  s.tick(0.21, 0.21, false, false)
+  assert.equal(s.guardLeft, 0)
+})
+test('iai flows into the regular sequence and the 240 ms grace resumes a finished cut', () => {
+  const s = new Sword()
+  s.tick(0, 0, true, false, { sheathed: true })
+  assert.equal(s.stage, IAI_STAGE)
+  s.tick(0.1, 0.135, true, false)
+  assert.equal(s.buffer, 0.2)
+  s.tick(0.05, 0.075, false, false)
+  assert.equal(s.stage, 0)
+  s.tick(0.34, 0.34, false, false)
+  assert.equal(s.comboGrace, 0.24)
+  s.tick(0.23, 0.23, true, false)
+  assert.equal(s.stage, 1)
+  s.tick(0.1, 0.17, true, false)
+  s.tick(0.06, 0.06, false, false)
+  assert.equal(s.stage, 2)
+})
+test('wind step can cancel a cut and the latter half of hurt stun', () => {
+  const s = new Sword()
+  for (const stage of [IAI_STAGE, 0, 1, 2]) {
+    s.cut(stage)
+    s.time = 0.44 * s.spec.duration
+    assert.equal(s.canStep, false)
+    s.time = 0.55 * s.spec.duration
+    assert.equal(s.canStep, true)
+    s.windStep()
+    assert.equal(s.stage, -1)
+  }
+  s.hit()
+  assert.equal(s.canStep, false)
+  s.tick(0.08, 0, false, false)
+  assert.equal(s.canStep, true)
 })
 test('counter consumes its opening, even during a frozen actor frame', () => {
   const s = new Sword()

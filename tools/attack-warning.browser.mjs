@@ -65,16 +65,22 @@ try {
   const practice = page.getByRole('button', { name: /防反试炼/ })
   await practice.waitFor()
   await page.evaluate(async () => {
-    const [{ Run }, { Film }, { WIND_SLASH_STAGE }] = await Promise.all([
+    const [{ Run }, { Film }, { WIND_SLASH_STAGE }, { Sound }] = await Promise.all([
       import('/src/game/run.ts'),
       import('/src/render/film.ts'),
       import('/src/core/config.ts'),
+      import('/src/game/audio.ts'),
     ])
     const tick = Run.prototype.tick
     const render = Film.prototype.render
     const check = window.warningCheck = {
       next: 'charge', hold: '', chargeAt: null, flashAt: null, frame: null,
-      renderNext: false, anchorError: {},
+      renderNext: false, anchorError: {}, cues: 0,
+    }
+    const cue = Sound.prototype.cue
+    Sound.prototype.cue = function (...args) {
+      check.cues++
+      cue.apply(this, args)
     }
     // Only draw the measured frames. The trial still advances through its own simulation and inputs.
     Film.prototype.render = function (...args) {
@@ -100,7 +106,7 @@ try {
       check.hold = stage
       check.next = next
       check.frame = null
-      check.renderNext = stage !== 'press'
+      check.renderNext = true
       check.marker = marker
       if (marker && tip) {
         check.anchorError[stage] = marker.position.distanceTo(tip)
@@ -119,9 +125,9 @@ try {
           hold('charge', 'flash', marker, enemy.rig.tip)
       } else if (check.next === 'flash' && enemy?.flash && marker?.visible) {
         check.flashAt = this.elapsed
-        hold('flash', 'press', marker, enemy.rig.tip)
-      } else if (check.next === 'press' && this.elapsed >= check.flashAt + 0.075) {
-        hold('press', 'parry')
+        check.flashTexture = marker.material.map.name
+        check.cuesAtFlash = check.cues
+        hold('flash', 'parry', marker, enemy.rig.tip)
       } else if (check.next === 'parry') {
         if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
         if (this.parries > 0) {
@@ -162,31 +168,31 @@ try {
   const chargePixels = await capture('charge')
   await resume()
   const flashPixels = await capture('flash')
-  await resume()
-  await waitForStage('press')
   await page.keyboard.press('q')
   await resume()
   await waitForStage('parry')
   await page.getByText('精准防反', { exact: true }).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
-    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError }
+    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
   assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
   assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
   assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
   const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
-  const inputToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
+  const activeGuardToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
   assert.equal(details.guardWindow, 0.21)
-  assert.ok(flashToParryMs >= 250 && flashToParryMs <= 290, 'Unexpected flash-to-contact time: ' + flashToParryMs)
-  assert.ok(inputToParryMs > 150 && inputToParryMs < 210, 'The parry must exercise the extended interval: ' + inputToParryMs)
+  assert.equal(details.flashTexture, 'White parry cross')
+  assert.equal(details.cuesAtFlash, 1)
+  assert.ok(flashToParryMs >= 220 && flashToParryMs <= 250, 'Unexpected flash-to-contact time: ' + flashToParryMs)
+  assert.ok(activeGuardToParryMs > 150 && activeGuardToParryMs < 210, 'Unexpected timing inside the active parry interval: ' + activeGuardToParryMs)
   assert.ok(details.parryFilm > 0.8, 'The first parry frame must already carry the monochrome grade')
   assert.equal(details.hp, 100)
   assert.equal(details.cueDismissed, true)
   console.log(JSON.stringify({
-    leadMs, flashToParryMs, inputToParryMs, guardWindowMs: details.guardWindow * 1000,
+    leadMs, flashToParryMs, activeGuardToParryMs, guardWindowMs: details.guardWindow * 1000,
     chargePixels, flashPixels, hp: details.hp, cueDismissed: details.cueDismissed,
     anchorError: details.anchorError,
   }))
@@ -216,7 +222,7 @@ try {
     const report = (await response).request().postDataJSON()
     assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
     console.log('Browser ' + mode + ' checks passed: ' + report.passed + '/' + report.total)
-    for (const check of report.cases.filter((item) => /扣合|收刀/.test(item.name)))
+    for (const check of report.cases.filter((item) => /扣合|收刀|白闪首拍|极限闪避|夹击/.test(item.name)))
       console.log(JSON.stringify(check))
   }
 } finally {
