@@ -133,15 +133,15 @@ export async function mechanics(g: Run) {
     pressE()
     tick(110)
     const executed = g.events.some((event) => event.name === 'execute' && event.id === enemy.id)
-    const severed = g.events.some((event) => event.name === 'sever' && event.id === enemy.id)
+    const released = enemy.released
     const hits = g.events.filter((event) => event.name === 'hit' && event.id === enemy.id).length
     const activations = g.events.filter((event) => event.name === 'wind-slash').length
     record(
       '斜斩命中与斩杀边界 ' + kind + ' ' + Math.round(fraction * 100) + '%',
       heldDidNothing && started && hits === 1 && activations === 1 &&
-        executed === shouldExecute && (!shouldExecute || (enemy.hp === 0 && severed)) &&
+        executed === shouldExecute && (!shouldExecute || (enemy.hp === 0 && released)) &&
         rear.hp === 200 && far.hp === 200,
-      { hp: enemy.hp, executed, severed, hits, activations, heldDidNothing, started, rear: rear.hp, far: far.hp },
+      { hp: enemy.hp, executed, released, hits, activations, heldDidNothing, started, rear: rear.hp, far: far.hp },
     )
   }
   begin()
@@ -159,8 +159,8 @@ export async function mechanics(g: Run) {
   for (const firstPerson of [false, true]) {
     begin()
     g.input.firstPerson = firstPerson
-    const center = place(0, -0.65, 52)
-    const wing = place(-4, 2, 52)
+    const center = place(0, -0.65)
+    const wing = place(-2.45, 1.25)
     const flank = place(5.1, 4.1, 52)
     const beyond = place(0, -2, 52)
     g.sword.parry()
@@ -169,22 +169,23 @@ export async function mechanics(g: Run) {
     tick(110)
     record(
       '斜斩扇面远端与侧沿扣血 ' + (firstPerson ? '第一人称' : '第三人称'),
-      center.hp === 20 && wing.hp === 20 && flank.hp === 52 && beyond.hp === 52 &&
-        g.hits === 2 && g.windSlashDamage === 64,
+      center.hp === 147 && wing.hp === 147 && flank.hp === 52 && beyond.hp === 52 &&
+        g.hits === 2 && g.windSlashDamage === 106,
       { center: center.hp, wing: wing.hp, flank: flank.hp, beyond: beyond.hp, damage: g.windSlashDamage },
     )
   }
   begin()
   pressE()
   tick(1)
-  const idle = g.sword.stage < 0
+  const active = g.sword.stage === WIND_SLASH_STAGE && g.wind.energy === 0
+  tick(72)
   g.sword.parry()
   g.slow = TUNE.combat.filmSlowThreshold
   pressE()
   tick(1)
-  record('褪色结束或未弹反时按 E 不出刀',
-    idle && g.sword.canCounter && g.sword.stage < 0,
-    { idle, canCounter: g.sword.canCounter, stage: g.sword.stage },
+  record('主动斜斩消耗一格，褪色结束后冷却中的 E 无法瞬发',
+    active && g.sword.canCounter && g.sword.stage < 0,
+    { active, canCounter: g.sword.canCounter, stage: g.sword.stage },
   )
   begin()
   const behind = place(0, 7.2)

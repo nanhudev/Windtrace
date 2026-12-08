@@ -89,6 +89,7 @@ export async function boot(sound: Sound) {
     else if (lensChanged) titleCam.updateProjectionMatrix()
   }
   titleView(0)
+  film.warmEffects(scene, titleCam, effects.wind.group)
   game.flow.subscribe((state, previous) => {
     wake()
     if (state.mode !== previous.mode) budget.reset()
@@ -140,7 +141,7 @@ export async function boot(sound: Sound) {
   if (inspectTraveler) return
   let running = false
   let frameTime = 0
-  const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3 }
+  const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
   const frame = (stamp: number) => {
     if (!qa && game.mode === 'title' && stamp - prev < 15) return
@@ -257,6 +258,7 @@ export async function boot(sound: Sound) {
       cameraOptions.target = game.lock.target?.rig.root.position ?? game.cameraTarget
       cameraOptions.locked = !!game.lock.target
       cameraOptions.targetHeight = game.lock.target ? game.lock.target.spec.h * 0.66 : 1.3
+      cameraOptions.windCharge = game.windCharge
       camera.update(
         dt,
         position,
@@ -336,8 +338,9 @@ export async function boot(sound: Sound) {
         game.mode === 'title' || game.mode === 'opening' ? 0 :
           game.film * (session.settings.reducedFlash ? .55 : 1),
         game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
-        gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
         game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
+        game.windChargeCenter,
+        game.mode === 'play' && !session.settings.reducedFlash ? game.windCharge : 0,
       )
     } finally {
       horizon.restore()

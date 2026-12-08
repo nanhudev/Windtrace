@@ -1,18 +1,18 @@
 import type { JourneyResult, summarizeJourney } from '../flow/persistence'
 import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
-import { styles, techniques } from '../game/techniques'
+import { maxTechniqueRank, styles, techniques } from '../game/techniques'
+import { windArts } from '../game/wind-arts'
 import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/settings'
 
 
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
-const techniqueGlyph = '<svg viewBox="0 0 72 72" aria-hidden="true" fill="none"><path d="M10 61C30 59 50 39 60 10c-4 20-12 36-23 45 7-2 18-10 24-17-5 13-17 25-39 26" stroke="currentColor" stroke-width="1.35"/><path d="M28 30v15m-7-7h15M52 19v10m-5-5h10M18 51l4-4" stroke="currentColor" opacity=".63"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
   ['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'],
-  ['Q / 右键', '防反'], ['E', '武技 / 领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停'],
+  ['Q / 右键', '防反'], ['E / F / C / X', '风息剑技'], ['Tab', '领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停'],
 ].map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join('')
 export const settingsTabs = {
   video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'autoResolution', 'vignette', 'showFps', 'reducedFlash'] },
@@ -22,7 +22,6 @@ export const settingsTabs = {
 } as const satisfies Record<string, { label: string; keys: readonly (keyof Settings)[] }>
 export type SettingsTab = keyof typeof settingsTabs
 export type MenuOverlay = 'clear-save' | 'techniques' | undefined
-export const windSlashHelp = '精准防反后，在褪色期间按 E 使出大斜斩。'
 
 const action = (id: string, label: string) =>
   `<button class="action" data-action="${id}">${label} ${arrow}</button>`
@@ -55,7 +54,7 @@ function quickReference(guard: Settings['guardBinding']) {
     ['防反反击', parry + ' → 左键', '敌刃转白时轻点，精准防反后追击。'],
     ['弹反大斜斩', 'E', '精准防反后趁褪色出刀。'],
     ['风步', 'Shift', '配合方向键突进，无方向时后撤。猩红危技也可跳过。'],
-    ['锁定', 'Tab / 中键', '滚轮或轻甩鼠标切换目标。'],
+    ['锁定', 'Tab / 中键', '有待选秘技时 Tab 优先打开领悟。锁定后可滚轮或轻甩鼠标切换目标。'],
     ['风息调息', 'H / 4', '原地吐纳 0.6 秒，恢复 40 点生命。'],
     ['破防绝杀', '左键 / E', '架势打满时追击胸前金红菱形。'],
     ['领悟秘技', 'E → 1 / 2 / 3', '有待领悟次数时择一，被动秘技随招式触发。'],
@@ -141,17 +140,18 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   if (state.mode === 'insight') {
     const cards = g.insightChoices.map((id, index) => {
       const card = techniques[id]
+      const rank = g.growth.rank(id) + 1
       return `
         <button class="insight-card" data-action="learn" data-technique="${id}" data-style="${card.style}">
           <span class="insight-card-mark" aria-hidden="true">${card.mark}</span>
-          <span class="insight-card-style">${styles[card.style].name}</span>
+          <span class="insight-card-style">${styles[card.style].name} · ${rank}/${maxTechniqueRank(id)} 层</span>
           <strong>${card.name}</strong>
           <span class="insight-card-detail">${card.description}</span>
           <kbd>${index + 1}</kbd>
         </button>`
     }).join('')
     return box(`
-      <h2 id="panel-heading">领悟秘技</h2>
+      <h2 id="panel-heading">风息领悟</h2>
       <p class="caption">从三式中择一 · 待领悟 ${g.growth.pending} 次</p>
       <div class="insight-cards">${cards}</div>
       <div class="insight-actions">${ghost('defer-insight', '稍后领悟')}</div>
@@ -163,26 +163,28 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <p class="settings-status" role="status"></p>
     <div class="menu-actions">${backAction('dismiss-overlay', '返回设置')}${ghost('confirm-clear', '确认清空')}</div>
   `, 'confirmation')
-  const hasTechniques = g.learnedWindSlash || g.growth.learned.size > 0
-  if (overlay === 'techniques' && state.mode === 'pause' && hasTechniques) {
+  if (overlay === 'techniques' && state.mode === 'pause') {
+    const arts = g.windHud.skills.map((skill) => `
+      <li class="learned-technique" data-locked="${!skill.unlocked}">
+        <kbd>${skill.keyLabel}</kbd>
+        <div><strong>${skill.name}</strong><small>${skill.costPips} 格 · ${skill.cooldownMax.toFixed(1)} 秒冷却${skill.unlocked ? '' : ' · Lv.' + skill.unlockLevel + ' 解锁'}</small>
+          <p>${windArts[skill.id].detail}</p></div>
+      </li>`).join('')
     const cards = [...g.growth.learned].map((id) => {
       const card = techniques[id]
       return `
         <li class="learned-technique" data-style="${card.style}">
           <span class="technique-mark" aria-hidden="true">${card.mark}</span>
-          <div><strong>${card.name}</strong><small>${styles[card.style].name}</small><p>${card.description}</p></div>
+          <div><strong>${card.name}</strong><small>${styles[card.style].name} · ${g.growth.rank(id)} 层</small><p>${card.description}</p></div>
         </li>`
     }).join('')
     return box(`
-      <h2 id="panel-heading">已习秘技</h2>
-      ${g.learnedWindSlash ? `
-        <button class="technique-card" data-action="inspect-technique" aria-expanded="false" aria-controls="technique-note">
-          ${techniqueGlyph}<span><b>大斜斩</b><small>已领悟</small></span><span class="technique-mark" aria-hidden="true">斩</span>
-        </button>
-        <p class="caption" id="technique-note" hidden>${windSlashHelp}</p>` : ''}
+      <h2 id="panel-heading">风息剑技</h2>
+      <p class="caption">轻击 +8 · 末段 +14 · 完美风步 +28 · 精准防反 +35 · 击杀 +20。脱战恢复至 34。</p>
+      <ul class="learned-deck">${arts}</ul>
       ${cards ? `<ul class="learned-deck">${cards}</ul>` : ''}
       <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
-    `)
+    `, 'arsenal-panel')
   }
   if (state.panel === 'settings') return preferences(session, tab)
   if (state.panel === 'replace') return box(`
@@ -200,7 +202,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     return box(`
       <h2 id="panel-heading">风声暂歇</h2>
       <div class="stack">${action('resume', '继续挑战')}${ghost('settings', '设置')}
-      ${hasTechniques ? ghost('techniques', '已习秘技') : ''}${ghost('title', '回到标题')}</div>
+      ${ghost('techniques', '风息剑技')}${ghost('title', '回到标题')}</div>
       ${saveStatus}`)
   }
   const won = state.mode === 'won'

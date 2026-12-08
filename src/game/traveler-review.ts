@@ -25,7 +25,7 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     for(const enemy of g.enemies)enemy.rig.batch?.sync()
     g.effects.present()
     g.effects.signals.present(g.enemies, active, g.lock.target, p, g.physics.facing, false)
-    ui.update(1/60,active);film.render(world.scene,active,g.elapsed,g.film,g.pulse,false,g.dodgeSlow / .4)
+    ui.update(1/60,active);film.render(world.scene,active,g.elapsed,g.film,g.pulse,g.dodgeSlow / .4,g.windChargeCenter,g.windCharge)
 
   }
   Object.assign(window,{travelerReview:{g,step,render,film}})

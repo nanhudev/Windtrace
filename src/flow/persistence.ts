@@ -2,6 +2,7 @@ import { TUNE, deltaAngle } from '../core/config'
 import { bossId, camps, closestCamp, fixedPosts, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
 import { duelRules, type BreathSave } from '../game/duel'
 import { isTechnique, type Technique } from '../game/techniques'
+import { decodeWind, type WindSave } from '../game/wind-arts'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
 
@@ -30,6 +31,7 @@ export type JourneySave = {
   defeated: number[]
   techniques?: Technique[]
   breath?: BreathSave
+  wind?: WindSave
 
   foes: number[]
   completed: boolean
@@ -104,11 +106,13 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     ? { charges: savedBreath.charges, wind: savedBreath.wind, kills: savedBreath.kills, parries: savedBreath.parries } : undefined
   const growth = new Growth()
   growth.restore(totalXp, Array.isArray(s.techniques) ? s.techniques.filter(isTechnique) : [])
+  const wind = decodeWind(s.wind)
   return {
     seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
-    ...(Array.isArray(s.techniques) ? { techniques: [...growth.learned] } : {}),
+    ...(Array.isArray(s.techniques) ? { techniques: [...growth.selections] } : {}),
+    ...(wind ? { wind } : {}),
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
     ...(breath ? { breath } : {}),
 

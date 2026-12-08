@@ -79,14 +79,8 @@ export class Interface {
           break
         case 'techniques':
           this.overlay = 'techniques'
-          this.render('[data-action="inspect-technique"], [data-action="dismiss-overlay"]')
+          this.render('[data-action="dismiss-overlay"]')
           break
-        case 'inspect-technique': {
-          const open = button.getAttribute('aria-expanded') !== 'true'
-          button.setAttribute('aria-expanded', String(open))
-          this.host.querySelector<HTMLElement>('#technique-note')!.hidden = !open
-          break
-        }
         case 'dismiss-overlay':
           this.dismissOverlay()
           break

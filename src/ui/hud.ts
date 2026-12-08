@@ -163,18 +163,18 @@ export class HUD {
     this.bindings = previousView !== this.eyeView ? 2.2 : Math.max(0, this.bindings - dt)
     this.prompt.textContent = 'Tab / 中键  锁定    V  ' + (this.eyeView ? '第三人称' : '第一人称') + '    Esc  暂停'
     this.prompt.style.opacity = clamp01(this.bindings / .55).toFixed(2)
-    this.weapons.update(g)
+    this.weapons.update(g, dt)
     this.parryClock.hidden = !g.sword.canCounter
     if (g.sword.canCounter) setRing(this.parryRing, g.sword.counterLeft / TUNE.combat.counterGrace, true)
     const message = g.practice && g.trial.wait > 0 ? '<strong>通过</strong><span>进入下一阶</span>' :
       g.practice && g.trial.finished ? '<strong>剑意试炼完成</strong>' :
-      g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 / E · 追击</span>' :
-      g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · 反击</span>' +
-      (g.canWindSlash ? '<span>E · 大斜斩</span>' : '') :
+      g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · ' + (g.finishTarget && !g.practice ? '绝杀' : '反击') + '</span>' +
+      (g.canWindSlash ? '<span>E · 零耗大斜斩</span>' : '') :
+      g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 · 追击</span>' :
       g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
         (g.windSlashExecuted ? '斩杀' : '斜斩命中') + '</strong><span>−' +
         Math.round(g.windSlashDamage) + ' HP</span>' :
-          g.dodgeNotice > 0 ? '<strong>极限闪避</strong>' :
+          g.dodgeNotice > 0 ? '<strong>极限闪避</strong>' + (g.windDodgeBonus ? '<span>风息 +28</span>' : '') :
           g.guardFeedback && g.guardFeedbackTime > 0 ? '<strong class="guard-text">' + guardHints[g.guardFeedback] + '</strong>' :
           g.practice ? g.trial.lesson.help :
           g.openingPhase === 'followup' && g.elapsed < 10 ? '防反后按左键反击，或按 E 大斜斩' :
@@ -192,7 +192,7 @@ export class HUD {
     const pending = g.growth.pending
     this.pending.hidden = g.practice || pending === 0
     if (!this.pending.hidden) {
-      const message = (g.canChooseTechnique ? 'E 领悟' : '待领悟') + ' ' + pending + ' 次'
+      const message = (g.canChooseTechnique ? 'Tab 领悟' : '待领悟') + ' ' + pending + ' 次'
       if (this.pending.textContent !== message) this.pending.textContent = message
     }
     this.trial.hidden = !g.practice

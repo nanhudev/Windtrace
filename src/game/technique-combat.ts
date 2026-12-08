@@ -14,30 +14,47 @@ export type TechniqueStroke = {
 }
 
 const wave = techniqueTune.wave
+type ArcShape = Readonly<{
+  range: number; speed: number; width: number; height: number; bend?: number; spread?: number
+}>
+
 export class GroundArc {
   distance = 0
   previous = Array.from({ length: wave.segments + 1 }, () => new Vector3())
   front = Array.from({ length: wave.segments + 1 }, () => new Vector3())
   readonly hits = new Set<number>()
-  private forward: Vector3
-  private right: Vector3
+  private forward = new Vector3()
+  private right = new Vector3()
+  private sweep = { a0: new Vector3(), b0: new Vector3(), a1: new Vector3(), b1: new Vector3() }
+  readonly origin = new Vector3()
+  facing = 0
 
   constructor(
-    private origin: Vector3,
+    origin: Vector3,
     facing: number,
-    readonly stroke: TechniqueStroke,
+    public stroke: TechniqueStroke,
     private ground = height,
+    private shape: ArcShape = wave,
   ) {
-    this.forward = new Vector3(Math.sin(facing), 0, Math.cos(facing))
-    this.right = new Vector3(Math.cos(facing), 0, -Math.sin(facing))
+    this.restart(origin, facing, shape)
+  }
+
+  restart(origin: Vector3, facing: number, shape: ArcShape) {
+    this.origin.copy(origin)
+    this.facing = facing
+    this.shape = shape
+    this.distance = 0
+    this.hits.clear()
+    this.forward.set(Math.sin(facing), 0, Math.cos(facing))
+    this.right.set(Math.cos(facing), 0, -Math.sin(facing))
     this.sample(this.previous)
     this.sample(this.front)
   }
 
-  get ended() { return this.distance >= wave.range }
+  get ended() { return this.distance >= this.shape.range }
 
   advance(dt: number) {
-    this.distance = Math.min(wave.range, this.distance + wave.speed * dt)
+    this.distance = Math.min(this.shape.range, this.distance + this.shape.speed * dt)
     const scratch = this.previous
     this.previous = this.front
     this.front = scratch
@@ -45,25 +62,33 @@ export class GroundArc {
   }
 
   private sample(points: Vector3[]) {
-    points.forEach((point, index) => {
+    const shape = this.shape
+    const width = shape.width * (1 - (shape.spread ?? 0) * (1 - this.distance / shape.range))
+    for (let index = 0; index < points.length; index++) {
+      const point = points[index]
       const side = index * 2 / wave.segments - 1
-      const along = Math.max(0, this.distance - 1.35 * side * side)
+      const along = Math.max(0, this.distance - (shape.bend ?? 1.35) * side * side)
       point.copy(this.origin)
         .addScaledVector(this.forward, along)
-        .addScaledVector(this.right, side * wave.width / 2)
-      point.y = this.ground(point.x, point.z) + wave.height
-    })
+        .addScaledVector(this.right, side * width / 2)
+      point.y = this.ground(point.x, point.z) + shape.height
+    }
   }
 
   contact(foot: Vector3, radius: number, bodyHeight: number, point: Vector3): Sweep | undefined {
     const middle = this.front[wave.segments / 2]
-    if (Math.hypot(middle.x - foot.x, middle.z - foot.z) > wave.width / 2 + radius + 1.2)
+    if (Math.hypot(middle.x - foot.x, middle.z - foot.z) > this.shape.width / 2 + radius + 1.5)
       return
     for (let j = 0; j < wave.segments; j++) {
       const a0 = this.previous[j], b0 = this.previous[j + 1]
       const a1 = this.front[j], b1 = this.front[j + 1]
-      if (swordContact(a0, b0, a1, b1, foot, radius, bodyHeight, 0.16, point))
-        return { a0, b0, a1, b1 }
+      if (swordContact(a0, b0, a1, b1, foot, radius, bodyHeight, 0.16, point)) {
+        this.sweep.a0 = a0
+        this.sweep.b0 = b0
+        this.sweep.a1 = a1
+        this.sweep.b1 = b1
+        return this.sweep
+      }
     }
   }
 }

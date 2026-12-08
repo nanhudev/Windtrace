@@ -67,6 +67,9 @@ export class Enemy {
   feint = 0
   shot = false
   deathImpact = false
+  windDefeat = false
+  windSlow = 0
+  private liftTime = 0
   attack: EnemyAttack
   attackIndex = 0
   attackLive = false
@@ -171,6 +174,7 @@ export class Enemy {
     this.enter('returning', 1)
     this.landed = true
     this.attackLive = false
+    this.liftTime = this.windSlow = 0
   }
   enter(s: State, duration: number) {
     if (this.state === 'broken' && s !== 'broken') {
@@ -268,6 +272,16 @@ export class Enemy {
       return attacks.duelist[cycle === 1 ? 4 : cycle === 3 ? 5 : 1]
     }
     return pickAttack(this.kind, this.serial, distance, behind, this.second)
+  }
+
+
+  liftByWind() {
+    if (this.spec.rank !== 'normal' || this.state === 'dead') return
+    this.liftTime = .57
+    this.air = 0
+    this.landed = true
+    this.attackLive = false
+    this.enter('stagger', this.liftTime)
   }
   private pose(dt: number, physics?: Physics, turn = 0, travelled = 0) {
     poseHit.copy(this.hitDirection).applyAxisAngle(up, -this.face)
@@ -383,6 +397,8 @@ export class Enemy {
       return
     }
     if (dt <= 0) return
+    const wasLifted = this.liftTime > 0
+    this.liftTime = Math.max(0, this.liftTime - dt)
     const dx = player.x - this.pos.x, dz = player.z - this.pos.z
     const distance = Math.max(0.001, Math.hypot(dx, dz))
     if (!this.alert) {
@@ -427,7 +443,7 @@ export class Enemy {
         const vx = center.x - this.pos.x, vz = center.z - this.pos.z, length = Math.hypot(vx, vz)
         const stay = order.primary ? ranged ? (clear ? 6.2 : 2.4) : this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
         if (length > stay + 0.07) {
-          const speed = Math.min((length - stay) * 4, this.spec.speed * (order.primary ? 1 : 0.72))
+          const speed = Math.min((length - stay) * 4, this.spec.speed * (order.primary ? 1 : 0.72)) * (1 - this.windSlow)
           this.steer(vx * speed / length, vz * speed / length, dt, physics, others)
         } else if (order.primary && distance < stay * 0.67) {
           this.steer(-dx / distance * this.spec.speed, -dz / distance * this.spec.speed, dt, physics, others)
@@ -449,7 +465,7 @@ export class Enemy {
       if (this.timer >= this.duration) this.enter('swing', b.swing)
     } else if (this.state === 'swing') {
       const b = this.beat
-      const drive = Math.sin(PI * Math.min(1, this.phase * 1.56)) * b.drive
+      const drive = Math.sin(PI * Math.min(1, this.phase * 1.56)) * b.drive * (1 - this.windSlow)
       const close = distance >= (this.kind === 'beast' ? 1.23 : this.spec.r + .36)
       if (close && this.phase < 0.64)
         this.steer(Math.sin(this.face) * drive, Math.cos(this.face) * drive, dt, physics, others)
@@ -479,6 +495,7 @@ export class Enemy {
       this.steer(this.knock.x, this.knock.z, dt, physics, others)
       this.knock.multiplyScalar(Math.exp(-10 * dt))
     }
+    if (wasLifted) this.pos.y = height(this.pos.x, this.pos.z) + Math.sin(PI * this.liftTime / .57) * .79
     const travelled = this.pos.distanceTo(this.previous)
     this.speed = damp(this.speed, travelled / dt, 14, dt)
     this.walked += travelled

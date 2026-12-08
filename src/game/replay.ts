@@ -405,14 +405,15 @@ export function afterFrame(
     }
     return
   }
-  if (mode === 'techniques') {
+  if (mode === 'techniques' || mode === 'wind-arts') {
     if (clock > 1) {
       done = true
-      void import('./technique-fixtures')
-        .then((m) => m.techniqueChecks(g, f))
-        .catch((error) => report('V03-techniques', {
+      const verify = mode === 'techniques'
+        ? import('./technique-fixtures').then(m => m.techniqueChecks(g, f))
+        : import('./wind-art-fixtures').then(m => m.windArtChecks(g, f))
+      void verify.catch((error) => report('V03-' + mode, {
           passed: 0, total: 1, cases: [{ pass: false, error: String(error) }],
-        }))
+      }))
     }
     return
   }

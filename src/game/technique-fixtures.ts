@@ -61,6 +61,7 @@ export async function techniqueChecks(g: Run, film: Film) {
     g.hp === 82 && pushed.state === 'stagger' && shown('technique-ring'),
     { xp: g.lastXP, level: g.growth.level, pending: g.growth.pending, hp: g.hp, nearby: pushed.state })
   tick(90)
+  if (g.mode === 'insight') press('Escape')
   g.sword.parry()
   g.slow = TUNE.combat.slowDuration
   press('KeyE')
@@ -88,7 +89,7 @@ export async function techniqueChecks(g: Run, film: Film) {
     tick(121)
   }
   check('Iai pierces active armor and two hits charge a double-damage posture break',
-    iai[0].damage === 40 && iai[1].damage === 40 && iai[2].damage === 81 &&
+    iai[0].damage === 36 && iai[1].damage === 36 && iai[2].damage === 72 &&
     iai[1].intent === 2 && iai[2].intent === 0 && iai.every((cut) => cut.state === 'broken' && cut.aura),
     iai)
 
@@ -174,7 +175,7 @@ export async function techniqueChecks(g: Run, film: Film) {
   tap()
   tick(80, undefined, () => strideTarget.state === 'dead')
   check('movement charges a damaging strike and the follow-up kill heals with Return',
-    charged && strideSpent && strideDamage === 47 && g.hp === 60 &&
+    charged && strideSpent && strideDamage === Math.round(TUNE.combat.attacks[0].damage * techniqueTune.strideDamage) && g.hp === 60 &&
     events('return').filter((event) => event.id === strideTarget.id).length === 1,
     { charged, spent: strideSpent, damage: strideDamage, health: g.hp, heals: events('return') })
 

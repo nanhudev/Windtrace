@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
-import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from '../src/game/combat'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../src/core/config'
+import { Sword, swordContact, windSlashHit } from '../src/game/combat'
+import { IAI_STAGE, TUNE } from '../src/core/config'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
 }
@@ -104,44 +104,6 @@ test('a held guard outlasts its precise window and lowers on release', () => {
   assert.ok(s.guarding)
   s.tick(TUNE.step, TUNE.step, false, false)
   assert.equal(s.guarding, false)
-})
-test('the expanding wind slash hits its forward front within range and height', () => {
-  const from = new V(4, 0, 2)
-  const facing = Math.PI - 0.34
-  const { open, close, range } = TUNE.combat.windSlash
-  const release = windSlashRadius(open)
-  const contact = new V()
-  const hits = (distance: number, bearing: number, y = 0, previous = 0, front: number = range) => {
-    const angle = facing + bearing * Math.PI / 180
-    const foot = new V(from.x + Math.sin(angle) * distance, y, from.z + Math.cos(angle) * distance)
-    return windSlashContact(from, facing, previous, front, foot, 0.38, 1.7, contact)
-  }
-  assert.ok(release < 1)
-  assert.equal(windSlashRadius(close), range)
-  assert.ok(hits(0.28, 57, 0, 0, release))
-  assert.ok(hits(5.9, 64))
-  assert.ok(hits(5.9, -64))
-  assert.ok(!hits(5.9, 80))
-  assert.ok(!hits(1.6, 180))
-  assert.ok(!hits(6.45, 0))
-  assert.ok(!hits(3, 0, 3.8))
-  assert.ok(!hits(5.6, 0, 0, 2, 3))
-  assert.ok(!hits(2, 0, 0, 4, 5))
-})
-test('wind slash spends the parry opening once and can start during hitstop', () => {
-  const s = new Sword()
-  s.tick(TUNE.step, TUNE.step, false, false, { windSlash: true })
-  assert.equal(s.stage, -1)
-  s.parry()
-  s.tick(TUNE.step, 0, true, false, { windSlash: true })
-  assert.equal(s.stage, WIND_SLASH_STAGE)
-  assert.equal(s.time, 0)
-  assert.equal(s.counterLeft, 0)
-  assert.equal(s.buffer, 0)
-  tick(s, 100)
-  s.tick(TUNE.step, TUNE.step, false, false, { windSlash: true })
-  assert.equal(s.stage, -1)
-  assert.equal(s.seq, 1)
 })
 test('execution uses strict pre-hit thresholds and ignores boss health', () => {
   const maxHp = 100

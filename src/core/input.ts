@@ -1,13 +1,14 @@
 import { clamp, TUNE } from './config'
+import { windBindings, type WindArt } from '../game/wind-arts'
 
 export type LookMode = 'pointerLock' | 'drag'
 export type GuardBinding = 'both' | 'mouse' | 'keyboard'
 const attackQueueLimit = 4
 
 const gameKeys = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV', 'KeyE',
-  'ShiftLeft', 'ShiftRight', 'Space', 'Escape',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyH', 'Digit4',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV',
+  'ShiftLeft', 'ShiftRight', 'Space', 'Escape', 'Tab', ...Object.keys(windBindings),
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyH', 'Digit4',
 ])
 
 export class Input {
@@ -22,7 +23,8 @@ export class Input {
   strike = 0
   guard = 0
   sheath = 0
-  windSlash = 0
+  windArt: WindArt | null = null
+  insight = false
   jump = 0
   dodge = 0
   lockToggle = false
@@ -92,9 +94,6 @@ export class Input {
         case 'KeyR':
           this.sheath = 1
           break
-        case 'KeyE':
-          this.windSlash = 1
-          break
         case 'KeyQ':
           if (this.guardBinding !== 'mouse' && !guarding) this.guard = 1
           break
@@ -106,6 +105,7 @@ export class Input {
           if (!shifting) this.dodge = 1
           break
         case 'Tab':
+          this.insight = true
           this.lockToggle = true
           break
         case 'KeyH':
@@ -115,6 +115,8 @@ export class Input {
         case 'Escape':
           this.onPause()
           break
+        default:
+          this.windArt ??= windBindings[e.code] ?? null
       }
     })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
@@ -237,7 +239,9 @@ export class Input {
   }
   clear() {
     this.keys.clear()
-    this.jump = this.strike = this.guard = this.sheath = this.windSlash = this.dodge = 0
+    this.jump = this.strike = this.guard = this.sheath = this.dodge = 0
+    this.windArt = null
+    this.insight = false
     this.lockToggle = this.breathe = false
     this.lockStep = this.flick = 0
     this.mouseButtons = 0

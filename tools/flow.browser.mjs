@@ -203,8 +203,8 @@ try {
   assert.equal(await cards.count(), 3)
   await page.keyboard.press('Escape')
   await cards.first().waitFor({ state: 'detached' })
-  assert.match(await hint.innerText(), /E .*2/)
-  await page.keyboard.press('e')
+  assert.match(await hint.innerText(), /Tab .*2/)
+  await page.keyboard.press('Tab')
   await cards.first().waitFor({ state: 'visible' })
   const first = await cards.first().getAttribute('data-technique')
   await page.keyboard.press('1')
@@ -214,7 +214,6 @@ try {
   await control('continue').click()
   await cards.first().waitFor({ state: 'visible' })
   assert.equal(await cards.count(), 3)
-  assert.equal(await cards.and(page.locator('[data-technique="' + first + '"]')).count(), 0)
   const second = await cards.nth(1).getAttribute('data-technique')
   await cards.nth(1).click()
   await cards.first().waitFor({ state: 'detached' })
@@ -223,7 +222,7 @@ try {
 
   await pause()
   await control('techniques').click()
-  assert.equal(await page.locator('.learned-deck li').count(), 2)
+  assert.equal(await page.locator('.arsenal-panel .learned-deck li').count(), first === second ? 5 : 6)
   await control('dismiss-overlay').click()
 
 

@@ -88,7 +88,7 @@ export class EnemyHealth {
       meter.box.hidden = meter.occluded
       if (meter.occluded) continue
 
-      const breakable = game.learnedWindSlash && fraction < TUNE.combat.windSlash.executeRatio[rank],
+      const breakable = game.canWindSlash && fraction < TUNE.combat.windSlash.executeRatio[rank],
         broken = enemy.state === 'broken',
         scale = clamp(1.18 - distance * 0.026, 0.64, 1)
       meter.box.style.transform =

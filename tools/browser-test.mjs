@@ -3,6 +3,9 @@ import { readFile, stat } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
 
 const { browser, page } = await launch(process.env.CI ? {width:480,height:270}:undefined)
+const errors = []
+page.on('pageerror', error => errors.push(error.message))
+page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 async function scenario(mode, receipt) {
   const start = Date.now(),
     path = 'QA/' + receipt + '.json'
@@ -26,6 +29,7 @@ try {
     ['mechanics', 'V03-combat'],
     ['systems', 'V03-systems'],
     ['techniques', 'V03-techniques'],
+    ['wind-arts', 'V03-wind-arts'],
   ]) {
     const test = await scenario(mode, receipt)
     assert.equal(
@@ -45,6 +49,7 @@ try {
   assert.ok(run.insights[0].time <= 45)
   assert.ok(run.parries > 0 && run.counters > 0 && run.cuts.length > 0)
   assert.ok(run.cuts.every((c) => c.caps > 0 && c.shapes.every((n) => n > 0)))
+  assert.deepEqual(errors, [])
   console.log(
     'Field complete.',
     run.uniqueKills.length,

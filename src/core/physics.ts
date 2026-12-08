@@ -20,6 +20,7 @@ export class Physics {
   private enemyGroundSample = new Vector3()
   private enemyGroundNormal = new Vector3()
   private enemyBall = new RAPIER.Ball(0.3)
+  private terrain: RAPIER.Collider
   private upright = { x: 0, y: 0, z: 0, w: 1 }
   crowd: { pos: Vector3; spec: { r: number; h: number }; state: string }[] = []
   body: RAPIER.RigidBody
@@ -36,7 +37,7 @@ export class Physics {
   constructor() {
     const g = groundGrid()
     this.world.timestep = TUNE.step
-    this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p, g.ix))
+    this.terrain = this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p, g.ix))
     this.body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased(),
     )
@@ -301,5 +302,10 @@ export class Physics {
   }
   blocked(from: Vector3, dir: Vector3, length: number) {
     return this.cast(from, dir, length) < length - 0.02
+  }
+
+  sceneryBlocked(from: Vector3, dir: Vector3, length: number) {
+    const hit = this.world.castRay(new RAPIER.Ray(from, dir), length, true, scenery | solid, undefined, this.terrain)
+    return !!hit && hit.timeOfImpact < length - 0.02
   }
 }
