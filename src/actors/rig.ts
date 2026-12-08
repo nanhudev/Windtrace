@@ -74,7 +74,6 @@ export class Rig {
   carry = new Carry()
   scabbard?: Scabbard
   private ownedMaterials = new Set<T.Material>()
-  private bandages: number[][] = []
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
   get exposed() {
     return (
@@ -97,7 +96,6 @@ export class Rig {
   traveler?: TravelerPose
   readonly poseHistory: PoseHistory
   readonly batch: ActorBatch | TravelerBatch
-  private travelerLook?: Pick<ReturnType<typeof buildTraveler>, 'eyes' | 'eyeGlow'>
   private enemyMotion?: EnemyMotion
   private enemyHit = { value: 0 }
   private enemyStance = { value: 0 }
@@ -139,7 +137,6 @@ export class Rig {
     const clips=avatar?.animations ?? [new T.AnimationClip('Idle', 1, []), new T.AnimationClip('Run', 1, [])]
     const materials = new Map<T.Material, T.Material>()
     this.model=avatar?avatar.scene:buildEnemy(kind as Exclude<Kind,'traveler'>)
-    this.travelerLook=avatar
     this.root.add(this.model)
     if (kind === 'traveler') {
       this.model.getObjectByName('Weapon')!.add(katana.clone(true))
@@ -148,8 +145,6 @@ export class Rig {
     this.model.traverse((o) => {
       this.nodes[o.name] = o
       if (o instanceof T.Mesh) {
-        if (o.name.startsWith('BandageTail') && o.morphTargetInfluences)
-          this.bandages.push(o.morphTargetInfluences)
         const light = o.name === 'ChippedSteel' ? 'steel' : 'surface'
         const finish = (original: T.Material) => {
           if (!(original instanceof T.MeshStandardMaterial)) return original
@@ -262,23 +257,7 @@ export class Rig {
       dt, speed, grounded, vertical, pose, phase, stage, turn, land,
       this.impactPitch.step(0, dt), this.impactRoll.step(0, dt),
     )
-    this.clothTies(speed)
-    const view=this.travelerLook!
-    const blink=(this.clock+.22*Math.sin(this.clock*.72))%4.3
-    view.eyes.scale.y=1-.95*Math.max(0,1-Math.abs(blink-.17)/.075)
-    view.eyeGlow.value=pose==='guard'?.93+Math.abs(this.motion.wrist.value)*.34:
-      pose==='cut'?.76+.30*Math.sin(Math.PI*phase):.68
     this.sampleBlade()
-  }
-  private clothTies(speed: number) {
-    const run = clamp(speed / 9.4, 0, 1)
-    const lag = this.motion.cloth.value
-    for (let i = 0; i < this.bandages.length; i++) {
-      const weights = this.bandages[i]
-      const wind = this.clock * (4.3 + 1.1 * i) + i * 1.7
-      weights[0] = clamp(.23 + .16 * Math.sin(wind) + .35 * run + .51 * lag, 0, .87)
-      weights[1] = clamp(.19 + .15 * Math.sin(1.61 * wind + .8) - .59 * lag, 0, .82)
-    }
   }
   setHitFlash(remaining: number) {
     this.enemyHit.value = clamp(remaining / .08, 0, 1)
@@ -321,6 +300,8 @@ export class Rig {
   private sampleBlade() { this.captureBlade() }
   dispose() {
     this.traveler?.fabric.dispose()
+    const body = this.nodes.TravelerBody
+    if (body instanceof T.SkinnedMesh) body.skeleton.dispose()
     this.batch.dispose()
     for (const material of this.ownedMaterials) material.dispose()
     this.ownedMaterials.clear()

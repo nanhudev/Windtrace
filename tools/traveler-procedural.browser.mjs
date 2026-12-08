@@ -134,10 +134,8 @@ try {
     report.frames[name]=sample
     console.log(name,JSON.stringify(sample))
   }
-  if (!artOnly) {
-    await shot('front','02-title-close')
-    await shot('low','03-hood-low')
-  }
+  await shot('front','02-title-close')
+  if (!artOnly) await shot('low','03-hood-low')
   await shot('rear','04-rear-idle')
   await shot('side','05-saya-idle')
   await page.keyboard.down('w')
@@ -149,6 +147,18 @@ try {
   await shot('rear','07-wind-step')
   await shot('side','07b-wind-step-side')
   await page.keyboard.up('w')
+  await page.evaluate(()=>{travelerReview.g.start(817);travelerReview.step(5)})
+  await page.keyboard.down('w')
+  await page.evaluate(()=>travelerReview.step(50))
+  const beforeTurn=await page.evaluate(()=>travelerReview.g.physics.facing)
+  await page.keyboard.up('w')
+  await page.keyboard.down('a')
+  await page.evaluate(()=>travelerReview.step(34))
+  const afterTurn=await page.evaluate(()=>travelerReview.g.physics.facing)
+  await page.keyboard.up('a')
+  report.turn=Math.abs(Math.atan2(Math.sin(afterTurn-beforeTurn),Math.cos(afterTurn-beforeTurn)))
+  assert.ok(report.turn>.50)
+  await shot('rear','07c-running-turn')
   await page.evaluate(()=>artProof.hurt())
   await shot('side','08-saya-recoil')
   await page.evaluate(()=>{travelerReview.g.start(817);travelerReview.step(7)})
@@ -162,7 +172,8 @@ try {
   await page.keyboard.up('q')
   const step=n=>page.evaluate(n=>travelerReview.step(n),n)
   const reset=()=>page.evaluate(()=>{travelerReview.g.start(817);travelerReview.step(5)})
-  const attack=()=>page.mouse.click(600,380)
+  const view=page.viewportSize()
+  const attack=()=>page.mouse.click(view.width/2,view.height/2)
   const swordState=()=>page.evaluate(()=>{
     const {g}=travelerReview
     return {stage:g.sword.stage,phase:g.sword.phase,move:g.sword.move,carry:g.hero.carry.state,
@@ -210,6 +221,24 @@ try {
   await shot('rear','16-sheathing-rear')
   await step(85)
   assert.equal((await swordState()).carry,'sheathed')
+  await page.evaluate(()=>{travelerReview.g.start(817,true);travelerReview.step(5)})
+  const flash=await page.evaluate(()=>{
+    const {g,step}=travelerReview
+    for(let i=0;i<1440;i++){
+      step(1)
+      if(g.enemies[0]?.flash)return true
+    }
+    return false
+  })
+  assert.ok(flash,'the practice opponent must cue a real attack')
+  await page.keyboard.press('q')
+  report.parry=await page.evaluate(()=>{
+    const {g,step}=travelerReview
+    for(let i=0;i<38&&g.parries===0;i++)step(1)
+    return {count:g.parries,hp:g.hp}
+  })
+  assert.ok(report.parry.count>0)
+  await shot('front','17-parry')
   assert.equal([...requests].filter(x=>/traveler[.]glb/i.test(x)).length,0)
   assert.deepEqual(errors,[])
   assert.ok(report.slope.smallest>=.15,JSON.stringify(report.slope))

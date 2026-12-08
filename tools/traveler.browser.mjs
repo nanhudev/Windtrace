@@ -35,11 +35,12 @@ try{
   await page.keyboard.down('w')
   const approach=await evaluate(async()=>{
     const {g,step}=travelerReview
-    const arm=g.hero.nodes.ArmR.quaternion.clone(),hem=g.hero.nodes.CapeOuter.geometry.attributes.position
-    const {travelerPanels}=await import('/src/actors/traveler-procedural.ts')
-    const [columns,rows]=travelerPanels.cape
-    const width=columns+1
-    const rest=Array.from(hem.array)
+    const arm=g.hero.nodes.ArmR.quaternion.clone(), cape=g.hero.nodes.CapeOuter
+    const hem=cape.geometry.attributes.position, width=cape.userData.gridWidth
+    const clothPoint=g.hero.base.clone()
+    const sample=k=>g.hero.nodes.Cape.worldToLocal(cape.localToWorld(cape.getVertexPosition(k,clothPoint)))
+    g.hero.traveler.fabric.present();cape.updateMatrixWorld(true)
+    const rest=Array.from({length:hem.count},(_,i)=>sample(i).clone())
     let armSwing=0,flight=0,diff=0,pin=0,plantedTicks=0
     const toes=['FootR','FootL'].map(name=>g.hero.nodes[name])
     const previous=toes.map(()=>g.hero.base.clone())
@@ -47,7 +48,13 @@ try{
     for(let i=0;i<139;i++){
       step(1);armSwing=Math.max(armSwing,arm.angleTo(g.hero.nodes.ArmR.quaternion))
       if(i%6===0){g.hero.traveler.fabric.present()
-        for(let k=0;k<hem.count;k++){const o=k*3,d=Math.hypot(hem.getX(k)-rest[o],hem.getY(k)-rest[o+1],hem.getZ(k)-rest[o+2]);if(k<width)pin=Math.max(pin,d);else if(k>(rows-2)*width)diff=Math.max(diff,d)}}
+        cape.updateMatrixWorld(true)
+        for(let k=0;k<hem.count;k++){
+          const d=sample(k).distanceTo(rest[k])
+          if(k<width)pin=Math.max(pin,d)
+          else if(k>=hem.count-width)diff=Math.max(diff,d)
+        }
+      }
       if(g.hero.carry.state!=='sheathed')flight++
       let planted=false
       for(let bit=0;bit<toes.length;bit++){
@@ -62,7 +69,7 @@ try{
   await page.keyboard.up('w')
   check('Run into a live camp with the blade docked and the shoulders free',approach.engaged&&approach.flight===0&&approach.armSwing>.36,approach)
   check('The stride holds at least one world-space foot contact during planting',approach.plantedTicks>=16,approach)
-  check('Pinned collar and independently displaced hem',approach.pin<.003&&approach.diff>.10,approach)
+  check('The bone chain moves the hem independently of the attachment',approach.diff>.10&&approach.diff>approach.pin,approach)
   await frame('back','02-running')
   await page.keyboard.press('Space');await advance(18)
   await frame('back','03-airborne')
@@ -116,12 +123,12 @@ try{
     const {g,step}=travelerReview
     g.start(817);step(2)
     const n=g.hero.nodes
-    const marker=n.CapeOuter.geometry.attributes.position
-    const at=(array,index)=>[array[3*index],array[3*index+1],array[3*index+2]]
-    const {travelerPanels}=await import('/src/actors/traveler-procedural.ts')
-    const [columns,rows]=travelerPanels.cape
-    const hem=(rows-1)*(columns+1)+Math.floor(columns/2)
-    const take=()=>{g.hero.traveler.fabric.present();return at(marker.array,hem)}
+    const cape=n.CapeOuter, width=cape.userData.gridWidth
+    const hem=cape.geometry.attributes.position.count-Math.ceil(width/2)
+    const take=()=>{
+      g.hero.traveler.fabric.present();cape.updateMatrixWorld(true)
+      return n.Cape.worldToLocal(cape.localToWorld(cape.getVertexPosition(hem,g.hero.base.clone()))).toArray()
+    }
     const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]))
     let peak=0,maxRotationStep=0
     const q=n.Chest.quaternion.clone()
