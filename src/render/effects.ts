@@ -28,19 +28,19 @@ export class Effects {
       vertexShader: `
         attribute float contactOpacity;
         varying float opacity;
-        varying vec2 patch;
+        varying vec2 contactUv;
         void main() {
           opacity = contactOpacity;
-          patch = uv * 2.0 - 1.0;
+          contactUv = uv * 2.0 - 1.0;
           gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: `
         uniform vec3 ink;
         varying float opacity;
-        varying vec2 patch;
+        varying vec2 contactUv;
         void main() {
-          float edge = 1.0 - smoothstep(.07, 1.0, dot(patch, patch));
+          float edge = 1.0 - smoothstep(.07, 1.0, dot(contactUv, contactUv));
           gl_FragColor = vec4(ink, edge * edge * opacity);
           #include <colorspace_fragment>
         }
