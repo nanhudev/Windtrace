@@ -259,8 +259,6 @@ export class Effects {
     this.shadows.delete(id)
   }
   warmTextures(renderer: T.WebGLRenderer) {
-    renderer.initTexture(this.warningFlare)
-    renderer.initTexture(this.warningCross)
     renderer.initTexture(this.flare)
     for (const seam of this.cutSeams) renderer.initTexture(seam.sprite.material.map!)
   }
