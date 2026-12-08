@@ -1,169 +1,113 @@
 import {
-  DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter,
-  MeshPhysicalMaterial, RGBAFormat, SRGBColorSpace,
+  Color, DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MeshPhysicalMaterial,
+  RGBAFormat, SRGBColorSpace,
 } from 'three'
 
-const size = 2048
-const tile = 512
-const pad = 12
-type Finish = {
-  column: number; row: number; span?: number; color: [number, number, number]
-  kind: 'wool' | 'linen' | 'hide' | 'metal' | 'lacquer' | 'mask'
-  roughness: number; metal?: number; trim?: boolean
+const stone = new Color(0x28363e), nap = new Color(0x434c55), lining = new Color(0x10171c)
+const boot = new Color(0x212023), red = new Color(0x923c40), silkEdge = new Color(0x542f3b)
+const sample = new Color()
+const unit = (v: number) => Math.max(0, Math.min(1, v))
+const blend = (a: number, b: number, v: number) => {
+  const t = unit((v - a) / (b - a))
+  return t * t * (3 - 2 * t)
 }
+
+export const travelerCloth = new MeshPhysicalMaterial({
+  name: 'Traveler plain cloth', vertexColors: true, roughness: .87,
+  sheen: .32, sheenColor: 0x8b929c, sheenRoughness: .82, specularIntensity: .27,
+})
+
+// Evaluate the edge of the wrapped collar in bind space, so the narrow red
+// band stays crisp through joint bends on the same single surface.
+travelerCloth.onBeforeCompile = shader => {
+  shader.uniforms.collarSilk = { value: red }
+  shader.vertexShader = 'varying vec3 clothRest;\n' + shader.vertexShader
+  shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\nclothRest = position;')
+  shader.fragmentShader = 'varying vec3 clothRest; uniform vec3 collarSilk;\n' + shader.fragmentShader
+  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+    #include <color_fragment>
+    float foldY = clothRest.y + .17 * clothRest.x - .12 * clothRest.z;
+    float collar = smoothstep(1.408, 1.415, foldY) * (1. - smoothstep(1.464, 1.473, foldY));
+    collar *= 1. - smoothstep(.122, .152, abs(clothRest.x));
+    diffuseColor.rgb = mix(diffuseColor.rgb, collarSilk * (0.76 + 0.24 * smoothstep(1.414,1.462,foldY)), collar);
+  `)
+}
+
+export const travelerCape = new MeshPhysicalMaterial({
+  name: 'Traveler mantle', vertexColors: true, side: DoubleSide, roughness: .85,
+  sheen: .32, sheenColor: 0xa4adb4, sheenRoughness: .78, specularIntensity: .29,
+})
+
+export const travelerScarf = new MeshPhysicalMaterial({
+  name: 'Traveler crimson silk', vertexColors: true, side: DoubleSide, roughness: .82,
+  sheen: .38, sheenColor: 0x9c5f67, sheenRoughness: .81, specularIntensity: .28,
+})
+
+export function travelerColors(x: number, y: number, z: number, recess: number) {
+  const drape = .14 + .32 * blend(.85, 1.9, y) + .10 * Math.cos(17 * x - y * 2)
+  sample.copy(stone).lerp(nap, drape).lerp(boot, 1 - blend(.14, .34, y))
+  const lapel = x - (.130 - .36 * (y - 1.04))
+  const front = blend(.045,.115,z) * blend(.77,.96,y) * (1 - blend(1.37,1.47,y))
+  sample.lerp(nap, front * .48 * blend(-.017,.014,lapel) * (1 - blend(.082,.13,lapel)))
+  sample.lerp(lining, front * .32 * (1 - blend(.004,.020,Math.abs(lapel))))
+  sample.lerp(lining, (1 - blend(.006, .050, recess)) * blend(.043, .106, z) * blend(1.48, 1.60, y))
+  return [sample.r, sample.g, sample.b]
+}
+
+export function draperyColors(across: number, down: number, scarf: boolean) {
+  const light = unit(.27 + .10 * Math.cos(across * Math.PI * 4) + down * .17)
+  if (scarf) sample.copy(red).lerp(silkEdge, light)
+  else sample.copy(stone).lerp(nap, light + .19 * blend(.91, 1, down))
+  return [sample.r, sample.g, sample.b]
+}
+
+// The katana still shares one compact atlas across its metal, grip and saya.
 const finishes = {
-  cape: { column:0, row:0, span:2, color:[43,95,90], kind:'wool', roughness:.80, trim:true },
-  hood: { column:2, row:0, color:[39,82,79], kind:'wool', roughness:.82 },
-  mantle: { column:0, row:3, color:[48,93,88], kind:'wool', roughness:.81 },
-  scarf: { column:3, row:0, color:[153,45,43], kind:'linen', roughness:.57 },
-  hide: { column:2, row:1, color:[81,57,43], kind:'hide', roughness:.53 },
-  mask: { column:3, row:1, color:[4,7,9], kind:'mask', roughness:1 },
-  gold: { column:0, row:2, color:[171,121,62], kind:'metal', roughness:.34, metal:.87 },
-  boot: { column:1, row:2, color:[76,53,39], kind:'hide', roughness:.59 },
-  lacquer: { column:2, row:2, color:[25,30,29], kind:'lacquer', roughness:.31, metal:.11 },
-  linen: { column:1, row:3, color:[127,119,99], kind:'linen', roughness:.82 },
-  sole: { column:3, row:3, color:[36,31,27], kind:'hide', roughness:.62 },
-  tunic: { column:3, row:2, color:[43,67,71], kind:'wool', roughness:.85 },
-  lining: { column:2, row:3, color:[51,63,62], kind:'hide', roughness:.63 },
-} satisfies Record<string, Finish>
-export type TravelerFinish = keyof typeof finishes | 'braid'
+  gold: [0xa48a63, .36, .86],
+  lacquer: [0x242328, .33, .12],
+  lining: [0x303137, .63, .11],
+  braid: [0x3c3735, .80, .02],
+} as const
+export type TravelerFinish = keyof typeof finishes
+const tile = 128, atlas = tile * Object.keys(finishes).length, pad = 6
+const names = Object.keys(finishes) as TravelerFinish[]
 
 export function tailorUV(name: TravelerFinish, u: number, v: number) {
-  if (name === 'braid') return tailorUV('lining', u * .68 + .16, v * .60 + .20)
-  const { column, row, span = 1 } = finishes[name] as Finish
-  return [(column * tile + pad + u * (span * tile - 2 * pad - 1) + .5) / size,
-    (row * tile + pad + v * (span * tile - 2 * pad - 1) + .5) / size] as const
+  const interior = tile - pad * 2 - 1
+  return [(names.indexOf(name) * tile + pad + u * interior + .5) / atlas,
+    (pad + v * interior + .5) / tile] as const
 }
 
-const tau = Math.PI * 2
-const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
-const mix = (a:number,b:number,t:number) => a + (b-a)*t
-const byte = (x: number) => Math.round(clamp(x, 0, 255))
-const line = (s:number, thickness:number) => 1-clamp((Math.abs(s)-thickness*.52)/thickness*.70)
-function hash(x: number, y: number) {
-  const n = Math.imul(x ^ 81481, 374761393) + Math.imul(y ^ 13171, 668265263)
-  return ((Math.imul(n ^ (n >>> 13), 1274126177) ^ (n >>> 16)) >>> 0) / 4294967296
-}
-
-function embroidery(u: number, v: number) {
-  const edge = Math.min(u,1-u)
-  const guide = Math.max(line(edge-.013,.0024),line(edge-.019,.0017),line(v-.899,.0025),
-    line(v-.916,.0036),line(v-.979,.0021),line(v-.988,.0022))
-  const scallop=line(v-.949-.012*Math.cos(tau*u*18),.0032)
-  const under=line(v-.945+.013*Math.cos(tau*u*18),.0020)
-  const stitch=line(Math.abs((u*36)%1-.5)+Math.abs(v-.954)/.027-.37,.060)
-  const hem=Math.max(scallop,under,stitch*.75)
-  let feather = 0
-  const x = u - .54, y = v - .31
-  if (Math.abs(x)<.11 && y>-.10 && y<.22) {
-    const stem=line(x-.06*y-.66*y*y,.0027)*clamp((.22-y)/.035)
-    const wing=Math.abs(x-.014)
-    const curve=y-.017-.73*wing-1.5*wing*wing
-    const fronds=Math.max(line(curve,.0030),line(curve-.046,.0028),line(curve-.093,.0024))
-    feather=Math.max(stem,fronds*clamp((.104-wing)/.024)*clamp((wing-.008)/.013))
-      *clamp((y+.097)/.052)
-  }
-  return Math.max(guide,hem,feather)
-}
-
-type Maps = { color: DataTexture; surface: DataTexture; normal: DataTexture }
-let maps: Maps | undefined
-function makeTexture(bytes: Uint8Array, srgb = false) {
-  const result = new DataTexture(bytes, size, size, RGBAFormat)
-  if (srgb) result.colorSpace = SRGBColorSpace
-  result.magFilter = LinearFilter
-  result.minFilter = LinearMipmapLinearFilter
-  result.generateMipmaps = true
-  result.anisotropy = 4
-  result.needsUpdate = true
-  return result
-}
-
-function buildMaps(): Maps {
-  const color = new Uint8Array(size*size*4), surface = new Uint8Array(color.length)
-  const normal = new Uint8Array(color.length)
-  for (const [name, spec] of Object.entries(finishes) as [keyof typeof finishes, Finish][]) {
-    const { column, row, span=1, kind, roughness, metal=0, trim } = spec
-    const width = tile*span, extent=width-2*pad-1
-    const relief = new Float32Array(width*width)
-    const wool=kind==='wool', linen=kind==='linen', cloth=wool||linen
-    const bristle=kind==='hide', gilded=kind==='metal'
-    for(let y=0;y<width;y++) for(let x=0;x<width;x++) {
-      const u=clamp((x-pad)/extent), v=clamp((y-pad)/extent)
-      const ix=Math.round(u*extent), iy=Math.round(v*extent)
-      const broad=.52*Math.sin(u*31+Math.sin(v*17))+.3*Math.sin(v*46-u*20)
-      const grit=hash(ix,iy)-.5, pores=hash(ix>>1,iy>>1)-.5
-      const warp=Math.sin(tau*(ix*.149+iy*.108)), weft=Math.sin(tau*iy*.217)
-      const weave=.67*warp+.33*weft
-      const piping=name==='mantle'?Math.max(line(v-.934,.010),.64*line(v-.872,.004),
-        .76*line(Math.min(u,1-u)-.027,.007))*clamp(.74+.33*Math.sin(u*153)):0
-      const embroideryMask=trim?embroidery(u,v):piping
-      const sand=trim?Math.pow(v,18)*(.53+.3*broad):0
-      const toe=name==='boot'?clamp((.23-Math.min(u,1-u))*3)*clamp((v-.44)*1.5):0
-      const brow=name==='hood'?clamp((.12-v)*7)*(.52+.35*Math.cos(tau*u)):0
-      const silk=name==='scarf'
-      const lacquer=kind==='lacquer'
-      const grain=Math.sin(tau*(iy*.043+ix*.017))
-      const abrasion=gilded?clamp((broad+grit-.18)*1.2):0
-      const carved=gilded?line(Math.sin(tau*u*8+3*v)-Math.cos(tau*v*3),.11)*clamp(.8-1.4*Math.abs(v-.55)):0
-      const stained=name==='linen'?clamp((Math.sin(u*18+v*11)+broad-.86)*.6):0
-      relief[y*width+x]=cloth?weave*(wool?.29:silk?.14:.13)+.055*grit+.79*embroideryMask
-        : bristle?.21*pores+.12*grit+.03*broad : gilded?.072*grit-.31*carved : lacquer?.084*grain+.028*pores : .068*pores+.044*broad
-      const dye = cloth?weave*4.8+broad*7.4:bristle?pores*12+broad*10:grit*2+broad*4+Number(lacquer)*grain*3
-      const i=((row*tile+y)*size+column*tile+x)*4
-      color[i]=byte(mix(spec.color[0]+dye+toe*15+sand*15-stained*31-carved*28,181+warp*8,embroideryMask))
-      color[i+1]=byte(mix(spec.color[1]+dye+toe*13+sand*10-stained*41-carved*25,138+warp*8,embroideryMask))
-      color[i+2]=byte(mix(spec.color[2]+dye+toe*11+sand*5-stained*34-carved*19,68+warp*5,embroideryMask))
-      surface[i]=byte(247-39*brow-11*Math.max(0,-broad)-7*carved)
-      surface[i+1]=byte(255*clamp(roughness+weave*(cloth?.045:.019)+sand*.075-toe*.045+.043*pores+abrasion*.07-embroideryMask*.19))
-      surface[i+2]=byte(255*clamp(metal+embroideryMask*.53))
-      color[i+3]=surface[i+3]=255
-    }
-    const at=(x:number,y:number)=>relief[Math.max(0,Math.min(width-1,y))*width+Math.max(0,Math.min(width-1,x))]
-    for(let y=0;y<width;y++) for(let x=0;x<width;x++) {
-      // Scharr gradients keep the relief isotropic at diagonal stitches.
-      const dx=(3*(at(x-1,y-1)-at(x+1,y-1))+10*(at(x-1,y)-at(x+1,y))+3*(at(x-1,y+1)-at(x+1,y+1)))/16
-      const dy=(3*(at(x-1,y-1)-at(x-1,y+1))+10*(at(x,y-1)-at(x,y+1))+3*(at(x+1,y-1)-at(x+1,y+1)))/16
-      const scale=127/Math.hypot(dx,dy,1)
-      const i=((row*tile+y)*size+column*tile+x)*4
-      normal[i]=byte(128+dx*scale); normal[i+1]=byte(128+dy*scale); normal[i+2]=byte(128+scale); normal[i+3]=255
-    }
-  }
-  return {color:makeTexture(color,true),surface:makeTexture(surface),normal:makeTexture(normal)}
-}
-
-let fabric: MeshPhysicalMaterial | undefined
+let weaponSurface: MeshPhysicalMaterial | undefined
 export function travelerSurface() {
-  if (fabric) return fabric
-  const {color,surface,normal}=maps??=buildMaps()
-  fabric=new MeshPhysicalMaterial({
-    name:'Traveler woven and fitted surfaces', map:color, normalMap:normal, aoMap:surface,
-    roughnessMap:surface, metalnessMap:surface, roughness:1, metalness:1,
-    sheen:.36, sheenColor:0x829d8d, sheenRoughness:.78, specularIntensity:.50,
-    side:DoubleSide,
-  })
-  fabric.customProgramCacheKey=()=> 'traveler-wool'
-  return fabric
-}
-
-export function travelerScarf() {
-  const cloth=travelerSurface().clone()
-  cloth.name='Backlit silk twill'
-  cloth.sheen=.43
-  cloth.sheenRoughness=.57
-  cloth.sheenColor.setHex(0x99503e)
-  cloth.clearcoat=.13
-  cloth.clearcoatRoughness=.47
-  cloth.customProgramCacheKey=()=> 'traveler-silk'
-  cloth.onBeforeCompile=(shader)=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',[
-      '#if NUM_DIR_LIGHTS > 0',
-      'float silkBack = max(0., -dot(normal, directionalLights[0].direction));',
-      'outgoingLight += diffuseColor.rgb * vec3(1.08,.42,.18) * silkBack * .48;',
-      '#endif',
-      '#include <opaque_fragment>',
-    ].join('\n'))
+  if (weaponSurface) return weaponSurface
+  const colors = new Uint8Array(atlas * tile * 4), surface = new Uint8Array(colors.length)
+  for (const [i, name] of names.entries()) {
+    const [hex, roughness, metalness] = finishes[name]
+    for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
+      const index = (y * atlas + i * tile + x) * 4
+      const tone = 1 + .025 * Math.cos(x * Math.PI * 2 / tile) * Math.cos(y * Math.PI / tile)
+      const thread = name === 'braid' ? .034 * Math.sin((x + y) * .85) : 0
+      colors.set([(hex >> 16) * (tone + thread), (hex >> 8 & 255) * (tone + thread),
+        (hex & 255) * (tone + thread), 255], index)
+      surface.set([255, 255 * (roughness + thread), 255 * metalness, 255], index)
+    }
   }
-  return cloth
+  function texture(data: Uint8Array) {
+    const tex = new DataTexture(data, atlas, tile, RGBAFormat)
+    tex.magFilter = LinearFilter
+    tex.minFilter = LinearMipmapLinearFilter
+    tex.generateMipmaps = true
+    tex.needsUpdate = true
+    return tex
+  }
+  const map = texture(colors)
+  map.colorSpace = SRGBColorSpace
+  const orm = texture(surface)
+  weaponSurface = new MeshPhysicalMaterial({
+    name: 'Traveler sword fittings', map, roughnessMap: orm, metalnessMap: orm,
+    roughness: 1, metalness: 1, side: DoubleSide,
+  })
+  return weaponSurface
 }
-
