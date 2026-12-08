@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { canopy } from '../render/daylight'
 import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
+import { weatheredStone } from './stone'
 import { height, roadCenter, towerSite, track, type GroundContact } from './terrain'
 type P = [number, number, number]
 type UV = [number, number]
@@ -76,13 +77,9 @@ export class Sculpt {
     const leaves = surface('meadow-leaf', 0.97)
     leaves.normalScale.set(0.32, 0.32)
     this.mats = {
-      stone: surface('stone', 0.92),
+      stone: weatheredStone(),
       bark,
       leaves,
-      distant: new T.MeshLambertMaterial({
-        vertexColors: true,
-        side: T.DoubleSide,
-      }),
       metal: surface('iron', 0.51, 0.55),
     }
   }
@@ -128,8 +125,7 @@ export class Sculpt {
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, this.mats[k])
       mesh.name = k
-      mesh.castShadow = k !== 'distant'
-      mesh.receiveShadow = k !== 'distant'
+      mesh.castShadow = mesh.receiveShadow = true
       this.scene.add(mesh)
     }
     this.b.clear()
@@ -259,17 +255,16 @@ export class Sculpt {
         }),
       )
     }
+    const radius = Math.max(...all.flat().map(([px, , pz]) => Math.hypot(px - x, pz - z)))
+    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + radius
     for (let j = 0; j < layers.length - 1; j++)
-      for (let i = 0; i < n; i++)
-        this.quad(
-          'stone',
-          all[j][i],
-          all[j][(i + 1) % n],
-          all[j + 1][(i + 1) % n],
-          all[j + 1][i],
-          col,
-          [0.76, 0.93, 0.81, 1.01][j] + 0.13 * this.rand(),
-        )
+      for (let i = 0; i < n; i++) {
+        const shade = [0.76, 0.93, 0.81, 1.01][j] + 0.13 * this.rand()
+        if (outsideSpawn)
+          this.quad('stone', all[j][i], all[j][(i + 1) % n],
+            all[j + 1][(i + 1) % n], all[j + 1][i], col, shade)
+      }
+    if (!outsideSpawn) return
     for (let i = 1; i < n - 1; i++)
       this.tri('stone', all[4][0], all[4][i], all[4][i + 1], col)
     if (s > 0.59) this.physics.cameraHull(all.flat())
@@ -291,9 +286,12 @@ export class Sculpt {
       base.push([px, level - .15, pz])
     }
     const surface: P = [x + .073, y + .095, z - .061]
+    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + Math.hypot(width, length) * .54
     for (let i = 0; i < sides; i++) {
       const n = (i + 1) % sides
-      this.tri('stone', surface, side[i], side[n], color, .87 + this.rand() * .16)
+      const shade = .87 + this.rand() * .16
+      if (!outsideSpawn) continue
+      this.tri('stone', surface, side[i], side[n], color, shade)
       this.quad('stone', base[i], base[n], side[n], side[i], color, .72)
     }
   }
@@ -364,7 +362,7 @@ export class Sculpt {
   }
   tree(x: number, z: number, s: number, ancient = false) {
     canopy(x, z, s)
-    this.contacts.push({ x, z, radius: s * (ancient ? 2.8 : 1.9), strength: 0.94 })
+    this.contacts.push({ x, z, radius: s * (ancient ? 3.4 : 2.05), strength: 0.94 })
     const y = height(x, z),
       p = (a: number, b: number, c: number): P => [
         x + s * a,
@@ -702,7 +700,7 @@ export class Sculpt {
     for (const [j, cx] of [-2.8, 4.62, 12.04, 19.46].entries())
       this.arch(cx, z, base, 3.35, 3.17, 1.46, j === 3)
     for (const x of [-6.5, 0.9, 8.35, 15.75, 23.2])
-      this.contacts.push({ x, z, radius: 2.25, strength: 0.79 })
+      this.contacts.push({ x, z, radius: 2.7, strength: 0.84 })
     for (let j = 0; j < 13; j++) {
       const x = -6.6 + j * 1.86
       if (j === 2 || j === 12) continue
@@ -729,7 +727,7 @@ export class Sculpt {
       [25, -3, 0.73],
     ]) {
       let y = height(x, zz)
-      this.contacts.push({ x, z: zz, radius: s * 1.65, strength: 0.84 })
+      this.contacts.push({ x, z: zz, radius: s * 1.9, strength: 0.88 })
       this.block(x, y - 0.1, zz, 1.27 * s, 0.32 * s, 1.04 * s, 0.12, '#aba78d')
       this.block(
         x,

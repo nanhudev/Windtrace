@@ -4,41 +4,29 @@ import { painterlyGround } from './ground-art'
 import { Meadow } from './meadow'
 import {
   daylight,
-  daylightTime,
   sunDirection,
   sunOffset,
 } from '../render/daylight'
 import { Air } from './air'
+import { cloudShader, cloudUniforms, moveClouds } from './clouds'
+import { distantRidges } from './ridges'
 import { Physics } from '../core/physics'
-import { rng } from '../core/config'
 const skyFrag = `
 varying vec3 dir;
-uniform float time;
 uniform vec3 key;
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3. - 2. * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-    mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
-}
-float cloudShape(vec2 p) {
-  return noise(p) * .52 + noise(p * 2.13 + 1.2) * .265
-    + noise(p * 4.53 + 5.) * .142 + noise(p * 9.3) * .073;
-}
+${cloudShader}
 void main() {
   vec3 d = normalize(dir);
   float h = clamp(d.y, 0., 1.);
   vec3 sky = mix(vec3(.39, .50, .54), vec3(.051, .161, .265), pow(h, .48));
   float facing = max(0., dot(d, key));
   sky += vec3(.43, .215, .075) * pow(facing, 15.);
-  vec2 cloudUV = d.xz / (max(0., d.y) + .105);
-  vec2 p = cloudUV * vec2(1.6, 3.35) + vec2(time * .0027, time * .0013);
-  float field = cloudShape(p * .87) + .07 * sin(p.y * 4.);
-  float cloud = smoothstep(.55, .69, field) * smoothstep(.014, .12, h);
-  vec3 vapor = mix(vec3(.48, .52, .54), vec3(1.01, .94, .81), smoothstep(.51, .70, field));
+  float cloudHeight = 47.;
+  vec2 cloudPoint = cameraPosition.xz + d.xz * (cloudHeight - cameraPosition.y) / max(d.y,.10);
+  float field = cloudCover(cloudPoint - cloudHeight * key.xz / key.y);
+  float cloud = smoothstep(.41,.70,field) * smoothstep(.035,.16,h);
+  vec3 vapor = mix(vec3(.43,.49,.53), vec3(.92,.88,.76), smoothstep(.44,.74,field));
   sky = mix(sky, vapor, cloud * .64);
   sky += vec3(1.45, .95, .49) * smoothstep(.9991, .9997, facing) * (1. - cloud * .55);
   gl_FragColor = vec4(sky, 1.);
@@ -51,7 +39,6 @@ export class World {
   air: Air
   sun = new T.DirectionalLight(0xffd9ad, 3.25)
   sky: T.Mesh
-  private skyMat: T.ShaderMaterial
   private birds: T.InstancedMesh
   private bird = new T.Object3D()
   private env: T.WebGLRenderTarget
@@ -61,8 +48,8 @@ export class World {
     physics: Physics,
   ) {
     scene.fog = null
-    this.skyMat = new T.ShaderMaterial({
-      uniforms: { time: { value: 0 }, key: { value: sunDirection } },
+    const skyMat = new T.ShaderMaterial({
+      uniforms: { ...cloudUniforms, key: { value: sunDirection } },
       vertexShader:
         'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w*.99999;}',
       fragmentShader: skyFrag,
@@ -70,7 +57,7 @@ export class World {
       depthWrite: false,
       fog: false,
     })
-    this.sky = new T.Mesh(new T.SphereGeometry(220, 28, 16), this.skyMat)
+    this.sky = new T.Mesh(new T.SphereGeometry(220, 28, 16), skyMat)
     this.sky.frustumCulled = false
     this.sky.renderOrder = -10
     scene.add(this.sky)
@@ -135,7 +122,7 @@ export class World {
     scene.add(sun, sun.target)
     scene.add(new T.HemisphereLight(0xb9d2eb, 0x807050, 0.30))
     this.scenery = new Sculpt(scene, physics)
-    this.mountains()
+    scene.add(distantRidges())
     this.scenery.build()
     scene.add(painterlyGround(this.scenery.contacts))
     this.grass = new Meadow(scene, this.scenery.contacts)
@@ -149,72 +136,6 @@ export class World {
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
           daylight(mat, style)
     })
-  }
-  private mountains() {
-    const sc = this.scenery,
-      rr = rng(6031)
-    // Interlocking ridges lead from cool distant summits to warmer, lower foothills.
-    for (let layer = 0; layer < 3; layer++) {
-      const base = [184, 143, 105][layer],
-        n = [106, 91, 74][layer],
-        points: [number, number, number][][] = []
-      const colors = [
-        ['#6b929e', '#a4b4af', '#c4c9b7', '#718e98'],
-        ['#618890', '#8ca59d', '#a5b2a2', '#637f85'],
-        ['#597a69', '#799178', '#889a7e', '#688575'],
-      ][layer]
-      const f = (a: number) =>
-        Math.max(0, Math.cos(a * 5 + layer * 0.71)) ** 3 +
-        0.62 * Math.max(0, Math.cos(a * 9.0 - 0.63)) ** 4
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * 6.283 + layer * 0.17,
-          peak = f(a),
-          hh =
-            [19, 13, 6.9][layer] +
-            peak * [28, 20, 8][layer] +
-            rr() * [8, 5.3, 3][layer],
-          rad = base + rr() * 8
-        points.push(
-          [0, 1, 2, 3, 4].map((j) => {
-            const ratio = [0, 0.22, 0.48, 0.73, 1][j],
-              r = rad - (1 - ratio) * (13 + rr() * 4),
-              ang = a + Math.sin(i * 2.2 + j * 0.55) * (1 - ratio) * 0.018
-            return [
-              Math.sin(ang) * r,
-              j === 0 ? -3 : hh * ratio + rr() * 0.8,
-              Math.cos(ang) * r,
-            ] as [number, number, number]
-          }),
-        )
-      }
-      for (let i = 0; i < n; i++) {
-        const k = (i + 1) % n,
-          slope = points[k][4][1] - points[i][4][1]
-        for (let j = 0; j < 4; j++) {
-          const left = slope > 1 ? 1 : 0,
-            color =
-              j === 3 && layer === 0 && points[i][4][1] > 40 && slope > 0
-                ? 2
-                : left
-          sc.tri(
-            'distant',
-            points[i][j],
-            points[k][j + 1],
-            points[k][j],
-            colors[color],
-            0.88 + rr() * 0.17,
-          )
-          sc.tri(
-            'distant',
-            points[i][j],
-            points[i][j + 1],
-            points[k][j + 1],
-            colors[slope < -0.6 ? 3 : color],
-            0.95 + rr() * 0.12,
-          )
-        }
-      }
-    }
   }
   private flock() {
     const g = new T.BufferGeometry()
@@ -238,8 +159,7 @@ export class World {
   }
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false, gust = 0) {
     this.sky.position.copy(cam.position)
-    this.skyMat.uniforms.time.value = t
-    daylightTime.value = t
+    moveClouds(t)
     this.grass.update(t + gust * 0.28, p, speed, cam, windStep)
     this.scenery.update(t + gust * 0.36)
     this.air.update(t + gust * 0.32, p)

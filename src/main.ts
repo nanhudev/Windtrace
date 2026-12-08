@@ -105,7 +105,7 @@ async function boot() {
   document.getElementById('loading')!.hidden = true
   if (inspectTraveler) return
   film.renderer.setAnimationLoop((stamp) => {
-    if (!qa && game.mode !== 'play' && stamp - prev < 15) return
+    if (!qa && game.mode !== 'play' && game.mode !== 'opening' && stamp - prev < 15) return
     const raw = (stamp - prev) / 1000
     prev = stamp
     const dt = clamp(raw, 0, TUNE.maxFrame)
