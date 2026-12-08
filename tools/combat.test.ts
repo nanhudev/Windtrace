@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
 import { Sword, swordContact, windSlashHit } from '../src/game/combat'
 import { IAI_STAGE, TUNE } from '../src/core/config'
+import { ContactFeedback, impactProfiles } from '../src/game/impact'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
 }
@@ -58,7 +59,7 @@ test('iai flows into the regular sequence and the 240 ms grace resumes a finishe
   s.tick(0, 0, true, false, { sheathed: true })
   assert.equal(s.stage, IAI_STAGE)
   s.tick(0.1, 0.135, true, false)
-  assert.equal(s.buffer, 0.2)
+  assert.equal(s.buffer, TUNE.combat.inputBuffer)
   s.tick(0.05, 0.075, false, false)
   assert.equal(s.stage, 0)
   s.tick(0.34, 0.34, false, false)
@@ -125,4 +126,39 @@ test('same attack retains per-target hit history, chaining clears it', () => {
   tick(s, 7)
   assert.equal(s.stage, 1)
   assert.equal(s.seen.size, 0)
+})
+
+test('a confirmed cut opens cancels before a whiff and preserves the complete miss sweep', () => {
+  const s = new Sword()
+  s.cut(IAI_STAGE)
+  s.time = s.spec.duration * .47
+  assert.equal(s.canDefend, false)
+  assert.equal(s.canArt, false)
+  s.seen.add(1)
+  assert.equal(s.canStep, true)
+  assert.equal(s.canArt, true)
+  s.cut(0)
+  s.time = s.spec.duration * .53
+  s.tick(TUNE.step, s.spec.duration * .015, true, false)
+  assert.equal(s.stage, 0)
+  assert.equal(s.active, true)
+  s.seen.add(1)
+  s.tick(TUNE.step, s.spec.duration * .015, false, false)
+  assert.equal(s.stage, 1)
+})
+
+test('contact grades separate stops and lens recoil without overriding a stronger simultaneous impact', () => {
+  const fx = new ContactFeedback(), point = new V(3, 2, 1), heading = new V(1, 0, 0)
+  assert.ok(impactProfiles.light.stop < impactProfiles.heavy.stop)
+  assert.ok(impactProfiles.heavy.stop < impactProfiles.iai.stop)
+  assert.ok(impactProfiles.iai.stop < impactProfiles.parry.stop)
+  assert.ok(impactProfiles.parry.stop < impactProfiles.execute.stop)
+  assert.equal(fx.begin('parry', point, heading), true)
+  assert.equal(fx.begin('break', point, heading), false)
+  assert.equal(fx.begin('execute', point, heading), true)
+  assert.equal(fx.fov, -4.4)
+  fx.tick(.14)
+  assert.ok(fx.fov > 0 && fx.rim > 0)
+  fx.tick(.2)
+  assert.equal(Math.abs(fx.fov) + fx.rim + fx.shake, 0)
 })

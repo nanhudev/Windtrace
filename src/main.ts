@@ -141,7 +141,7 @@ export async function boot(sound: Sound) {
   if (inspectTraveler) return
   let running = false
   let frameTime = 0
-  const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3 }
+  const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
   const frame = (stamp: number) => {
     if (!qa && game.mode === 'title' && stamp - prev < 15) return
@@ -259,6 +259,9 @@ export async function boot(sound: Sound) {
       cameraOptions.locked = !!game.lock.target
       cameraOptions.targetHeight = game.lock.target ? game.lock.target.spec.h * 0.66 : 1.3
       cameraOptions.windCharge = game.windCharge
+      const motionStrength = game.mode === 'play' && !session.settings.reducedFlash ? shake : 0
+      cameraOptions.hitLens = game.contactFeedback.fov * motionStrength
+      cameraOptions.hitShake = game.contactFeedback.shake * motionStrength
       camera.update(
         dt,
         position,
@@ -337,10 +340,12 @@ export async function boot(sound: Sound) {
         frameTime || nowT,
         game.mode === 'title' || game.mode === 'opening' ? 0 :
           game.film * (session.settings.reducedFlash ? .55 : 1),
-        game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
+        game.mode === 'play' && !session.settings.reducedFlash ? Math.max(game.pulse, game.contactFeedback.flash) : 0,
         game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
         game.windChargeCenter,
         game.mode === 'play' && !session.settings.reducedFlash ? game.windCharge : 0,
+        game.contactFeedback.point,
+        game.mode === 'play' && !session.settings.reducedFlash ? game.contactFeedback.rim : 0,
       )
     } finally {
       horizon.restore()

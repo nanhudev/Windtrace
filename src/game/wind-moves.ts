@@ -30,6 +30,7 @@ export class WindFront {
   active = false
   kind: FrontKind = 'slash'
   enhanced = false
+  finisherId = 0
   rank = 1
   layer = 0
   serial = 0
@@ -44,6 +45,7 @@ export class WindFront {
     this.active = true
     this.kind = kind
     this.enhanced = enhanced
+    this.finisherId = 0
     this.rank = rank
     this.layer = layer
     this.serial = serial

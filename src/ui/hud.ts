@@ -166,11 +166,11 @@ export class HUD {
     this.weapons.update(g, dt)
     this.parryClock.hidden = !g.sword.canCounter
     if (g.sword.canCounter) setRing(this.parryRing, g.sword.counterLeft / TUNE.combat.counterGrace, true)
-    const message = g.practice && g.trial.wait > 0 ? '<strong>通过</strong><span>进入下一阶</span>' :
+    const prompt = g.practice && g.trial.wait > 0 ? '<strong>通过</strong><span>进入下一阶</span>' :
       g.practice && g.trial.finished ? '<strong>剑意试炼完成</strong>' :
       g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · ' + (g.finishTarget && !g.practice ? '绝杀' : '反击') + '</span>' +
-      (g.canWindSlash ? '<span>E · 零耗大斜斩</span>' : '') :
-      g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 · 追击</span>' :
+      (g.canWindSlash ? '<span>E · 断风·大斜斩（零耗）</span>' : '') :
+      g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 / E · 追击</span>' :
       g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
         (g.windSlashExecuted ? '斩杀' : '斜斩命中') + '</strong><span>−' +
         Math.round(g.windSlashDamage) + ' HP</span>' :
@@ -181,6 +181,11 @@ export class HUD {
             g.elapsed < 7.5 ? '刃光转白时轻点 ' +
               (settings.guardBinding === 'mouse' ? '右键' : settings.guardBinding === 'keyboard' ? 'Q' : 'Q 或右键') +
               ' 防反 · 按住架刀' : ''
+    const recovery = g.rewardTime > 0 && (g.rewardHealth >= 1 || g.rewardWind >= 1)
+      ? '<span>' + (g.rewardHealth >= 1 ? '+' + Math.floor(g.rewardHealth) + ' 生命' : '') +
+        (g.rewardHealth >= 1 && g.rewardWind >= 1 ? '　' : '') +
+        (g.rewardWind >= 1 ? '+' + Math.floor(g.rewardWind) + ' 风息' : '') + '</span>' : ''
+    const message = (prompt || (recovery ? '<strong>' + (g.rewardFinish ? '绝杀' : '击破') + '</strong>' : '')) + recovery
     if (this.hint.dataset.message !== message) {
       this.hint.dataset.message = message
       this.hint.querySelector('.battle-copy')!.innerHTML = message

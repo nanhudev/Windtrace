@@ -8,6 +8,7 @@ uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
 uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, cold;
 uniform vec4 windLens;
+uniform float strikeRim;
 uniform float windStrength;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
@@ -87,7 +88,10 @@ void main() {
 
   vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
   float edge = smoothstep(.68, 1.46, length(lens));
-  display *= 1. - edge * (vignette * .48 + mono * .04);
+  float strikeEdge = edge * strikeRim;
+  float bearing = smoothstep(-.30, .36, dot(v * 2. - 1., windLens.xy * 2. - 1.));
+  display *= 1. - edge * (vignette * .48 + mono * .04) - strikeEdge * .16;
+  display += vec3(.15, .077, .028) * strikeEdge * (.44 + .56 * bearing);
   float frameNumber = mod(floor(time * 24.), 1024.);
   display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) * .0014;
   gl_FragColor = vec4(display + impact * .025, 1.);
@@ -171,6 +175,7 @@ export class Film {
         impact: { value: 0 },
         cold: { value: 0 },
         windLens: { value: new T.Vector4(.5, .5, .1, 1) },
+        strikeRim: { value: 0 },
         windStrength: { value: 0 },
         contactAO: { value: 1 },
         nearZ: { value: 0.13 },
@@ -237,6 +242,8 @@ export class Film {
     cold = 0,
     windCenter?: T.Vector3,
     windCharge = 0,
+    hitCenter?: T.Vector3,
+    hitRim = 0,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
@@ -249,6 +256,15 @@ export class Film {
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     u.windStrength.value = 0
+    u.strikeRim.value = hitRim
+    if (hitCenter && hitRim > 0) {
+      const point = this.lensPoint.copy(hitCenter).project(cam)
+      const visible = point.z > -1 && point.z < 1
+      const x = visible ? clamp(point.x * .5 + .5, .08, .92) : .5
+      const y = visible ? clamp(point.y * .5 + .5, .08, .92) : .5
+      u.windLens.value.set(x, y, .24 + (.65 - hitRim) * .24, cam.aspect)
+      u.windStrength.value = hitRim * .21
+    }
     if (windCenter && windCharge > 0) {
       const center = this.lensPoint.copy(windCenter).project(cam)
       if (center.z > -1 && center.z < 1) {

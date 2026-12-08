@@ -283,6 +283,23 @@ export async function mechanics(g: Run) {
     record(name + ' 缓冲后在四段斩击约半程取消',
       phases.length === 4 && phases.every((p) => p >= 0.45 && p <= 0.56), { phases })
   }
+  begin()
+  g.wind.gain(35)
+  const testTarget = place(0, 3.33)
+  tapPointer(0)
+  let confirmPhase = 0, castPhase = 0
+  tick(140, () => {
+    if (g.sword.seen.has(testTarget.id) && !confirmPhase) {
+      confirmPhase = g.sword.phase
+      g.input.windArt = 'pursuit'
+    }
+    if (g.sword.stage === 0) castPhase = g.sword.phase
+  })
+  record('实刀命中后读入剑技并在收招前突进',
+    confirmPhase > 0 && castPhase >= confirmPhase && castPhase < .7 &&
+      g.events.some(event => event.name === 'wind-cast-pursuit'),
+    { confirmPhase, castPhase },
+  )
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
     ['roamer', 2.15, 1],

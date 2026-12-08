@@ -147,7 +147,11 @@ export class Sword {
   }
   get canDefend() {
     const spec = this.spec
-    return this.stage < 0 || ('guardCancel' in spec && this.phase >= spec.guardCancel)
+    return this.stage < 0 || ('guardCancel' in spec &&
+      this.phase >= (this.seen.size ? spec.hitCancel : spec.guardCancel))
+  }
+  get canArt() {
+    return this.stun === 0 && (this.stage < 0 || this.canDefend && (this.seen.size > 0 || this.phase >= this.spec.close))
   }
   get canStep() {
     return this.canDefend && this.stun <= TUNE.combat.stagger - TUNE.dodge.hitstunLock + 1e-9
@@ -207,7 +211,7 @@ export class Sword {
       const p = this.phase
       if (
         (this.stage < 2 || this.iai) &&
-        'chain' in spec && p >= spec.chain &&
+        'chain' in spec && p >= (this.seen.size ? spec.chain : spec.close) &&
         this.buffer > 0
       )
         this.cut(this.iai ? this.iaiFollowup : this.stage + 1)

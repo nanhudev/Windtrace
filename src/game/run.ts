@@ -8,6 +8,7 @@ import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact, windSlashHit } from './combat'
+import { ContactFeedback, impactProfiles, type ImpactKind } from './impact'
 import { camps, closestCamp, fixedPosts, Growth, totalFoes } from './field'
 import { DuelDefense, duelRules, SwordTrial, trialDistance } from './duel'
 import { TargetLock } from './target-lock'
@@ -35,6 +36,7 @@ type Strike = {
   stage?: number
   technical?: boolean
   wind?: boolean
+  feedback?: boolean
 }
 type Defeat = { cut: ContactPlane; carry: Vector3; force: number; impact: boolean }
 type Crescent = {
@@ -97,6 +99,14 @@ export class Run {
   trialEnemy: Enemy | null = null
   duelArena = false
   finisherFocus = 0
+  readonly contactFeedback = new ContactFeedback()
+  rewardTime = 0
+  rewardWind = 0
+  rewardHealth = 0
+  rewardFinish = false
+  private artBuffer: WindArt | null = null
+  private artBufferLeft = 0
+  private assistLeft = 0
   dodgeSlow = 0
   timingText = ''
   timingLeft = 0
@@ -268,7 +278,7 @@ export class Run {
 
   private get canStartWindArt() {
     return this.mode === 'play' && !this.deathTime && !this.ending && !this.cast.id &&
-      !this.dodgeTime && !this.defense.breathing && !this.defense.broken && !this.stop && this.sword.stage < 0 && this.sword.stun === 0
+      !this.dodgeTime && !this.defense.breathing && !this.defense.broken && this.sword.canArt
   }
 
   get windHud() {
@@ -412,6 +422,11 @@ export class Run {
     this.completed = saved?.completed ?? false
     this.defense.reset(saved?.breath)
     this.dodgeSlow = this.timingLeft = this.finisherFocus = 0
+    this.contactFeedback.clear()
+    this.rewardTime = this.rewardWind = this.rewardHealth = 0
+    this.rewardFinish = false
+    this.artBuffer = null
+    this.artBufferLeft = this.assistLeft = 0
     this.pressedAt = this.lastImpactAt = this.lastJumpAt = -Infinity
     this.timingText = ''
     this.duelArena = false
@@ -748,7 +763,7 @@ export class Run {
     }
     mid.copy(e.pos)
     mid.y += e.spec.h * 0.58
-    if (!strike.wind) this.effects.slashContact(
+    if (!strike.wind && !strike.feedback) this.effects.slashContact(
       strike.point,
       strike.sweep.b0,
       strike.sweep.b1,
@@ -759,6 +774,7 @@ export class Run {
     this.hits++
     this.emit('hit', e.id)
     if (died) {
+      const windBefore = this.wind.energy, healthBefore = this.hp
       this.wind.gain(windTune.kill)
       this.kills++
       this.defeated.add(e.id)
@@ -793,6 +809,7 @@ export class Run {
         this.ending = Math.max(2.05, e.duration + 1.05)
       if (!this.practice && e.kind === 'duelist') this.completed = true
       this.emit('kill', e.id)
+      this.rememberReward(healthBefore, windBefore, execute)
       if (!this.practice && e.camp >= 0) this.onCheckpointChange()
     }
   }
@@ -888,6 +905,36 @@ export class Run {
     return this.stroke.chargingStride ? 'jade' : 'default'
   }
 
+  private playContact(kind: ImpactKind, point: Vector3, direction: Vector3, enemy: Enemy) {
+    this.effects.signals.weaponImpact(point, direction, kind)
+    if (!this.contactFeedback.begin(kind, point, direction)) return
+    this.stop = Math.max(this.stop, impactProfiles[kind].stop)
+    this.sound.contact(kind, this.enemyPan(enemy))
+  }
+
+  private rememberReward(healthBefore: number, windBefore: number, finisher: boolean) {
+    if (this.rewardTime < 1.05) {
+      this.rewardHealth = this.rewardWind = 0
+      this.rewardFinish = false
+    }
+    this.rewardHealth += this.hp - healthBefore
+    this.rewardWind += this.wind.energy - windBefore
+    this.rewardFinish ||= finisher
+    this.rewardTime = 1.45
+  }
+
+  private rewardFinisher(e: Enemy) {
+    const healthBefore = this.hp, windBefore = this.wind.energy
+    this.finisherFocus = .42
+    this.hp = Math.min(TUNE.health, this.hp + duelRules.finisherHeal)
+    this.defense.gainWind(duelRules.windPerFinisher)
+    this.wind.gain(duelRules.finisherArtWind)
+    this.rememberReward(healthBefore, windBefore, true)
+    this.effects.absorb(e.pos, 5, true)
+    this.emit('riposte-finisher', e.id)
+    if (!this.practice) this.onCheckpointChange()
+  }
+
   private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
     const s = this.sword, stroke = this.stroke, spec = s.spec
     if (!('damage' in spec)) return
@@ -934,9 +981,9 @@ export class Run {
     this.hero.motion.contact(s.stage)
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     this.hitDirection.copy(impactDir)
-    const execution = finishing && e !== this.trialEnemy && damage >= e.hp
+    const execution = finishing && e !== this.trialEnemy && Math.round(damage) >= e.hp
     this.damage(e, damage, stroke.chargingStride ? 13 : heavy ? 8 : 3, {
-      sweep, cut, point, tone: finishing ? 'ember' : this.strokeTone, technical: riposte || s.iai,
+      sweep, cut, point, tone: finishing ? 'ember' : this.strokeTone, technical: riposte || s.iai, feedback: true,
     }, execution)
     const posture = s.stage === 2 ? .31 * (1 + vacuum) : riposte ? .22
       : stroke.chargingStride ? .25 : s.iai ? .17 : .10
@@ -945,22 +992,12 @@ export class Run {
       e.liftByWind()
       this.emit('pursuit-lift', e.id)
     }
-    if (finishing) {
-      this.finisherFocus = .42
-      this.hp = Math.min(TUNE.health, this.hp + duelRules.finisherHeal)
-      this.defense.gainWind(duelRules.windPerFinisher)
-      this.effects.signals.impact(point, impactDir, 2)
-      this.sound.postureBreak()
-      this.emit('riposte-finisher', e.id)
-      if (!this.practice) this.onCheckpointChange()
+    if (finishing) this.rewardFinisher(e)
+    if (execution) this.emit('execute', e.id)
+    if (!broke || finishing) {
+      const kind = finishing ? 'execute' : s.iai ? 'iai' : heavy ? 'heavy' : e.hp <= 0 ? 'kill' : 'light'
+      this.playContact(kind, point, this.hitDirection, e)
     }
-    if (execution) {
-      this.sound.windSlashExecute()
-      this.emit('execute', e.id)
-    } else this.sound.hit(heavy)
-    const strong = finishing || broke || execution
-    this.stop = Math.max(this.stop, strong ? .045 : TUNE.combat.hitstop[s.stage])
-    this.pulse = Math.max(this.pulse, strong ? .71 : .19)
     if (riposte) {
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
       this.emit('riposte-hit', e.id)
@@ -1055,8 +1092,9 @@ export class Run {
     }
   }
   private beginWindArt(id: WindArt, mx: number, mz: number) {
-    const enhanced = id === 'slash' && this.canWindSlash
-    if ((!enhanced && !this.canStartWindArt) || !this.wind.spend(id, this.growth.level, enhanced)) return
+    const postureTarget = id === 'slash' && this.canStartWindArt ? this.finishTarget : null
+    const enhanced = id === 'slash' && (this.canWindSlash || !!postureTarget)
+    if ((!enhanced && !this.canStartWindArt) || !this.wind.spend(id, this.growth.level, enhanced)) return false
     const cast = this.cast, p = this.physics, s = this.sword, carry = this.hero.carry
     this.finisherStrike = null
     cast.id = id
@@ -1074,7 +1112,7 @@ export class Run {
       for (const enemy of this.enemies) {
         const distance = enemy.pos.distanceToSquared(p.pos)
         if (enemy.state === 'dead' || distance > gap ||
-          (enhanced ? enemy !== this.target : Math.abs(deltaAngle(cast.facing, this.angleTo(enemy))) > .31) ||
+          (enhanced ? enemy !== (postureTarget ?? this.target) : Math.abs(deltaAngle(cast.facing, this.angleTo(enemy))) > .31) ||
           !this.clearPath(enemy)) continue
         lock = enemy
         gap = distance
@@ -1106,9 +1144,10 @@ export class Run {
       if (enhanced) {
         this.counters++
         s.counterLeft = this.stop = this.slow = this.film = this.guardFX = 0
+        this.contactFeedback.clear()
         this.effects.releaseParryEffects()
         this.emit('wind-slash-enhanced')
-        this.fireWindArtSlash()
+        this.fireWindArtSlash(postureTarget?.id)
       }
     } else if (id === 'pursuit') {
       this.effects.wind.pursue(p.pos, cast.facing, windTune.pursuit.duration)
@@ -1120,12 +1159,14 @@ export class Run {
     }
     this.emit('wind-cast-' + id)
     this.onCheckpointChange()
+    return true
   }
 
-  private fireWindArtSlash() {
+  private fireWindArtSlash(finisherId = 0) {
     const cast = this.cast, p = this.physics, enhanced = cast.enhanced
     cast.released = true
     const main = this.windMoves.front('slash', p.pos, cast.facing, enhanced)
+    main.finisherId = finisherId
     main.arc.stroke.landed = main.arc.stroke.chained = false
     main.arc.stroke.resonant = enhanced && this.swordIntent >= 2
     main.arc.stroke.chargingStride = this.strideReady
@@ -1188,19 +1229,24 @@ export class Run {
             if (this.practice && !this.learnedWindSlash) continue
             const { stroke } = arc
             const result = windSlashHit(enemy.hp, enemy.spec.hp, enemy.spec.rank)
-            const execute = enhanced && result.execute && enemy !== this.trialEnemy
-            const damage = execute ? result.damage : TUNE.combat.windSlash.damageByRank[enemy.spec.rank] *
+            const finishing = front.finisherId === enemy.id && enemy.canFinish
+            const finishingDamage = Math.max(enemy.spec.hp * .37, result.damage * 2.4)
+            const execute = enemy !== this.trialEnemy && (finishing ? Math.round(finishingDamage) >= enemy.hp : enhanced && result.execute)
+            const damage = finishing ? finishingDamage : execute ? result.damage : TUNE.combat.windSlash.damageByRank[enemy.spec.rank] *
               (enhanced ? windTune.slash.enhancedDamage : 1) *
               (stroke.resonant ? 2 : 1) * (stroke.chargingStride ? techniqueTune.strideDamage : 1)
             const before = enemy.hp
-            if (stroke.resonant || enemy.kind === 'guardian') enemy.break(undefined, true)
-            else this.strainEnemy(enemy, enhanced ? .75 : .56)
+            if (finishing) enemy.consumeFinish()
+            else if (stroke.resonant || enemy.kind === 'guardian') {
+              if (enemy.break(undefined, true)) this.onPostureBreak(enemy)
+            } else this.strainEnemy(enemy, enhanced ? .75 : .56)
             this.windHit(enemy, arc.origin, damage, enhanced || stroke.chargingStride ? 13 : 10,
               enhanced || stroke.resonant, enhanced, execute, sweep, contact)
             if (enemy.hp === before) continue
             this.windSlashDamage += before - enemy.hp
             this.windSlashNotice = .82
             this.windSlashExecuted ||= execute
+            if (finishing || execute) this.rewardFinisher(enemy)
             if (!stroke.landed) {
               if (stroke.resonant) {
                 this.swordIntent = 0
@@ -1211,16 +1257,14 @@ export class Run {
                 this.emit('stride', enemy.id)
               }
               if (enhanced) this.riposteTechniques(enemy, stroke)
-              this.sound.hit(true)
-              this.stop = Math.max(this.stop, .039)
+              skillDirection.set(Math.sin(arc.facing), 0, Math.cos(arc.facing))
+              if (!finishing && !execute) this.playContact('heavy', contact, skillDirection, enemy)
               stroke.landed = true
             }
-            if (execute) {
-              this.effects.wind.particles(contact, arc.facing, 2.6, 'gold')
-              this.sound.windSlashExecute()
-              this.stop = Math.max(this.stop, TUNE.combat.windSlash.executeStop)
-              this.pulse = Math.max(this.pulse, .65)
-              this.emit('execute', enemy.id)
+            if (finishing || execute) {
+              skillDirection.set(Math.sin(arc.facing), 0, Math.cos(arc.facing))
+              this.playContact('execute', contact, skillDirection, enemy)
+              if (execute) this.emit('execute', enemy.id)
             }
           } else {
             const pierce = kind === 'piercing'
@@ -1493,10 +1537,7 @@ export class Run {
 
   private onPostureBreak(e: Enemy) {
     mid.copy(e.pos).y += e.spec.h * 0.56
-    this.effects.signals.impact(mid, e.hitDirection, 2)
-    this.sound.postureBreak()
-    this.stop = Math.max(this.stop, 0.045)
-    this.pulse = Math.max(this.pulse, 0.65)
+    this.playContact('break', mid, e.hitDirection, e)
     this.emit('posture-break', e.id)
     this.advanceTrial('break', e)
   }
@@ -1572,13 +1613,11 @@ export class Run {
           this.emit('trial-' + this.trialStreak)
         }
       }
-      this.stop = TUNE.combat.parryStop
       this.slow = TUNE.combat.slowDuration
       this.film = Math.max(this.film, .92)
-      this.pulse = 1
       this.guardFX = TUNE.combat.counterGrace
-      this.effects.signals.impact(contact, impactDir, 0)
-      this.sound.parry()
+      this.playContact('parry', contact, impactDir, e)
+      this.effects.techniques.bladeAura(this.hero.base, this.hero.tip, 'gold')
       this.cueGuard('perfect')
       this.emit('parry', e.id)
       this.learnWindSlash()
@@ -1840,6 +1879,8 @@ export class Run {
       if (this.openInsight()) return
     }
     this.elapsed += h
+    this.contactFeedback.tick(h)
+    this.rewardTime = Math.max(0, this.rewardTime - h)
     if (this.deathTime > 0) {
       this.deathTime = Math.max(0, this.deathTime - h)
       this.hero.update(
@@ -1897,8 +1938,19 @@ export class Run {
     const engaged = this.fighting
     this.wind.tick(h, engaged || !!this.cast.id || this.sword.stage >= 0 || this.dodgeTime > 0)
     this.pursuitFollow = Math.max(0, this.pursuitFollow - h)
-    if (i.windArt) this.beginWindArt(i.windArt, mx, mz)
+    this.artBufferLeft = Math.max(0, this.artBufferLeft - h)
+    if (i.windArt && !this.cast.id) {
+      this.artBuffer = i.windArt
+      this.artBufferLeft = TUNE.combat.skillBuffer
+    }
     i.windArt = null
+    if (i.guard || i.dodge) this.artBufferLeft = 0
+    if (this.artBuffer && this.artBufferLeft > 0 && !this.sword.pendingGuard &&
+        (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash)) {
+      this.beginWindArt(this.artBuffer, mx, mz)
+      this.artBufferLeft = 0
+    }
+    if (!this.artBufferLeft) this.artBuffer = null
     const casting = this.cast.id
     const finishing = this.finishTarget
     const breathing = this.defense.breathing > 0
@@ -1970,6 +2022,7 @@ export class Run {
     i.sheath = 0
     i.guard = i.dodge = 0
     if (!casting && s.started) {
+      this.assistLeft = TUNE.combat.assistStep
       this.stroke = freshStroke()
       this.stroke.resonant = this.swordIntent === 2 && (s.stage === 3 || s.iai)
       this.stroke.cloudbreak = s.iai && learned.has('cloudbreak')
@@ -1991,6 +2044,7 @@ export class Run {
       let moveZ = dodging ? this.dodgeDirection.z : mz
       let drive = s.drive
       const riposte = followup ? this.riposteTarget : null
+      let assist: Enemy | null = null
       if (casting) {
         moveX = moveZ = turn = drive = 0
         p.facing = this.cast.facing
@@ -2008,14 +2062,15 @@ export class Run {
       } else if (dodging) {
         if (this.backstep || i.firstPerson) turn = 0
       } else if (this.lock.target) {
+        if (s.stage >= 0 && !followup && this.clearPath(this.lock.target)) assist = this.lock.target
         const offset = deltaAngle(p.facing, this.angleTo(this.lock.target))
         p.facing += clamp(offset, -15 * actor, 15 * actor)
         turn = 0
       } else if (s.stage >= 0 && !followup) {
         const facing = i.firstPerson ? cameraFacing : moving ? Math.atan2(mx, mz) : p.facing
-        const target = this.attackTarget(facing)
-        if (target) {
-          const diff = deltaAngle(p.facing, this.angleTo(target))
+        assist = this.attackTarget(facing)
+        if (assist) {
+          const diff = deltaAngle(p.facing, this.angleTo(assist))
           p.facing += clamp(diff, -TUNE.combat.assistTurn * actor, TUNE.combat.assistTurn * actor)
           turn = 0
         }
@@ -2024,6 +2079,16 @@ export class Run {
         const diff = deltaAngle(p.facing, cameraFacing)
         p.facing += clamp(diff, -turn * actor, turn * actor)
         turn = 0
+      }
+      if (assist && p.grounded && !s.seen.size && s.phase >= .12 && s.phase < .53 && this.assistLeft > 0 &&
+          Math.abs(deltaAngle(p.facing, this.angleTo(assist))) < .42) {
+        const distance = Math.hypot(assist.pos.x - p.pos.x, assist.pos.z - p.pos.z)
+        if (distance < TUNE.combat.assistRange) {
+          const step = clamp(distance - assist.spec.r - .83 - drive * actor, 0,
+            Math.min(this.assistLeft, TUNE.combat.assistSpeed * actor))
+          this.assistLeft -= step
+          drive += step / actor
+        }
       }
       const dodgePhase = 1 - this.dodgeTime / TUNE.dodge.duration
       const runSpeed = casting || breathing ? 0 : dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
