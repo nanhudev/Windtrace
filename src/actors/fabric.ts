@@ -176,7 +176,7 @@ class FabricPanel {
         add(k + 1, k + nx + 1, 0.46)
       }
       if (j < ny - 1) add(k, k + 2 * (nx + 1), kind === 'collar' ? 0.23 : 0.11)
-      if (i < nx - 1) add(k, k + 2, 0.09)
+      if (i < nx - 1) add(k, k + 2, 0.14)
     }
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
       const u = i * nx / cols, f = j * ny / rows
@@ -287,13 +287,14 @@ class FabricPanel {
       air.copy(this.breeze)
       // The wake is a short gust through the trailing edge, in velocity units.
       air.x += slack * (1.7 * stroke + flutter * .46 + Math.sign(rest.x) * gust * .66)
-      air.y += slack * (gust * 1.24 + wake * .66 + flutter * .23)
+      air.y += slack * (gust * .89 + wake * .66 + flutter * .23)
       air.z -= slack * gust * 3.5
       air.addScaledVector(delta, -1 / fixed)
       air.clampLength(0, 15)
       const slip = air.length()
-      force.copy(this.down).addScaledVector(air, airflow * (.58 + .26 * slip))
-      force.y += airflow * slack * Math.max(0, -air.z) * (scarf ? 1.04 : 1.32)
+      force.copy(this.down).addScaledVector(air, airflow * (.52 + .17 * slip))
+      const lift = airflow * slack * clamp(-air.z, 0, 9) * (scarf ? .57 : .43)
+      force.addScaledVector(this.down, -lift / gravity)
       // Weak shape memory is concentrated near the sewn edge. The hem and the
       // scarf tail respond to tension, gravity and the air, not an animated target.
       const memory = collar ? 15 : (scarf ? 4 : 12) * (1 - row) ** 4
