@@ -761,7 +761,7 @@ export class Run {
         )
       )
         this.enemyContact(e)
-      this.effects.warn(e.id, e.pos, e.spec.h, e.rig.tip, e.secondsToCue)
+      this.effects.warn(e.id, e.rig.base, e.rig.tip, e.secondsToCue)
       if (this.mode !== 'play') break
     }
     for (let j = this.enemies.length - 1; j >= 0; j--) {
