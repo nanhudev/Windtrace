@@ -51,12 +51,13 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
 type Style = 'surface' | 'terrain' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'canopy' | 'enemy' | 'enemy-stone'
 
 const injected = new WeakSet<T.Material>()
-export function daylight(mat: T.Material, style: Style = 'surface', hit = { value: 0 }) {
+export function daylight(mat: T.Material, style: Style = 'surface', hit = { value: 0 }, stance = { value: 0 }) {
   if (injected.has(mat)) return
   injected.add(mat)
   const cacheKey = mat.customProgramCacheKey()
   const previous = mat.onBeforeCompile.bind(mat)
   const enemy = style === 'enemy' || style === 'enemy-stone'
+  const finishAtlas = enemy && mat.userData.enemyFinishAtlas === true
   mat.onBeforeCompile = (s, renderer) => {
     previous(s, renderer)
     Object.assign(s.uniforms, cloudUniforms)
@@ -66,7 +67,10 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       s.uniforms.fadeAnchor = foregroundFade.anchor
       s.uniforms.fadeAmount = foregroundFade.strength
     }
-    if (enemy) s.uniforms.enemyHit = hit
+    if (enemy) {
+      s.uniforms.enemyHit = hit
+      s.uniforms.enemyStance = stance
+    }
 
     s.vertexShader =
       'varying vec3 fieldPos;\n' +
@@ -89,8 +93,16 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       'varying vec3 fieldPos; uniform vec3 sunAxis;\n' + cloudShader +
       (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
-      (enemy ? 'uniform float enemyHit;\n' : '') +
+      (enemy ? 'uniform float enemyHit; uniform float enemyStance;\n' : '') +
       s.fragmentShader
+    if (finishAtlas)
+      s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifdef USE_ROUGHNESSMAP
+          vec3 worldRockNormal = transformNormalByInverseViewMatrix(vNormal,viewMatrix);
+          float growth = texelRoughness.a * smoothstep(.04,.71,worldRockNormal.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.51,.72,.27),growth*.83);
+          roughnessFactor = mix(roughnessFactor,.98,growth*.62);
+        #endif`)
     if (style === 'enemy-stone')
       s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 rockNormal = normalize((vec4(normal, 0.) * viewMatrix).xyz);
@@ -154,6 +166,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         (enemy ? `
       float warmEdge = fresnel * smoothstep(-.43,.52,dot(normal,keyView));
       outgoingLight += vec3(.65,.35,.12)*warmEdge*.30;
+      outgoingLight += vec3(.68,.22,.058)*fresnel*enemyStance;
       outgoingLight = mix(outgoingLight, vec3(1.55,1.43,1.20), .79*enemyHit);` : '')
           : ''
     s.fragmentShader = s.fragmentShader.replace(
@@ -184,6 +197,6 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'meadow-cinema-' + style + cacheKey
+  mat.customProgramCacheKey = () => 'meadow-cinema-' + style + (finishAtlas ? '/finish-atlas/' : '/') + cacheKey
   mat.needsUpdate = true
 }

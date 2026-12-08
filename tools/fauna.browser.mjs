@@ -38,7 +38,11 @@ const server = await createServer({
   }]
 })
 await server.listen()
-const {browser,page} = await launch({width:800,height:450})
+const software = process.env.WINDTRACE_SOFTWARE_GPU === '1'
+const {browser,page} = await launch(software ? {width:480,height:270} : {width:800,height:450})
+if (software) await page.addInitScript(() => {
+  localStorage.setItem('windtrace.preferences.v1',JSON.stringify({quality:0,resolutionScale:.7}))
+})
 const errors = [], legacy = []
 page.on('pageerror',error=>errors.push(error.message))
 page.on('console',message=>{
@@ -49,7 +53,7 @@ page.on('request',req=>{
 })
 try {
   await page.goto('http://127.0.0.1:'+server.httpServer.address().port+'/', {waitUntil:'domcontentloaded'})
-  await page.waitForFunction(()=>!!window.faunaAudit,{timeout:60000})
+  await page.waitForFunction(()=>!!window.faunaAudit,undefined,{timeout:90000})
   const start=()=>page.evaluate(()=>{
     const a=window.faunaAudit
     a.game.start(77331); a.held=true
@@ -120,6 +124,92 @@ try {
   assert.ok(results.lift>1 && results.fauna,JSON.stringify(results))
   assert.ok(results.interrupt.interrupted && results.interrupt.flash>=.07 && results.interrupt.moved>.12,JSON.stringify(results))
   assert.deepEqual(results.arrow,{input:true,reflected:true,damage:27,hp:100})
+  const ecology=await page.evaluate(()=>{
+    const {game:g,fauna,T,step,film}=window.faunaAudit
+    const press=code=>{
+      for(const type of ['keydown','keyup'])
+        document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}))
+    }
+    const matrix=new T.Matrix4(), point=new T.Vector3()
+    const getY=wild=>{
+      wild.birds.mesh.getMatrixAt(0,matrix)
+      return point.setFromMatrixPosition(matrix).y
+    }
+    const counts = new T.Scene()
+    const newWild = () => new fauna.constructor(counts)
+    const fresh=()=>{
+      g.start(77331)
+      for(const e of g.enemies) e.rig.dispose()
+      g.enemies.length=0
+      g.growth.restore(125,['listen','stride'])
+      g.wind.gain(100)
+    }
+    const trigger=key=>{
+      fresh()
+      g.physics.reset(0,5)
+      g.physics.facing=Math.PI
+      const wild=newWild()
+      const pulses=[]
+      g.onFaunaPulse=(kind,at,yaw)=>{ pulses.push(kind); wild.pulse(kind,at,yaw) }
+      wild.update(1/60,g.physics.pos,true)
+      const ground=getY(wild)
+      press(key)
+      let rise=0
+      for(let i=0;i<200;i++){
+        step()
+        wild.update(1/120,g.physics.pos,true)
+        rise=Math.max(rise,getY(wild)-ground)
+      }
+      return {pulses,rise}
+    }
+    const repulse=trigger('KeyC'), release=trigger('KeyX')
+    fresh()
+    g.input.yaw=0
+    g.physics.reset(-2.45,-2.65)
+    const wild=newWild()
+    wild.update(1/60,g.physics.pos,true)
+    document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}))
+    press('ShiftLeft')
+    let motes=0
+    for(let i=0;i<46;i++){
+      step()
+      wild.update(1/120,g.physics.pos,true,g.dodgeTime>0)
+      motes=Math.max(motes,wild.bloom[0].lift)
+    }
+    document.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}))
+    const gust=!!g.events.find(e=>e.name==='wind-step')
+
+    // Render only one set of wildlife to count actual main-pass submissions.
+    const scene=new T.Scene()
+    const stand=new fauna.constructor(scene)
+    const player=new T.Vector3(-4,0,-8)
+    stand.update(1/60,player,false)
+    const camera=new T.PerspectiveCamera(50,1,.1,120)
+    camera.position.set(0,6,10)
+    camera.lookAt(0,0,-14)
+    const renderer=film.renderer
+    const before=renderer.info.autoReset
+    renderer.info.reset()
+    renderer.info.autoReset=true
+    renderer.render(scene,camera)
+    const draws=renderer.info.render.calls, triangles=renderer.info.render.triangles
+    renderer.info.autoReset=before
+    const begin=performance.now()
+    for(let i=0;i<480;i++)stand.update(1/60,player,true,i%41<6,.3)
+    const average=(performance.now()-begin)/480
+    for(const group of [scene,counts])group.traverse(node=>{
+      if(node.isInstancedMesh) {node.dispose();node.geometry.dispose();node.material.dispose()}
+    })
+    g.onFaunaPulse=(kind,at,yaw)=>fauna.pulse(kind,at,yaw)
+    return {repulse,release,gust,motes,draws,triangles,average}
+  })
+  assert.deepEqual(ecology.repulse.pulses,['repulse'])
+  assert.deepEqual(ecology.release.pulses,['release','aftershock'])
+  assert.ok(ecology.repulse.rise>1 && ecology.release.rise>1,JSON.stringify(ecology))
+  assert.ok(ecology.gust && ecology.motes>.18,JSON.stringify(ecology))
+  assert.equal(ecology.draws,3)
+  assert.ok(ecology.triangles<37000,JSON.stringify(ecology))
+  console.log(JSON.stringify(ecology))
   for (const kind of ['roamer','beast','guardian','duelist','wisp']) {
     const sample=await page.evaluate(kind=>{
       const audit=window.faunaAudit,{game:g,T}=audit

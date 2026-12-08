@@ -1,185 +1,293 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { height } from './terrain'
 import { daylight } from '../render/daylight'
+import { meadowHabitats } from '../game/field'
+import { faunaGeometry, type FaunaKind } from './fauna-models'
 
-type Kind = 'birds' | 'insects' | 'deer'
-const sphere = (x:number,y:number,z:number,a:number,b:number,c:number) =>
-  new T.SphereGeometry(1,10,7).scale(a,b,c).translate(x,y,z)
-
-function colored(geometry:T.BufferGeometry,tint:number,flex=0) {
-  const n=geometry.getAttribute('position').count, rgb=new Float32Array(n*3), motion=new Float32Array(n)
-  const color=new T.Color(tint)
-  for(let i=0;i<n;i++) { color.toArray(rgb,i*3); motion[i]=flex }
-  geometry.setAttribute('color',new T.BufferAttribute(rgb,3))
-  geometry.setAttribute('flex',new T.BufferAttribute(motion,1))
-  return geometry
+export type FaunaPulse = 'repulse' | 'release' | 'aftershock'
+const rate = 1 / 24
+const flockSize = 5, clusterSize = 6
+const far = Number.POSITIVE_INFINITY
+const lerp = T.MathUtils.lerp, clamp = T.MathUtils.clamp
+const smooth = (n: number) => { const t = clamp(n, 0, 1); return t * t * (3 - 2 * t) }
+const spread = (i: number) => {
+  const r = Math.sin(i * 73.029 + 7.18) * 4237.16
+  return (r - Math.floor(r)) * 2 - 1
 }
 
-function wings(insect:boolean) {
-  return [-1,1].map(side=>{
-    const m=insect?.46:.59
-    const wing=new T.BufferGeometry()
-    wing.setAttribute('position',new T.Float32BufferAttribute([0,0,.17,side*m,.015,.22,side*m*.92,0,-.05,side*m*.65,0,-.24,0,0,-.14],3))
-    wing.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,1,.5,.65,1,0,1],2))
-    wing.setIndex(side<0?[0,2,1,0,3,2,0,4,3]:[0,1,2,0,2,3,0,3,4])
-    wing.computeVertexNormals()
-    return colored(wing,insect?0xf0d5ac:0xa48f69,1)
-  })
-}
-
-function form(kind:Kind) {
-  if(kind==='birds') return mergeGeometries([
-    ...wings(false),
-    colored(sphere(0,0,0,.124,.111,.23),0x80634c),
-    colored(sphere(0,.062,.186,.082,.083,.092),0xaf9672),
-    colored(sphere(0,.038,.268,.027,.026,.077),0x654a34),
-    colored(sphere(0,.008,-.199,.094,.04,.19),0x564d42),
-  ])
-  if(kind==='insects') return mergeGeometries([...wings(true),colored(sphere(0,0,0,.055,.039,.23),0x66533f)])
-  const parts=[
-    colored(sphere(0,.66,0,.21,.22,.47),0x956747),
-    colored(sphere(0,.63,.188,.18,.145,.32),0xc5a071),
-    colored(sphere(0,.83,.334,.123,.265,.179),0xa27852,2),
-    colored(sphere(0,1.005,.474,.103,.114,.18),0xbd996d,2),
-    colored(sphere(0,.68,-.463,.083,.062,.138),0xd9bd8c),
-  ]
-  for(const side of [-1,1]) {
-    const ear=sphere(0,0,0,.052,.132,.047).rotateZ(-side*.55).translate(side*.105,1.093,.385)
-    parts.push(colored(ear,0x9a755a,2))
-    for(const z of [-.282,.30]) {
-      const swing=side*(z<0?1:-1)
-      parts.push(colored(sphere(side*.134,.304,z,.044,.315,.049),0x8b6448,swing),
-        colored(sphere(side*.134,.042,z+.014,.048,.065,.079),0x56483a,swing))
+const poseAngle = `
+  float activity=faunaState.y;
+  float phase=faunaClock+faunaState.x;
+  float angle=0.;
+  if (faunaKind < .5) {
+    if (faunaPart.x > .5 && faunaPart.x < 1.5) {
+      float spreadWing=mix(-1.30,.03,activity);
+      angle=sign(position.x)*(spreadWing+sin(phase*21.+2.7*abs(position.x))*mix(.05,1.13,activity));
+    } else if (faunaPart.x > 2.5) {
+      angle=.24*activity*step(3.5,faunaPart.x)+.14*(1.-activity)*sin(phase*5.);
+    }
+  } else if (faunaKind < 1.5) {
+    angle=faunaPart.y*(.40+1.05*sin(phase*(17.+5.*faunaState.z)));
+  } else if (faunaPart.x > 1.5 && faunaPart.x < 3.5) {
+    angle=-1.03*(1.-activity)+.053*sin(phase*3.4);
+  } else if (faunaPart.x > 3.5) {
+    angle=faunaPart.y*.46*max(0.,activity-.52)*2.*sin(phase*14.);
+  }
+  float cs=cos(angle), sn=sin(angle);
+`
+const faunaPose = `
+  if (faunaKind < 1.5 && abs(faunaPart.x-1.)<.1) {
+    transformed.xy=mat2(cs,sn,-sn,cs)*transformed.xy;
+  } else if (faunaKind < .5) {
+    if (faunaPart.x > 2.5) {
+      vec2 pivot = faunaPart.x > 3.5 ? vec2(-.075,.03) : vec2(.075,.222);
+      transformed.yz=pivot+mat2(cs,sn,-sn,cs)*(transformed.yz-pivot);
+    }
+    transformed.y+=.065*max(0.,sin(phase*3.))*pow(max(0.,sin(phase*.63)),7.)*(1.-activity);
+  } else if (faunaKind > 1.5) {
+    if (faunaPart.x > 1.5 && faunaPart.x < 3.5) {
+      vec2 pivot=vec2(.71,.30);
+      transformed.yz=pivot+mat2(cs,-sn,sn,cs)*(transformed.yz-pivot);
+    } else if (faunaPart.x > 3.5) {
+      vec2 pivot=vec2(.68,position.z<0.?-.31:.28);
+      transformed.yz=pivot+mat2(cs,sn,-sn,cs)*(transformed.yz-pivot);
     }
   }
-  return mergeGeometries(parts)
-}
-
-const faunaPose = `
-  float rhythm = faunaClock * (faunaKind < .5 ? 20. : 14.) + faunaState.x;
-  if (faunaKind < 1.5) {
-    if (faunaState.z > .5) {
-      transformed *= .63 * step(flex,.5);
-    } else {
-      float amplitude = faunaKind < .5 ? mix(.13,1.31,faunaState.y) : 1.15;
-      float flap = sin(rhythm) * amplitude + (1. - faunaState.y) * step(faunaKind,.5) * -.77;
-      transformed.y += abs(position.x) * sin(flap) * flex;
-      transformed.x *= mix(1.,cos(flap),flex);
-      transformed.y += .037*sin(faunaClock*4. + faunaState.x) * (1.-faunaState.y);
-    }
-  } else if (abs(flex) > 1.5) {
-    vec3 neck = vec3(0.,.68,.28), v = transformed-neck;
-    float nod = -.94 * (1.-faunaState.y) + sin(faunaClock*4.+faunaState.x)*.09;
-    transformed = neck + vec3(v.x, v.y*cos(nod)+v.z*sin(nod),v.z*cos(nod)-v.y*sin(nod));
-  } else {
-    transformed.z += flex * max(0.,.55-position.y) * sin(rhythm*.67) * faunaState.y * .44;
-    transformed.y += max(0.,.12-position.y) * faunaState.y * abs(sin(rhythm*.67));
+  if (faunaKind > 1.5 && abs(faunaPart.x-3.)<.1 && faunaState.w < .5)
+    transformed=vec3(0.,.94,.41);
+  if (faunaKind > .5 && faunaKind < 1.5) {
+    float isLamp=step(4.5,faunaPart.x);
+    if (isLamp != faunaState.z && (isLamp > .5 || faunaPart.x > .5)) transformed=vec3(0.);
+    transformed.y+=.14*sin(phase*4.7);
   }
 `
-
-function batch(scene:T.Scene,kind:Kind,size:number,clock:{value:number}) {
-  const g=form(kind), data=new T.InstancedBufferAttribute(new Float32Array(size*3),3)
+function batch(scene: T.Scene, kind: FaunaKind, size: number, clock: { value: number }) {
+  const g = faunaGeometry(kind), data = new T.InstancedBufferAttribute(new Float32Array(size * 4), 4)
   data.setUsage(T.DynamicDrawUsage)
-  g.setAttribute('faunaState',data)
-  const m=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.9})
-  m.onBeforeCompile=shader=>{
-    shader.uniforms.faunaClock=clock
-    shader.uniforms.faunaKind={value:kind==='birds'?0:kind==='insects'?1:2}
-    shader.vertexShader='uniform float faunaClock; uniform float faunaKind; attribute float flex; attribute vec3 faunaState; varying float mote;\n'+shader.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\nmote=faunaState.z;\n'+faunaPose)
-    shader.fragmentShader='varying float mote;\n'+shader.fragmentShader
-      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.45,.62,.16) * mote;')
+  g.setAttribute('faunaState', data)
+  const m = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: .84 })
+  m.onBeforeCompile = shader => {
+    shader.uniforms.faunaClock = clock
+    shader.uniforms.faunaKind = { value: kind === 'birds' ? 0 : kind === 'insects' ? 1 : 2 }
+    shader.vertexShader = 'uniform float faunaClock; uniform float faunaKind; attribute vec2 faunaPart; attribute vec4 faunaState; varying float faunaGlow;\n' + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + poseAngle + `
+        if (faunaKind < 1.5 && abs(faunaPart.x-1.)<.1) objectNormal.xy=mat2(cs,sn,-sn,cs)*objectNormal.xy;
+        else if (faunaKind > 1.5 && faunaPart.x > 1.5 && faunaPart.x < 3.5)
+          objectNormal.yz=mat2(cs,-sn,sn,cs)*objectNormal.yz;
+        else if (faunaKind < .5 || faunaKind > 1.5) objectNormal.yz=mat2(cs,sn,-sn,cs)*objectNormal.yz;
+      `)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nfaunaGlow=faunaState.z*(.54+.46*sin(2.35*phase)*sin(2.35*phase));\n' + faunaPose)
+    shader.fragmentShader = 'varying float faunaGlow;\n' + shader.fragmentShader
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.38,.85,.30)*faunaGlow;')
+      .replace('#include <opaque_fragment>', `
+        float rimSoft = pow(1.-abs(dot(normal,normalize(vViewPosition))),2.);
+        outgoingLight += vec3(.38,.25,.12)*rimSoft*(.15+.35*max(0.,normal.y));
+        #include <opaque_fragment>`)
   }
-  m.customProgramCacheKey=()=> 'meadow-fauna'
+  m.customProgramCacheKey = () => 'meadow-fauna-silhouette'
   daylight(m)
-  const mesh=new T.InstancedMesh(g,m,size)
-  mesh.name='Fauna '+kind
-  mesh.frustumCulled=false
+  const mesh = new T.InstancedMesh(g, m, size)
+  mesh.name = 'Fauna ' + kind
+  mesh.frustumCulled = false
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   scene.add(mesh)
-  return {mesh,data}
+  return { mesh, data }
 }
 
-const flockSites = [[-3.1,-6.8],[-8.7,-9.2],[-15.8,-15.2],[5.5,-25.6],[11.4,-29.2]] as const
-const bloomSites = [[-2.45,-4.5],[3.4,-8.6],[-8.7,-12],[-14.2,-12.9],[-16.1,-16.2],[10.2,-24.8]] as const
-const deerSites = [[-8,-20,.67],[16,-21,.64],[-23,-7,.72]] as const
-const spread = (i:number) => (Math.sin(i*73.029+7.18)*4237.16)%1
-const smooth = (x:number) => {const n=T.MathUtils.clamp(x,0,1);return n*n*(3-2*n)}
+type Roost = { x: number; z: number; y: number }
+type Animal = {
+  home: Roost
+  cover: Roost
+  from: Roost
+  to: Roost
+  age: number
+  duration: number
+  alarm: number
+  quiet: number
+  turn: number
+  heading: number
+  scale: number
+}
+function habitat(x: number, z: number, coverX: number, coverZ: number, scale: number): Animal {
+  const home = { x, z, y: height(x, z) }, cover = { x: coverX, z: coverZ, y: height(coverX, coverZ) }
+  return { home, cover, from: home, to: home, age: far, duration: 1, alarm: far, quiet: 0, turn: 1, heading: .25, scale }
+}
+const range = (x: number, z: number, at: Roost) => Math.hypot(x - at.x, z - at.z)
 
 export class Fauna {
-  private clock={value:0}
-  private pose=new T.Object3D()
-  private flock=flockSites.map(([x,z])=>({x,z,age:Infinity,yaw:0,returnAge:0}))
-  private deer=deerSites.map(([x,z,scale])=>({x,z,scale,age:Infinity,yaw:0,returnAge:0}))
+  private clock = { value: 0 }
+  private pose = new T.Object3D()
+  private lastPlayer = new T.Vector3()
+  private accumulated = rate
+  private stepStartX = 0
+  private stepStartZ = 0
+  private waking = false
+  private wind = 0
+  private flock = meadowHabitats.flocks.map(([x, z, u, v]) => habitat(x, z, u, v, .31))
+  private deer = meadowHabitats.deer.map(([x, z, u, v, scale]) => habitat(x, z, u, v, scale))
+  private bloom = meadowHabitats.blooms.map(([x, z, shade]) => ({
+    x, z, shade, ground: height(x, z), vx: 0, vz: 0, ox: 0, oz: 0, lift: 0,
+  }))
   private birds
   private insects
   private animals
 
-  constructor(scene:T.Scene) {
-    this.birds=batch(scene,'birds',this.flock.length*5,this.clock)
-    this.insects=batch(scene,'insects',bloomSites.length*6,this.clock)
-    this.animals=batch(scene,'deer',this.deer.length,this.clock)
+  constructor(scene: T.Scene) {
+    this.birds = batch(scene, 'birds', this.flock.length * flockSize, this.clock)
+    this.insects = batch(scene, 'insects', this.bloom.length * clusterSize, this.clock)
+    this.animals = batch(scene, 'deer', this.deer.length, this.clock)
   }
 
-  private place(target:ReturnType<typeof batch>, index:number, x:number,y:number,z:number,yaw:number,scale:number,energy:number,glow=0) {
-    this.pose.position.set(x,y,z); this.pose.rotation.y=yaw; this.pose.scale.setScalar(scale)
+  pulse(kind: FaunaPulse, origin: Readonly<T.Vector3>, facing: number) {
+    const reach = kind === 'release' ? 27 : kind === 'aftershock' ? 18 : 16
+    const fx = Math.sin(facing), fz = Math.cos(facing)
+    const send = (animal: Animal, limit: number) => {
+      if (Number.isFinite(animal.age)) return
+      const dx = animal.to.x - origin.x, dz = animal.to.z - origin.z, distance = Math.hypot(dx,dz)
+      if (distance > limit || Math.abs(animal.to.y - origin.y) > 7.5) return
+      if (kind === 'release' && distance > 4 && dx * fx + dz * fz < distance * .48) return
+      animal.alarm = Math.min(animal.alarm, distance / (kind === 'release' ? 31 : 23))
+      animal.turn = dx * fz - dz * fx < 0 ? -1 : 1
+    }
+    for (const bird of this.flock) send(bird, reach)
+    for (const deer of this.deer) send(deer, reach * .73)
+  }
+
+  private markWake(player: Readonly<T.Vector3>, active: boolean) {
+    const dx = player.x - this.lastPlayer.x, dz = player.z - this.lastPlayer.z
+    const distance = Math.hypot(dx, dz)
+    if (active && distance < 9) {
+      if (!this.waking) { this.stepStartX = this.lastPlayer.x; this.stepStartZ = this.lastPlayer.z }
+      this.waking = true
+    } else if (distance >= 9) this.waking = false
+    this.lastPlayer.copy(player)
+  }
+
+  private scatter(player: Readonly<T.Vector3>) {
+    const dx = player.x - this.stepStartX, dz = player.z - this.stepStartZ
+    const stride = Math.hypot(dx, dz)
+    if (stride < .04 || stride >= 9) return
+    for (const b of this.bloom) {
+      if (Math.abs(player.y - b.ground) > 2.1) continue
+      const along = clamp(((b.x - this.stepStartX) * dx + (b.z - this.stepStartZ) * dz) / (stride * stride), 0, 1)
+      const ox = b.x - this.stepStartX - along * dx, oz = b.z - this.stepStartZ - along * dz
+      const distance = Math.hypot(ox, oz)
+      if (distance > 2.75) continue
+      const force = (1 - distance / 3.3) * Math.min(1.8, stride * 2.9)
+      b.vx = clamp(b.vx + (dx / stride + ox * .43) * force, -2.9, 2.9)
+      b.vz = clamp(b.vz + (dz / stride + oz * .43) * force, -2.9, 2.9)
+      b.lift = Math.min(1.1, b.lift + .65 * force)
+    }
+  }
+
+  private move(animal: Animal, dt: number, player: Readonly<T.Vector3>, active: boolean, bird: boolean) {
+    if (Number.isFinite(animal.age)) {
+      animal.age += dt
+      if (animal.age > animal.duration + (bird ? .36 : .15)) {
+        animal.age = far
+        animal.from = animal.to
+        animal.quiet = bird ? 4.4 : 7
+      }
+      return
+    }
+    animal.alarm -= dt
+    animal.quiet = Math.max(0, animal.quiet - dt)
+    if (!active) return
+    const distance = range(player.x, player.z, animal.to)
+    if (animal.alarm <= 0 || (animal.quiet === 0 && distance < (bird ? 7.2 : 10.1))) {
+      animal.from = animal.to
+      animal.to = animal.to === animal.home ? animal.cover : animal.home
+      animal.duration = bird ? 2.65 : 2.55
+      animal.heading = Math.atan2(animal.to.x - animal.from.x, animal.to.z - animal.from.z)
+      animal.alarm = far
+      animal.age = 0
+    } else if (animal.to !== animal.home && animal.quiet === 0 && distance > 14 && range(player.x, player.z, animal.home) > 14) {
+      animal.from = animal.to
+      animal.to = animal.home
+      animal.heading = Math.atan2(animal.to.x - animal.from.x, animal.to.z - animal.from.z)
+      animal.duration = bird ? 3.35 : 3.7
+      animal.age = 0
+    }
+  }
+
+  private place(target: ReturnType<typeof batch>, index: number, x: number, y: number, z: number, yaw: number, scale: number, energy: number, glow = 0, horns = 0) {
+    this.pose.position.set(x,y,z)
+    this.pose.rotation.y = yaw
+    this.pose.scale.setScalar(scale)
     this.pose.updateMatrix()
     target.mesh.setMatrixAt(index,this.pose.matrix)
-    target.data.setXYZ(index,index*2.397,energy,glow)
+    target.data.setXYZW(index,index * 1.23,energy,glow,horns)
   }
 
-  update(dt:number,player:T.Vector3,active:boolean) {
-    this.clock.value+=Math.min(.06,dt)
-    const time=this.clock.value
-    this.flock.forEach((flock,group)=>{
-      const distance=Math.hypot(player.x-flock.x,player.z-flock.z)
-      if(active && distance<7.1 && flock.returnAge===0) {
-        flock.age=0
-        flock.yaw=Math.atan2(flock.x-player.x,flock.z-player.z)
-        flock.returnAge=time+16
-      }
-      if(flock.returnAge>0 && time>flock.returnAge && distance>10) {
-        flock.returnAge=0;flock.age=Infinity
-      }
-      flock.age+=dt
-      for(let j=0;j<5;j++) {
-        const index=group*5+j,u=spread(index+10),v=spread(index+31)
-        const flight=Math.max(0,flock.age-j*.095), launched=Number.isFinite(flight)
-        const heading=flock.yaw-Math.min(1.13,flight*.29)+(j-2)*.121
-        const arc=launched?Math.min(33,flight*3.55):0
-        const x=flock.x+u*1.2+Math.sin(heading)*arc,z=flock.z+v*1.35+Math.cos(heading)*arc
-        const lift=launched?smooth(flight/1.05)*2.55+arc*.095+.16*Math.sin(flight*10+j):0
-        this.place(this.birds,index,x,height(x,z)+.16+lift,z,launched?heading:time*.12+j*1.43,
-          .27*(launched?1-smooth((flight-5.4)/1.12):1),launched?1:0)
+  update(dt: number, player: Readonly<T.Vector3>, active: boolean, windStep = false, gust = 0) {
+    const step = Math.min(.12, dt)
+    this.clock.value += step
+    this.accumulated += step
+    this.markWake(player, active && windStep)
+    if (this.accumulated < rate) return
+    const remainder = this.accumulated % rate
+    const delta = this.accumulated - remainder
+    this.accumulated = remainder
+    if (this.waking) {
+      this.scatter(player)
+      this.stepStartX = player.x
+      this.stepStartZ = player.z
+      this.waking = windStep
+    }
+    const time = this.clock.value
+    const air = .23 + .19 * Math.sin(time * .87 + .8) + .32 * Math.min(1, gust)
+    this.wind = lerp(this.wind, air, Math.min(1, delta * 3))
+    this.flock.forEach((flock, group) => {
+      this.move(flock, delta, player, active, true)
+      const flying = Number.isFinite(flock.age)
+      for (let j = 0; j < flockSize; j++) {
+        const index = group * flockSize + j
+        const t = flying ? clamp((flock.age - j * .074) / flock.duration, 0, 1) : 1
+        const progress = smooth(t)
+        const arc = Math.sin(Math.PI * progress)
+        const wing = flying ? smooth(t * 14) * (1 - smooth((t - .83) * 6)) : 0
+        const bank = arc * flock.turn * (1.25 + this.wind) + spread(index + 7) * (.53 + .82 * arc)
+        const x = lerp(flock.from.x, flock.to.x, progress) + Math.cos(flock.heading) * bank
+        const z = lerp(flock.from.z, flock.to.z, progress) - Math.sin(flock.heading) * bank + spread(index + 24) * .65
+        const lift = Math.sin(Math.PI * t) ** .86 * (2.9 + .14 * j) + arc * this.wind
+        const y = lerp(flock.from.y, flock.to.y, progress) + .09 + lift
+        this.place(this.birds,index,x,y,z,flock.heading + (flying ? flock.turn * arc * .32 : spread(index) * 1.2),
+          flock.scale * (.90 + .15 * spread(index + 129)),wing)
       }
     })
-    bloomSites.forEach(([x,z],group)=>{
-      for(let j=0;j<6;j++) {
-        const index=group*6+j,angle=time*(.62+(j%3)*.19)+index*2.397
-        const xx=x+Math.cos(angle)*(1.5+spread(index+42)),zz=z+Math.sin(angle*1.23)*(1.1+spread(index+26))
-        const glow=group>=3 && j>=2?1:0
-        const size=glow?.23+.12*Math.sin(angle*2):.114+.025*Math.sin(angle*1.2)
-        this.place(this.insects,index,xx,height(xx,zz)+.58+.4*Math.sin(angle*.74),zz,-angle,size,1,glow)
+    this.bloom.forEach((b, group) => {
+      b.ox = clamp((b.ox + b.vx * delta) * Math.exp(-delta * .85), -2.4, 2.4)
+      b.oz = clamp((b.oz + b.vz * delta) * Math.exp(-delta * .85), -2.4, 2.4)
+      const drag = Math.exp(-delta * 2.7)
+      b.vx *= drag
+      b.vz *= drag
+      b.lift *= Math.exp(-delta * 1.16)
+      for (let j = 0; j < clusterSize; j++) {
+        const index = group * clusterSize + j, angle = time * (.59 + (j % 3) * .14) + index * 2.397
+        const x = b.x + Math.cos(angle) * (.82 + .5 * spread(index + 42)) + b.ox + this.wind * .44
+        const z = b.z + Math.sin(angle * 1.2) * (.85 + .43 * spread(index + 26)) + b.oz
+        const glow = b.shade && j >= 2 ? 1 : 0
+        this.place(this.insects,index,x,b.ground+.56+.31*Math.sin(angle*.74)+b.lift*(.64+j*.075),z,
+          -angle,glow ? .18 + .05 * spread(index) : .145 + .035 * spread(index),1,glow)
       }
     })
-    this.deer.forEach((deer,i)=>{
-      const distance=Math.hypot(player.x-deer.x,player.z-deer.z)
-      if(active && distance<10.8 && !deer.returnAge){
-        deer.age=0;deer.yaw=Math.atan2(deer.x-player.x,deer.z-player.z);deer.returnAge=time+24
-      }
-      if(deer.returnAge>0 && time>deer.returnAge && distance>15){deer.age=Infinity;deer.returnAge=0}
-      deer.age+=dt
-      const flee=Number.isFinite(deer.age), run=flee?Math.max(0,deer.age-.42):0
-      const heading=(flee?deer.yaw:i*2.7)+Math.min(.46,run*.12)
-      const stride=Math.min(26,run*4.4),x=deer.x+Math.sin(heading)*stride,z=deer.z+Math.cos(heading)*stride
-      const jump=run>0?.25*Math.abs(Math.sin(run*7)):0
-      this.place(this.animals,i,x,height(x,z)+jump,z,heading,deer.scale*(1-smooth((run-4.7)/1.2)),
-        flee?1:distance<13.5?.69:0)
+    this.deer.forEach((animal, i) => {
+      this.move(animal,delta,player,active,false)
+      const fleeing = Number.isFinite(animal.age)
+      const run = fleeing ? clamp((animal.age - .30) / (animal.duration - .30), 0, 1) : 1
+      const progress = smooth(run)
+      const arc = Math.sin(Math.PI * progress) * .83 * animal.turn
+      const x = lerp(animal.from.x, animal.to.x, progress) + Math.cos(animal.heading) * arc
+      const z = lerp(animal.from.z, animal.to.z, progress) - Math.sin(animal.heading) * arc
+      const view = range(player.x, player.z, animal.to)
+      const bound = fleeing ? smooth(run * 12) * (1 - smooth((run - .82) * 5.55)) : 0
+      const jump = bound * .23 * Math.abs(Math.sin(run * 23))
+      this.place(this.animals,i,x,height(x,z)+jump,z,animal.heading,animal.scale,
+        fleeing ? .57 + bound * .43 : clamp((14.7-view) * .16,0,.56),0,i%2===0 ? 1 : 0)
     })
-    for(const b of [this.birds,this.insects,this.animals]) {
-      b.mesh.instanceMatrix.needsUpdate=true
-      b.data.needsUpdate=true
+    for (const b of [this.birds,this.insects,this.animals]) {
+      b.mesh.instanceMatrix.needsUpdate = true
+      b.data.needsUpdate = true
     }
   }
 }
