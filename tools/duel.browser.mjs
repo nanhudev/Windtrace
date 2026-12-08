@@ -8,6 +8,24 @@ export async function verifyDuel(page, url) {
   await page.waitForFunction(() => !!window.travelerReview)
   await page.getByRole('button', { name: /防反试炼/ }).click()
 
+  await page.evaluate(() => {
+    const g = window.travelerReview.g
+    const edge = g.hero.tip.clone(), offset = edge.clone()
+    const gap = (p, rig) => {
+      edge.subVectors(rig.tip, rig.base)
+      const t = Math.max(0, Math.min(1, offset.subVectors(p, rig.base).dot(edge) / (edge.lengthSq() || 1)))
+      return offset.copy(rig.base).addScaledVector(edge, t).distanceTo(p)
+    }
+    const samples = window.duelSteelSamples = []
+    const contact = g.playContact.bind(g)
+    g.playContact = (kind, point, direction, foe) => {
+      if (kind === 'parry' && !foe.rangedBeat && !foe.radial && foe.kind !== 'beast') {
+        samples.push({ foe: foe.kind, move: foe.beat.style, defender: gap(point, g.hero), attacker: gap(point, foe.rig) })
+      }
+      return contact(kind, point, direction, foe)
+    }
+  })
+
   const start = await page.evaluate(() => {
     const { g, step, render } = window.travelerReview
     const foe = g.trialEnemy
@@ -170,6 +188,17 @@ export async function verifyDuel(page, url) {
     key('KeyQ', 'keyup')
 
     start()
+    let guardianParries = 0
+    for (const attack of attacks.guardian.slice(0, 2)) {
+      const steelGuardian = g.spawn('guardian', 0, 3.36)
+      steelGuardian.face = 0
+      steelGuardian.wind(attack)
+      until(() => steelGuardian.flash)
+      press('KeyQ')
+      until(() => g.parries > 0)
+      guardianParries += g.parries
+      start()
+    }
     const guardian = g.spawn('guardian', 0, 3.36)
     guardian.face = 0
     guardian.wind(attacks.guardian[2])
@@ -233,8 +262,17 @@ export async function verifyDuel(page, url) {
     outsider.wind()
     step(2)
     const altar = { isolated: g.duelArena, boss: boss.alert, outsider: outsider.state, attack: outsider.attackLive }
-    return { guard, danger, dangerFrame, dash, jump, opening, finisher, altar, arrow }
+    return { guard, danger, dangerFrame, dash, jump, opening, finisher, altar, arrow, guardianParries }
   })
+  const samples = await page.evaluate(() => window.duelSteelSamples)
+  for (const kind of ['roamer', 'duelist', 'guardian']) {
+    const contacts = samples.filter(s => s.foe === kind)
+    assert.ok(contacts.length > 0, 'No confirmed bind against ' + kind)
+    const worst = Math.max(...contacts.map(s => Math.max(s.defender, s.attacker)))
+    console.log('Bound steel', kind, JSON.stringify({ samples: contacts.length, maxFlashGap: worst }))
+    assert.ok(worst < .025, 'Clash left the displayed steel: ' + JSON.stringify(contacts))
+  }
+  assert.equal(check.guardianParries, 2)
   const { dangerFrame, ...results } = check
   console.log('World combat checks', JSON.stringify(results))
   assert.equal(check.guard.hp, 100)

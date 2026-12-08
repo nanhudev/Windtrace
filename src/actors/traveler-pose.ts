@@ -144,7 +144,13 @@ export class TravelerPose {
     // Pick the incoming steel nearest the forward crossing plane, away from its hilt.
     const offset = ray.set(.04, 1.35, 1.16).sub(target)
     target.addScaledVector(line, clamp(offset.dot(line) / Math.max(line.lengthSq(), 1e-8), .14, .97))
-    if (target.z < .21) return
+    // A high hammer can run over the hood before its damaging beat. Present
+    // the hilt on the incoming side, so the returning edge clears the temple.
+    const high = ease((target.y - 1.66) / .30)
+    if (target.z < .21 && (high < .85 || target.z < -.56)) return
+    const roof = high * ease((.56 - target.z) / .57)
+    hilt.x += ((target.x < 0 ? -.255 : .255) - hilt.x) * roof
+    hilt.y += (1.34 - hilt.y) * roof
     const distance = target.distanceTo(hilt)
     // Reach only for the excess. The two shoulder spheres still limit both hands.
     if (distance > 1.57) hilt.lerp(target, Math.min(.19, distance - 1.57) / distance)

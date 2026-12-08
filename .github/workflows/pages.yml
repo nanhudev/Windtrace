@@ -38,7 +38,7 @@ jobs:
             if curl -fs http://127.0.0.1:4187/ -o /dev/null; then break; fi
             sleep 0.5
           done
-          node tools/attack-warning.browser.mjs
+          node tools/attack-warning.browser.mjs --duel
           node tools/katana.browser.mjs
       - name: Keep katana and contact frames
         if: github.event_name == 'pull_request' && !cancelled()

@@ -67,6 +67,9 @@ export function bladeClashPoint(out: Vector3, defender: BladeSockets, impactPoin
   defenderEdge.set(defender.base, defender.tip).closestPointToPoint(impactPoint, true, out)
   if (!incoming) return out
   let time = 1, bestGap = edgeGap(defender, incoming, time)
+  // A posed bind wins over an earlier mathematical crossing: the impact frame
+  // holds the current blade surfaces still while the sparks leave them.
+  if (bestGap <= .018 ** 2) return out.lerpVectors(onDefender, onIncoming, .5)
   for (let t = .75; t >= 0 && bestGap > 1e-8; t -= .25) {
     const gap = edgeGap(defender, incoming, t)
     if (gap < bestGap) { bestGap = gap; time = t }

@@ -232,7 +232,7 @@ export class Rig {
     this.traveler?.trackGuard(base, tip)
   }
   meetGuard(base: T.Vector3, tip: T.Vector3) {
-    if (this.traveler?.meetGuard(base, tip)) this.sampleBlade()
+    if (this.traveler?.meetGuard(base, tip)) this.captureBlade('BladeBase', 'BladeTip', false)
   }
   setHitFlash(remaining: number) {
     this.enemyHit.value = clamp(remaining / .08, 0, 1)
@@ -258,10 +258,12 @@ export class Rig {
     this.captureBlade(tail ? 'Tail' : stomp ? 'ShinR' : 'BladeBase',
       tail ? 'TailTip' : stomp ? 'FootR' : 'BladeTip')
   }
-  private captureBlade(base = 'BladeBase', tip = 'BladeTip') {
+  private captureBlade(base = 'BladeBase', tip = 'BladeTip', advance = true) {
     this.scabbard?.capture()
-    this.prevBase.copy(this.base)
-    this.prevTip.copy(this.tip)
+    if (advance) {
+      this.prevBase.copy(this.base)
+      this.prevTip.copy(this.tip)
+    }
     this.nodes[base].getWorldPosition(this.base)
     this.nodes[tip].getWorldPosition(this.tip)
     if (!this.initialized || this.weaponSocket !== tip) {
@@ -270,7 +272,7 @@ export class Rig {
       this.initialized = true
     }
     this.weaponSocket = tip
-    this.poseHistory?.capture()
+    this.poseHistory?.capture(advance)
   }
   private sampleBlade() { this.captureBlade() }
   dispose() {

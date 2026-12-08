@@ -31,6 +31,17 @@ test('clash glints resolve the same instant on both moving blades', () => {
   assert.deepEqual(threat.base.toArray(), [.8, .5, .74])
 })
 
+test('a visible bind on the frozen pose wins over an older crossing', () => {
+  const base = new V(-1, 1, 0), tip = new V(1, 1, 0)
+  const defender = { base, tip, prevBase: base, prevTip: tip }
+  const threat = {
+    prevBase: new V(-.6, .4, 0), prevTip: new V(-.6, 1.5, 0),
+    base: new V(.7, .4, .01), tip: new V(.7, 1.5, .01),
+  }
+  const p = bladeClashPoint(new V(), defender, base, threat)
+  assert.ok(p.distanceTo(new V(.7, 1, .005)) < 1e-6)
+})
+
 test('radial and separated weapon contacts stay on the defending edge, including a collapsed pose', () => {
   const base = new V(0, 1, 0), tip = new V(0, 1, 2)
   const defender = { base, tip, prevBase: base, prevTip: tip }
