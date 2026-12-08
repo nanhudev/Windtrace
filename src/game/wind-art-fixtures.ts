@@ -1,6 +1,6 @@
 import { PerspectiveCamera, type Scene } from 'three'
 import type { EnemyKind } from '../actors/enemy'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../core/config'
+import { AIR_IAI_STAGE, TUNE, WIND_SLASH_STAGE, deltaAngle } from '../core/config'
 import { report, screenshot } from '../core/capture'
 import type { Film } from '../render/film'
 import { attacks } from './enemy-attacks'
@@ -37,15 +37,14 @@ export async function windArtChecks(game: Run, film: Film) {
     film.render(game.scene.parent as Scene, camera, game.elapsed, game.film, 0, 0, game.windChargeCenter, game.windCharge)
     frames.push(screenshot(film.canvas, 'wind-art-' + name))
   }
+  game.start(143)
+  const checkpoint = game.checkpoint()!
+  const foes = checkpoint.foes.map(() => 0)
   const begin = (earned = 0, techniques: Technique[] = [], energy = 34) => {
-    game.start(143)
-    const checkpoint = game.checkpoint()!
-    game.start(143, false, { checkpoint: { ...checkpoint, totalXp: earned, techniques, wind: { energy, cooldowns: {} } } })
-    for (const enemy of game.enemies) {
-      enemy.rig.dispose()
-      game.effects.remove(enemy.id)
-    }
-    game.enemies.length = 0
+    game.start(143, false, { checkpoint: { ...checkpoint, foes, totalXp: earned, techniques,
+      wind: { energy, cooldowns: {} } } })
+    game.defeated.clear()
+    game.kills = 0
     game.input.setControls('drag', 'both')
   }
   const target = (kind: EnemyKind, x: number, z: number, hp?: number) => {
@@ -55,11 +54,12 @@ export async function windArtChecks(game: Run, film: Film) {
     return enemy
   }
   const timedGuard = (enemy: ReturnType<typeof target>, mouse = false) => {
+    const parries = game.parries
     enemy.wind()
     step(140, () => enemy.cueShown)
     if (mouse) tap(2)
     else key('KeyQ')
-    step(40, () => game.parries > 0)
+    step(40, () => game.parries > parries)
   }
 
   const pool = game.effects.wind.group.children.map(child => child.uuid)
@@ -92,12 +92,14 @@ export async function windArtChecks(game: Run, film: Film) {
   game.hp = 65
   const incoming = target('roamer', 0, 3.24, 155)
   const reach = target('roamer', -.32, -.9, 155)
+  const flank = target('roamer', 3.28, .65, 155)
   timedGuard(incoming, true)
   const braced = game.windHud
   const hpAfterParry = game.hp
   const filmBefore = game.film
   const parryHp = incoming.hp
   const parryOpenedFinisher = incoming.canFinish
+  const postureFinisher = game.finishTarget === incoming
   key('KeyE'); step(1)
   const after = game.windHud
   const instant = game.sword.stage === WIND_SLASH_STAGE && saw('wind-slash')
@@ -108,15 +110,19 @@ export async function windArtChecks(game: Run, film: Film) {
     game.parries === 1 && filmBefore >= .9 && braced.windEnergy === 40 && braced.skills[1].cooldownRemaining === 0 &&
     hpAfterParry === 77 && braced.skills[0].isParryEnhanced && braced.skills[0].isReady &&
     after.windEnergy === 40 && instant && filmOnCast === 0 &&
-    parryOpenedFinisher && !incoming.canFinish && incoming.hp === parryHp - 77 && reach.hp === 102,
+    parryOpenedFinisher && postureFinisher && !incoming.canFinish &&
+    incoming.hp === parryHp - 77 && reach.hp === 102 && meshCount('wind-art-sever') === 1,
     { parries: game.parries, filmBefore, filmOnCast, hpAfterParry, instant, attack: incoming.hp,
-      reach: reach.hp, parryOpenedFinisher, finisherConsumed: !incoming.canFinish, braced, after })
+      reach: reach.hp, parryOpenedFinisher, postureFinisher, finisherConsumed: !incoming.canFinish, braced, after })
+  step(55)
+  check('the enhanced gold cut also sweeps the widened flank', flank.hp === 102, { hp: flank.hp })
 
   for (const binding of ['KeyF', 'Digit1']) {
     begin(45, ['swallowfall'])
     const early = target('roamer', -.32, 2.2, 130)
     const late = target('beast', .2, -3.04, 160)
     key(binding)
+    if (binding === 'Digit1') tap()
     step(31, () => saw('pursuit-ready'))
     const displacement = Math.hypot(game.physics.pos.x, game.physics.pos.z - 5)
     const afterDash = game.windHud
@@ -125,7 +131,23 @@ export async function windArtChecks(game: Run, film: Film) {
       displacement > 7.85 && displacement < 8.9 && early.hp === 106 && late.hp === 136 &&
       afterDash.windEnergy === 0 && afterDash.skills[1].cooldownRemaining > 5.2 && ghosts === 3,
       { early: early.hp, late: late.hp, displacement, ghosts, state: afterDash })
-    if (binding !== 'KeyF') continue
+    const turn = Math.atan2(late.pos.x - game.physics.pos.x, late.pos.z - game.physics.pos.z)
+    check(binding + ' faces a live pierced target during the turn stop',
+      Math.abs(deltaAngle(game.physics.facing, turn)) < .1 && game.stop >= windTune.pursuit.turnStop &&
+      meshCount('wind-art-pursuit-seam') === 1, { facing: game.physics.facing, turn, stop: game.stop })
+    if (binding === 'Digit1') {
+      step(1, () => saw('pursuit-rise'))
+      tap()
+      step(1)
+      key('Space')
+      step(80, () => saw('air-iai-land'))
+      check('an early click during F, then click and Space during recovery, execute lift and dive in order',
+        ['pursuit-rise', 'pursuit-lift', 'air-iai', 'air-iai-land'].every((name, i, moves) => {
+          const index = game.events.findIndex(e => e.name === name)
+          return index >= 0 && (!i || index > game.events.findIndex(e => e.name === moves[i - 1]))
+        }), { events: game.events.slice(-16) })
+      continue
+    }
     frame('pursuit')
     tap()
     step(60, () => saw('pursuit-lift'))
@@ -133,12 +155,31 @@ export async function windArtChecks(game: Run, film: Film) {
     const wing = target('roamer', game.physics.pos.x + 3.2, game.physics.pos.z, 130)
     key('Space'); tap()
     step(1)
-    const air = game.sword.stage === IAI_STAGE && saw('air-iai')
+    const air = game.sword.stage === AIR_IAI_STAGE && saw('air-iai')
     step(140, () => saw('air-iai-land'))
     check('F follows into a lift and Space + left click lands a wider Iai with a 15-point refund',
       lifted && air && saw('air-iai-land') && wing.hp === 112 && game.wind.energy >= 15,
       { lifted, air, wing: wing.hp, energy: game.wind.energy, events: game.events.slice(-14) })
   }
+
+  begin(120, ['stillwater', 'resonance'], 5)
+  const firstDuel = target('roamer', 0, 3.28, 150)
+  timedGuard(firstDuel)
+  key('KeyF'); step(45)
+  const firstDamage = 150 - firstDuel.hp
+  const intent = game.swordIntent
+  const stillCooling = game.windHud.skills[1].cooldownRemaining > 4
+  firstDuel.enter('broken', 20)
+  game.physics.reset(0, 5)
+  const secondDuel = target('guardian', 0, 3.3, 150)
+  timedGuard(secondDuel)
+  const ready = game.windHud.skills[1].isReady
+  key('KeyF'); step(45)
+  check('two precise parries relay into two F casts while the main cooldown would still be running',
+    firstDamage === 24 && intent === 2 && stillCooling && ready && game.parries === 2 &&
+    game.events.filter(e => e.name === 'parry-pursuit').length === 2 && saw('resonance') &&
+    secondDuel.hp === 102 && secondDuel.state === 'broken' && game.swordIntent === 0,
+    { firstDamage, intent, stillCooling, ready, second: secondDuel.hp, posture: secondDuel.state, events: game.events.slice(-20) })
 
   begin(45, ['ward'])
   const lunging = target('beast', 4.8, 5, 130)
@@ -169,23 +210,25 @@ export async function windArtChecks(game: Run, film: Film) {
     { reflected, enemy: swordMaster.hp, hp: game.hp, events: game.events.slice(-12) })
 
   begin(45, ['ward'])
-  const scout = target('wisp', 0, -4.3, 96)
+  const scout = target('wisp', 0, -4.3, 54)
   scout.wind()
   step(180, () => saw('wind-arrow'))
   game.physics.reset(2.8, 5)
   step(69)
   key('KeyC'); step(1)
-  step(120, () => scout.hp < 96)
-  check('C retraces a curving scout arrow back to its sender for 54 damage',
-    saw('wind-reflect') && scout.hp === 42 && game.hp === 100,
+  step(120, () => scout.hp < 54)
+  check('C retraces a curving scout arrow and kills its sender with 54 reflected damage',
+    saw('wind-reflect') && saw('wind-reflect-hit') && scout.hp === 0 && game.hp === 100 && game.kills === 1,
     { scout: scout.hp, hp: game.hp, events: game.events.slice(-12) })
+  frame('reflection')
 
   for (const binding of ['KeyX', 'Digit3']) {
     begin(120, ['ward', 'piercing'], 100)
     const boss = target('duelist', 0, -4.6, 212)
     const adjacent = target('roamer', 3.8, -1, 130)
     key(binding); step(38)
-    const charging = boss.hp === 212 && game.windCharge > .8
+    const charging = boss.hp === 212 && game.windCharge > .8 &&
+      meshCount('wind-art-charge-inflow') === 1 && meshCount('wind-art-charge-ring') === 1
     if (binding === 'KeyX') frame('charge')
     step(5, () => saw('release-cut'))
     const released = boss.hp
@@ -194,11 +237,19 @@ export async function windArtChecks(game: Run, film: Film) {
       frame('release')
     }
     const cuts = meshCount('wind-art-release')
+    const marks = meshCount('wind-art-release-mark')
     step(40, () => saw('release-detonate'))
+    const delayed = (game.events.find(e => e.name === 'release-detonate')?.t ?? 0) -
+      (game.events.find(e => e.name === 'release-cut')?.t ?? 0)
     check(binding + ' spends all marks, holds 350 ms, then strikes and detonates after 250 ms',
       charging && released === 173 && boss.hp === 119 && adjacent.hp === 130 &&
-      saw('release-detonate') && game.stop === windTune.release.hitstop && game.wind.energy === 0 && cuts >= 4,
-      { charging, released, boss: boss.hp, adjacent: adjacent.hp, cuts, stop: game.stop, state: game.windHud })
+      Math.abs(delayed - windTune.release.aftershock) <= TUNE.step && game.stop === windTune.release.hitstop &&
+      game.wind.energy === 0 && cuts >= 4 && marks === 3 && meshCount('wind-art-release-burst') === 3,
+      { charging, released, boss: boss.hp, adjacent: adjacent.hp, cuts, marks, delayed, stop: game.stop, state: game.windHud })
+    if (binding === 'KeyX') {
+      step(8)
+      frame('detonate')
+    }
   }
 
   begin(120, ['piercing', 'vortex'], 100)
@@ -227,6 +278,42 @@ export async function windArtChecks(game: Run, film: Film) {
   check('a timed Shift gives 28 wind once and builds a slowing vortex',
     saw('near-dodge') && saw('vortex') && game.wind.energy === 38 && attacker.windSlow > 0 && game.hp === 100,
     { energy: game.wind.energy, hp: game.hp, slow: attacker.windSlow, events: game.events.slice(-12) })
+
+  begin(120, ['vortex', 'afterimage'], 10)
+  const chaser = target('roamer', 0, 3.47, 130)
+  const edge = target('roamer', 2.82, 5, 130)
+  chaser.wind()
+  step(150, () => chaser.secondsToImpact < .135)
+  key('ShiftLeft')
+  step(40, () => saw('afterimage'))
+  const stepRefreshed = game.windStepCharge === 1
+  step(80, () => saw('afterimage-hit'))
+  const draw = game.events.find(e => e.name === 'vortex')
+  const echo = game.events.find(e => e.name === 'afterimage-hit')
+  const echoDelay = (echo?.t ?? 0) - (draw?.t ?? 0)
+  check('Vortex draws enemies before Afterimage expands into a single cyan cut',
+    stepRefreshed && Math.abs(echoDelay - .46) < .022 && edge.hp === 98 &&
+    game.events.filter(e => e.name === 'afterimage-hit').length === 1 && meshCount('wind-art-echo-cut') === 1,
+    { stepRefreshed, echoDelay, edge: edge.hp, events: game.events.slice(-14) })
+  frame('echo')
+
+  begin(120, ['whitewake', 'chainstar'])
+  game.hero.carry.draw('attack')
+  game.hero.carry.advance(.2)
+  const firstWave = target('roamer', .1, -2.1, 140)
+  const secondWave = target('roamer', 5.65, -2.1, 140)
+  const thirdWave = target('roamer', 11.25, -2.1, 140)
+  for (let stage = 0; stage < 3; stage++) {
+    tap()
+    step(55, () => game.sword.stage === stage && game.sword.phase > .49)
+  }
+  step(82, () => saw('chainstar'))
+  const jumps = game.events.filter(e => e.name === 'chainstar').map(e => e.id)
+  check('a distant third-strike Whitewake hit launches two distinct chained arcs with per-hop range',
+    firstWave.hp === 115 && secondWave.hp === 124 && thirdWave.hp === 124 &&
+    jumps.join() === [secondWave.id, thirdWave.id].join(),
+    { hp: [firstWave.hp, secondWave.hp, thirdWave.hp], jumps, events: game.events.slice(-14) })
+  frame('chain')
 
   begin(45, ['vacuum'], 10)
   game.hero.carry.draw('attack')

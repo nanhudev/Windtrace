@@ -174,7 +174,10 @@ export class HUD {
     const prompt = g.practice && g.trial.wait > 0 ? '<strong>通过</strong><span>进入下一阶</span>' :
       g.practice && g.trial.finished ? '<strong>剑意试炼完成</strong>' :
       g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · ' + (g.finishTarget && !g.practice ? '绝杀' : '反击') + '</span>' +
-      (g.canWindSlash ? '<span>E · 断风·大斜斩（零耗）</span>' : '') :
+      (g.canWindSlash ? '<span>E · 断风·大斜斩（零耗）</span>' : '') +
+      (g.canParryPursuit ? '<span>F · 追风</span>' : '') :
+      g.pursuitPrompt === 'rise' ? '<strong>追风</strong><span>左键 · 挑空</span>' :
+      g.pursuitPrompt === 'dive' ? '<strong>挑空</strong><span>Space + 左键 · 下劈</span>' :
       g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 / E · 追击</span>' :
       g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
         (g.windSlashExecuted ? '斩杀' : '斜斩命中') + '</strong><span>−' +

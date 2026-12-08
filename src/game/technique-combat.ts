@@ -11,6 +11,7 @@ export type TechniqueStroke = {
   landed: boolean
   sentWave: boolean
   chained: boolean
+  undertow?: boolean
 }
 
 const wave = techniqueTune.wave

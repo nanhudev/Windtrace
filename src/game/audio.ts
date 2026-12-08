@@ -1,5 +1,6 @@
 import { clamp } from '../core/config'
 import type { ImpactKind } from './impact'
+import { windTune } from './wind-arts'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
 export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'uiVolume'
 type Channel = 'effects' | 'opening' | 'menu' | 'master'
@@ -223,6 +224,19 @@ export class Sound {
     this.air(820, 4600, 0.16, 0.52, 0.72)
     this.air(2200, 690, 0.23, 0.24, 1.1)
     this.tone(186, 50, 0.17, 0.27, 'triangle')
+  }
+  windTear() {
+    this.air(980, 7150, .09, .72, .95)
+    this.air(3300, 470, .16, .45, 1.42)
+    this.tone(156, 43, .17, .35, 'triangle')
+  }
+  windInhale() {
+    this.air(180, 5150, windTune.release.charge, .62, 1.75, 0, 'effects', .23)
+    this.tone(52, 117, windTune.release.charge, .24, 'sine', .19)
+  }
+  windBurst(heavy = false) {
+    this.air(1450, 175, heavy ? .41 : .26, .54, .65)
+    this.tone(heavy ? 96 : 150, 38, .25, .44, 'triangle')
   }
   windSlashExecute() {
     this.air(3300, 460, 0.13, 0.47)

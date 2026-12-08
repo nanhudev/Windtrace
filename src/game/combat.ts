@@ -1,7 +1,7 @@
 import { rootDistance } from '../actors/strokes'
 import { Triangle, Vector3 } from 'three'
 import type { EnemyRank } from '../actors/enemy'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
+import { AIR_IAI_STAGE, IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
 
 export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
   const spec = TUNE.combat.windSlash
@@ -92,7 +92,7 @@ export class Sword {
   get window() { return TUNE.combat.guardWindow + this.guardExtension }
   drive = 0
   get move() { return this.stage }
-  get iai() { return this.stage === IAI_STAGE }
+  get iai() { return this.stage === IAI_STAGE || this.stage === AIR_IAI_STAGE }
   get guardPhase() {
     return clamp((this.guardAge + TUNE.step) / TUNE.combat.guardRaise, 0, 1)
   }
@@ -124,6 +124,7 @@ export class Sword {
   }
   get spec() {
     if (this.stage === WIND_SLASH_STAGE) return TUNE.combat.windSlash
+    if (this.stage === AIR_IAI_STAGE) return TUNE.combat.airIai
     if (this.iai) return TUNE.combat.iai
     return this.stage === 3
       ? TUNE.combat.counter
@@ -216,7 +217,7 @@ export class Sword {
       )
         this.cut(this.iai ? this.iaiFollowup : this.stage + 1)
       else if (p >= 1) {
-        this.lastStage = this.iai ? this.iaiFollowup - 1 : this.stage
+        this.lastStage = this.stage === IAI_STAGE ? this.iaiFollowup - 1 : this.stage
         this.stage = -1
         this.comboGrace = TUNE.combat.comboGrace
       }

@@ -1,7 +1,7 @@
 import type { JourneyResult, summarizeJourney } from '../flow/persistence'
 import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
-import { maxTechniqueRank, styles, techniques } from '../game/techniques'
+import { maxTechniqueRank, styles, techniqueLink, techniques } from '../game/techniques'
 import { windArts } from '../game/wind-arts'
 import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/settings'
 
@@ -143,6 +143,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
       const card = techniques[id]
       const school = styles[card.style]
       const rank = g.growth.rank(id) + 1
+      const link = techniqueLink(id, g.growth.learned)
       return `
         <button class="insight-card" data-action="learn" data-technique="${id}" data-style="${card.style}">
           <span class="insight-card-school">
@@ -151,6 +152,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
           </span>
           <strong>${card.name}</strong>
           <span class="insight-card-detail">${card.description}</span>
+          ${link ? `<span class="insight-card-link">${link}</span>` : ''}
           <kbd>${index + 1}</kbd>
         </button>`
     }).join('')

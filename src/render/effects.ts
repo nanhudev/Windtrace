@@ -51,10 +51,10 @@ export class Effects {
   private debugGeo = new T.BufferGeometry()
   private debugPositions = new T.BufferAttribute(new Float32Array((6 + 26 * maxContacts) * 3), 3).setUsage(T.DynamicDrawUsage)
   private debugCount = 0
-  constructor(public scene: T.Object3D) {
-    this.techniques = new TechniqueEffects(scene)
+  constructor(public scene: T.Object3D, ground?: (x: number, z: number) => number) {
+    this.techniques = new TechniqueEffects(scene, ground)
     this.signals = new CombatSignals(scene)
-    this.wind = new WindArtEffects(scene)
+    this.wind = new WindArtEffects(scene, ground)
     const spike = new T.BufferGeometry()
     spike.setAttribute(
       'position',

@@ -56,6 +56,8 @@ function ribbon(segments: number, tapered: boolean) {
     depthWrite: false,
     side: T.DoubleSide,
     forceSinglePass: true,
+    blending: T.AdditiveBlending,
+    toneMapped: false,
     vertexShader: vertex,
     fragmentShader: fragment,
     uniforms: {
@@ -86,6 +88,29 @@ function lightLine(size: number, color: T.Color) {
 }
 
 // This low-poly silhouette is only drawn during windstep and dissolves in place.
+const echoMaterial = new T.ShaderMaterial({
+  uniforms: { fade: { value: 0 } },
+  vertexShader: /* glsl */ `
+    varying vec3 local;
+    void main() {
+      local = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform float fade;
+    varying vec3 local;
+    void main() {
+      float current = .55 + .45 * sin(local.y * 23. - local.x * 5. + fade * 13.);
+      float noise = fract(sin(dot(floor(local.xy * 29.), vec2(12.9898, 78.233))) * 43758.5453);
+      float dissolve = smoothstep(.25, .6, noise * .46 + fade);
+      gl_FragColor = vec4(mix(vec3(.04, 1.9, 1.2), vec3(.62, 2.7, 2.42), current), fade * dissolve * (.32 + .32 * current));
+    }
+  `,
+  transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
+  blending: T.AdditiveBlending, toneMapped: false,
+})
+
 function cloakSilhouette() {
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute([
@@ -102,6 +127,7 @@ function cloakSilhouette() {
 }
 
 export class TechniqueEffects {
+  readonly group = new T.Group()
   private rings = Array.from({ length: 5 }, () => ({
     ...ribbon(ringSteps, false), origin: new T.Vector3(), reach: 0, life: 0, length: 0,
   }))
@@ -109,20 +135,17 @@ export class TechniqueEffects {
     ...ribbon(techniqueTune.wave.segments, true), arc: undefined as GroundArc | undefined, life: 0,
   }))
   private bolts = Array.from({ length: 4 }, () => ({
-    ...lightLine(24, colors.silver), life: 0,
+    ...ribbon(12, true), life: 0,
   }))
   private trail = lightLine(64, colors.jade)
   private ghostShape = cloakSilhouette()
   private echoes = Array.from({ length: 4 }, () => ({
-    mesh: new T.Mesh(this.ghostShape, new T.MeshBasicMaterial({
-      color: new T.Color(0.15, 1.85, 1.42), transparent: true, depthWrite: false,
-      side: T.DoubleSide, forceSinglePass: true, blending: T.AdditiveBlending,
-    })),
+    mesh: new T.Mesh(this.ghostShape, echoMaterial.clone()),
     life: 0, length: 0, power: 0,
   }))
   private time = 0
 
-  constructor(scene: T.Object3D) {
+  constructor(scene: T.Object3D, private readonly ground = height) {
     for (const [entries, name] of [
       [this.rings, 'technique-ring'],
       [this.waves, 'whitewake-crescent'],
@@ -132,11 +155,12 @@ export class TechniqueEffects {
       for (const [index, entry] of entries.entries()) {
         entry.mesh.name = name + '-' + index
         entry.mesh.visible = false
-        scene.add(entry.mesh)
+        this.group.add(entry.mesh)
       }
     }
     this.trail.mesh.name = 'technique-blade-aura'
-    scene.add(this.trail.mesh)
+    this.group.add(this.trail.mesh)
+    scene.add(this.group)
   }
 
   ring(origin: T.Vector3, radius: number, tint: Tint) {
@@ -148,19 +172,19 @@ export class TechniqueEffects {
     slot.material.uniforms.tint.value.copy(colors[tint])
   }
 
-  whitewake(arc: GroundArc, facing: number) {
+  whitewake(arc: GroundArc, facing: number, vacuum = false) {
     const slot = this.waves.find((item) => item.arc === arc) ??
       this.waves.find((item) => item.life <= 0) ??
       this.waves.reduce((a, b) => a.life < b.life ? a : b)
     slot.arc = arc
     slot.life = 0.17
-    slot.material.uniforms.tint.value.copy(colors.silver)
+    slot.material.uniforms.tint.value.copy(vacuum ? colors.jade : colors.silver)
     const fx = Math.sin(facing), fz = Math.cos(facing)
     arc.front.forEach((front, i) => {
       const across = i * 2 / techniqueTune.wave.segments - 1
-      const wake = .36 + .81 * (1 - across * across)
+      const wake = .4 + (vacuum ? 1.74 : 1.15) * (1 - across * across)
       const x = front.x - fx * wake, z = front.z - fz * wake
-      slot.points.setXYZ(2 * i, x, height(x, z) + techniqueTune.wave.height, z)
+      slot.points.setXYZ(2 * i, x, this.ground(x, z) + techniqueTune.wave.height, z)
       slot.points.setXYZ(2 * i + 1, front.x, front.y, front.z)
     })
     slot.points.needsUpdate = true
@@ -169,28 +193,31 @@ export class TechniqueEffects {
   chain(from: T.Vector3, to: T.Vector3) {
     const slot = this.bolts.find((item) => item.life <= 0) ??
       this.bolts.reduce((a, b) => a.life < b.life ? a : b)
-    slot.life = .23
+    slot.life = .32
+    slot.material.uniforms.tint.value.copy(colors.jade)
     along.subVectors(to, from).normalize()
     across.crossVectors(along, up).normalize()
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12
+      const taper = Math.sin(t * Math.PI)
+      const noise = Math.sin(i * 3.8)
+      point.lerpVectors(from, to, t).addScaledVector(across, noise * .38 * taper)
+      point.y += taper * (.36 + noise * .25)
       for (let j = 0; j < 2; j++) {
-        const t = (i + j) / 12
-        const noise = Math.sin((i + j) * 3.8)
-        point.lerpVectors(from, to, t).addScaledVector(across, noise * .24 * Math.sin(t * Math.PI))
-        point.y += Math.sin(t * Math.PI) * (.27 + noise * .17)
-        slot.points.setXYZ(i * 2 + j, point.x, point.y, point.z)
+        const edge = (j * 2 - 1) * (.06 + .14 * taper)
+        slot.points.setXYZ(i * 2 + j, point.x + edge * across.x, point.y + edge, point.z + edge * across.z)
       }
     }
     slot.points.needsUpdate = true
   }
 
-  ghost(origin: T.Vector3, facing: number, echo: boolean) {
+  ghost(origin: T.Vector3, facing: number, echo: boolean, duration = echo ? techniqueTune.echo.delay + .12 : .25) {
     const slot = this.echoes.find((item) => item.life <= 0) ??
       this.echoes.reduce((a, b) => a.life < b.life ? a : b)
     slot.mesh.position.copy(origin)
     slot.mesh.rotation.y = facing
-    slot.length = slot.life = echo ? techniqueTune.echo.delay + 0.12 : 0.25
-    slot.power = echo ? .62 : .31
+    slot.length = slot.life = duration
+    slot.power = echo ? 1 : .53
   }
 
   bladeAura(base: T.Vector3, tip: T.Vector3, tone: BladeTone | 'gold') {
@@ -232,7 +259,7 @@ export class TechniqueEffects {
           const length = Math.max(0, radius - (1 - j) * (.22 + .14 * (1 - fade)))
           const x = ring.origin.x + Math.sin(a) * length
           const z = ring.origin.z + Math.cos(a) * length
-          ring.points.setXYZ(i * 2 + j, x, height(x, z) + .075, z)
+          ring.points.setXYZ(i * 2 + j, x, this.ground(x, z) + .075, z)
         }
       }
       ring.points.needsUpdate = true
@@ -247,14 +274,14 @@ export class TechniqueEffects {
     for (const bolt of this.bolts) {
       bolt.life = Math.max(0, bolt.life - dt)
       bolt.mesh.visible = bolt.life > 0
-      bolt.material.opacity = (bolt.life / .23) ** 1.7
+      bolt.material.uniforms.strength.value = Math.min(1, (bolt.life / .32) ** 1.18 * 1.4)
     }
     for (const ghost of this.echoes) {
       ghost.life = Math.max(0, ghost.life - dt)
       ghost.mesh.visible = ghost.life > 0
       if (!ghost.mesh.visible) continue
       const fade = ghost.life / ghost.length
-      ghost.mesh.material.opacity = ghost.power * fade
+      ghost.mesh.material.uniforms.fade.value = ghost.power * Math.min(1, fade * 1.4)
       ghost.mesh.scale.set(1 + .18 * (1 - fade), 1, 1)
     }
   }

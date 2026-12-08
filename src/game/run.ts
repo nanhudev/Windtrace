@@ -1,7 +1,7 @@
 import { Vector3, Object3D, Quaternion } from 'three'
 
 import { Physics } from '../core/physics'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp, deltaAngle, damp } from '../core/config'
+import { AIR_IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
@@ -85,6 +85,7 @@ const bossCamp = camps.length - 1
 const windSweep = { a0: new Vector3(), b0: new Vector3(), a1: new Vector3(), b1: new Vector3() }
 const windImpact: Strike = { point: skillPoint, sweep: windSweep, stage: 2, wind: true }
 const dashSweep = { a0: new Vector3(), b0: new Vector3(), a1: new Vector3(), b1: new Vector3() }
+const chainFrom = new Vector3(), chainTo = new Vector3()
 const ultimateRibbons = [-.065, .052, 0] as const
 export class Run {
   readonly flow = new GameFlow()
@@ -124,14 +125,17 @@ export class Run {
   private mapCut = -1
   private readonly mapCutDirection = new Vector3()
   private cast = {
-    id: null as WindArt | null, time: 0, released: false, enhanced: false, facing: 0,
+    id: null as WindArt | null, time: 0, released: false, enhanced: false, resonant: false, facing: 0,
     origin: new Vector3(), seen: new Set<number>(), ghosts: 0,
   }
   private pursuitFollow = 0
   private pursuitTarget: Enemy | null = null
   private pursuitRising = false
+  private pursuitJump = 0
+  private pursuitDive = 0
   private aerialPending = false
   private aerialLeftGround = false
+  private aerialAge = 0
   readonly windChargeCenter = new Vector3()
   defeated = new Set<number>()
   completed = false
@@ -156,8 +160,8 @@ export class Run {
   private autoInsight = true
   private insightReadyAt = 0
   private stroke = freshStroke()
-  private waves: { arc: GroundArc; facing: number }[] = []
-  private echoes: { origin: Vector3; time: number }[] = []
+  private waves: { arc: GroundArc; vacuum: number }[] = []
+  private echoes: { origin: Vector3; time: number; facing: number; radius: number; damage: number; gathered: boolean }[] = []
   ending = 0
   region = 0
   get remaining() {
@@ -289,7 +293,13 @@ export class Run {
   get windHud() {
     const finisher = this.finishTarget
     const window = finisher ? Math.max(.01, 1 - finisher.phase) : 0
-    return this.wind.snapshot(this.growth.level, this.canStartWindArt, Math.max(window, this.parryWindowProgress))
+    return this.wind.snapshot(this.growth.level, this.canStartWindArt, Math.max(window, this.parryWindowProgress), this.canParryPursuit)
+  }
+
+  get canParryPursuit() { return this.canWindSlash && this.growth.learned.has('stillwater') }
+
+  get pursuitPrompt() {
+    return this.pursuitRising ? 'dive' : this.pursuitFollow > 0 ? 'rise' : null
   }
 
   get parryWindowProgress() {
@@ -373,6 +383,7 @@ export class Run {
     this.pursuitFollow = 0
     this.pursuitTarget = null
     this.pursuitRising = this.aerialPending = this.aerialLeftGround = false
+    this.pursuitJump = this.pursuitDive = this.aerialAge = 0
     for (const e of this.enemies) {
       e.rig.dispose()
       this.effects.remove(e.id)
@@ -994,7 +1005,7 @@ export class Run {
     }
     const finishing = this.finisherStrike === e && e.canFinish
     if (finishing) e.consumeFinish()
-    const damage = finishing ? Math.max(e.spec.hp * .37, spec.damage * 1.65)
+    const damage = finishing ? Math.max(e.spec.hp * .37, spec.damage * 1.65) * (stroke.resonant ? 2 : 1)
       : spec.damage *
       (stroke.chargingStride ? techniqueTune.strideDamage : 1) *
       (stroke.resonant ? 2 : 1) *
@@ -1012,8 +1023,9 @@ export class Run {
     const posture = s.stage === 2 ? .31 * (1 + vacuum) : riposte ? .22
       : stroke.chargingStride ? .25 : s.iai ? .17 : .10
     const broke = this.strainEnemy(e, posture)
-    if (this.pursuitRising && e.hp > 0) {
+    if (this.pursuitRising && e.hp > 0 && e.spec.rank === 'normal') {
       e.liftByWind()
+      this.effects.wind.rise(e.pos, this.physics.facing)
       this.emit('pursuit-lift', e.id)
     }
     if (finishing) this.rewardFinisher(e)
@@ -1031,14 +1043,18 @@ export class Run {
 
   private riposteTechniques(e: Enemy, stroke: TechniqueStroke) {
     if (e.camp === 0 && e.id === 1) this.openingReleased = true
-    if (!stroke.chained && this.growth.learned.has('undertow')) {
-      const { radius, damage } = techniqueTune.undertow
-      this.effects.techniques.ring(this.physics.pos, radius, 'ember')
-      this.radialTechnique(this.physics.pos, radius, damage, 'ember', e)
+    if (!stroke.undertow && this.growth.learned.has('undertow')) {
+      stroke.undertow = true
+      const tuning = techniqueTune.undertow
+      const radius = stroke.resonant ? tuning.resonantRadius : tuning.radius
+      const damage = stroke.resonant ? tuning.resonantDamage : tuning.damage
+      const origin = this.cast.enhanced && this.cast.id === 'slash' ? e.pos : this.physics.pos
+      this.effects.techniques.ring(origin, radius, 'ember')
+      if (stroke.resonant) this.effects.wind.shockwave(origin, radius, true)
+      this.radialTechnique(origin, radius, damage, 'ember', e)
       this.emit('undertow', e.id)
     }
     this.linkStrike(e, stroke)
-    stroke.chained = true
   }
 
   private auxiliaryHit(e: Enemy, origin: Vector3, damage: number, force: number, tone: BladeTone) {
@@ -1056,8 +1072,7 @@ export class Run {
 
   private radialTechnique(origin: Vector3, radius: number, damage: number, tone: BladeTone, exclude?: Enemy) {
     for (const e of this.enemies) {
-      const distance = Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z)
-      if (e === exclude || e.state === 'dead' || distance > radius || Math.abs(e.pos.y - origin.y) > 1.9) continue
+      if (e === exclude || e.state === 'dead' || !this.inWindRadius(e, origin, radius, 1.9)) continue
       this.auxiliaryHit(e, origin, damage, 9, tone)
     }
   }
@@ -1066,21 +1081,24 @@ export class Run {
     if (stroke.chained || !this.growth.learned.has('chainstar')) return
     stroke.chained = true
     const chain = techniqueTune.chain
-    const candidates = this.enemies.filter((e) =>
-      e !== target && e.state !== 'dead' && e.pos.distanceToSquared(target.pos) <= chain.range ** 2
-    ).sort((a, b) =>
-      a.pos.distanceToSquared(target.pos) - b.pos.distanceToSquared(target.pos) || a.id - b.id
-    ).slice(0, chain.limit)
-    let previous = target
-    for (const e of candidates) {
-      const source = e.pos.distanceToSquared(previous.pos) <= chain.range ** 2 ? previous : target
-      const from = source.pos.clone(), to = e.pos.clone()
-      from.y += source.spec.h * 0.53
-      to.y += e.spec.h * 0.53
-      this.effects.techniques.chain(from, to)
-      this.auxiliaryHit(e, source.pos, chain.damage, 4, 'jade')
-      this.emit('chainstar', e.id)
-      previous = e
+    let source = target
+    for (let hop = 0; hop < chain.limit; hop++) {
+      let next: Enemy | null = null, nearest = chain.range ** 2
+      for (const e of this.enemies) {
+        if (e === target || e === source || e.state === 'dead') continue
+        const distance = e.pos.distanceToSquared(source.pos)
+        if (distance > nearest || (distance === nearest && next && e.id > next.id) ||
+            !this.inWindRadius(e, source.pos, chain.range, 3)) continue
+        next = e
+        nearest = distance
+      }
+      if (!next) break
+      chainFrom.copy(source.pos).y += source.spec.h * .53
+      chainTo.copy(next.pos).y += next.spec.h * .53
+      this.effects.techniques.chain(chainFrom, chainTo)
+      this.auxiliaryHit(next, source.pos, chain.damage, 4, 'jade')
+      this.emit('chainstar', next.id)
+      source = next
     }
   }
 
@@ -1089,24 +1107,28 @@ export class Run {
       const echo = this.echoes[i]
       echo.time -= real
       if (echo.time > 0) continue
-      const { radius, damage } = techniqueTune.echo
-      this.effects.techniques.ring(echo.origin, radius, 'jade')
-      this.sound.windStep()
-      this.radialTechnique(echo.origin, radius, damage, 'jade')
+      this.effects.techniques.ring(echo.origin, echo.radius, 'jade')
+      this.effects.wind.echo(echo.origin, echo.facing, echo.radius, echo.gathered)
+      this.sound.windSlash()
+      this.radialTechnique(echo.origin, echo.radius, echo.damage, 'jade')
       this.emit('afterimage-hit')
       this.echoes.splice(i, 1)
     }
     if (world === 0) return
     for (let i = this.waves.length - 1; i >= 0; i--) {
-      const { arc, facing } = this.waves[i]
+      const { arc, vacuum } = this.waves[i]
       arc.advance(world)
-      this.effects.techniques.whitewake(arc, facing)
+      this.effects.techniques.whitewake(arc, arc.facing, vacuum > 0)
       for (const e of this.enemies) {
         if (e.state === 'dead' || arc.hits.has(e.id)) continue
         const sweep = arc.contact(e.pos, e.spec.r, e.spec.h, contact)
         if (!sweep) continue
         arc.hits.add(e.id)
-        this.damage(e, techniqueTune.wave.damage * (e.armored ? .62 : 1), 5.5, {
+        if (vacuum) {
+          this.strainEnemy(e, .43 * vacuum)
+          this.emit('vacuum-hit', e.id)
+        }
+        this.damage(e, (techniqueTune.wave.damage + 6 * vacuum) * (e.armored ? .62 : 1), 5.5, {
           sweep, point: contact, tone: 'jade', stage: 2,
         }, false)
         this.emit('whitewake-hit', e.id)
@@ -1118,13 +1140,15 @@ export class Run {
   private beginWindArt(id: WindArt, mx: number, mz: number) {
     const postureTarget = id === 'slash' && this.canStartWindArt ? this.finishTarget : null
     const enhanced = id === 'slash' && (this.canWindSlash || !!postureTarget)
-    if ((!enhanced && !this.canStartWindArt) || !this.wind.spend(id, this.growth.level, enhanced)) return false
+    const parryPursuit = id === 'pursuit' && this.canParryPursuit
+    if ((!enhanced && !parryPursuit && !this.canStartWindArt) || !this.wind.spend(id, this.growth.level, enhanced)) return false
     const cast = this.cast, p = this.physics, s = this.sword, carry = this.hero.carry
     this.finisherStrike = null
     cast.id = id
     cast.time = cast.ghosts = 0
     cast.released = false
     cast.enhanced = enhanced
+    cast.resonant = id === 'pursuit' && this.swordIntent >= 2 && this.growth.learned.has('resonance')
     cast.origin.copy(p.pos)
     cast.seen.clear()
     const moving = Math.abs(mx) + Math.abs(mz) > .01
@@ -1132,11 +1156,12 @@ export class Run {
     if (!enhanced && this.lock.target && this.clearPath(this.lock.target)) cast.facing = this.angleTo(this.lock.target)
     if (id === 'pursuit' || enhanced) {
       let gap: number = enhanced ? 6.4 ** 2 : windTune.pursuit.distance ** 2
+      const parryTarget = enhanced || parryPursuit
       let lock: Enemy | null = null
       for (const enemy of this.enemies) {
         const distance = enemy.pos.distanceToSquared(p.pos)
         if (enemy.state === 'dead' || distance > gap ||
-          (enhanced ? enemy !== (postureTarget ?? this.target) : Math.abs(deltaAngle(cast.facing, this.angleTo(enemy))) > .31) ||
+          (parryTarget ? enemy !== (postureTarget ?? this.target) : Math.abs(deltaAngle(cast.facing, this.angleTo(enemy))) > .31) ||
           !this.clearPath(enemy)) continue
         lock = enemy
         gap = distance
@@ -1145,18 +1170,24 @@ export class Run {
     }
     p.facing = cast.facing
     p.vel.x = p.vel.z = 0
-    this.pursuitFollow = 0
+    this.pursuitFollow = this.pursuitJump = this.pursuitDive = 0
     this.pursuitTarget = null
     this.dodgeBuffer = 0
-    this.input.strike = 0
+    if (id !== 'pursuit') this.input.strike = 0
     s.windStep()
     s.buffer = 0
+    if (enhanced || parryPursuit) {
+      this.counters++
+      s.counterLeft = this.stop = this.slow = this.film = this.guardFX = 0
+      this.contactFeedback.clear()
+      this.effects.releaseParryEffects()
+    }
     if (id === 'release') {
       if (carry.sheath(false, false)) carry.duration = .26
       if (carry.state !== 'sheathed') carry.duration = Math.min(carry.duration, .26)
       this.windChargeCenter.copy(p.pos).y += .9
-      this.effects.wind.particles(this.windChargeCenter, cast.facing, 4, 'gather')
-      this.sound.metal('flick')
+      this.effects.wind.charge(this.windChargeCenter, .01, p.pos, cast.facing)
+      this.sound.windInhale()
     } else {
       carry.draw('attack')
     }
@@ -1166,17 +1197,14 @@ export class Run {
       this.sound.metal('flick')
       s.cut(WIND_SLASH_STAGE)
       if (enhanced) {
-        this.counters++
-        s.counterLeft = this.stop = this.slow = this.film = this.guardFX = 0
-        this.contactFeedback.clear()
-        this.effects.releaseParryEffects()
         this.emit('wind-slash-enhanced')
         this.fireWindArtSlash(postureTarget?.id)
       }
     } else if (id === 'pursuit') {
-      this.effects.wind.pursue(p.pos, cast.facing, windTune.pursuit.duration)
+      this.effects.wind.pursue(p.pos, cast.facing, windTune.pursuit.duration, cast.resonant)
       this.effects.wind.ghost(p.pos, cast.facing)
       this.sound.windStep()
+      if (parryPursuit) this.emit('parry-pursuit')
     } else if (id === 'repulse') {
       s.cut(2)
       this.repulseWind()
@@ -1192,6 +1220,7 @@ export class Run {
     const main = this.windMoves.front('slash', p.pos, cast.facing, enhanced)
     main.finisherId = finisherId
     main.arc.stroke.landed = main.arc.stroke.chained = false
+    main.arc.stroke.undertow = false
     main.arc.stroke.resonant = enhanced && this.swordIntent >= 2
     main.arc.stroke.chargingStride = this.strideReady
     const pierce = this.growth.rank('piercing')
@@ -1199,8 +1228,11 @@ export class Run {
       this.windMoves.front('piercing', p.pos, cast.facing, enhanced, pierce)
       this.emit('piercing')
     }
-    this.effects.wind.particles(p.pos, cast.facing, enhanced ? 4.6 : 3.4, 'slash')
-    this.sound.windSlash()
+    this.effects.wind.particles(p.pos, cast.facing, enhanced ? 5.6 : 3.4, enhanced ? 'gold' : 'slash')
+    if (enhanced) {
+      this.effects.wind.sever(p.pos, cast.facing, true)
+      this.sound.windTear()
+    } else this.sound.windSlash()
     this.pulse = Math.max(this.pulse, enhanced ? .48 : .32)
     this.emit('wind-slash')
   }
@@ -1254,7 +1286,7 @@ export class Run {
             const { stroke } = arc
             const result = windSlashHit(enemy.hp, enemy.spec.hp, enemy.spec.rank)
             const finishing = front.finisherId === enemy.id && enemy.canFinish
-            const finishingDamage = Math.max(enemy.spec.hp * .37, result.damage * 2.4)
+            const finishingDamage = Math.max(enemy.spec.hp * .37, result.damage * 2.4) * (stroke.resonant ? 2 : 1)
             const execute = enemy !== this.trialEnemy && (finishing ? Math.round(finishingDamage) >= enemy.hp : enhanced && result.execute)
             const damage = finishing ? finishingDamage : execute ? result.damage : TUNE.combat.windSlash.damageByRank[enemy.spec.rank] *
               (enhanced ? windTune.slash.enhancedDamage : 1) *
@@ -1282,7 +1314,7 @@ export class Run {
               }
               if (enhanced) this.riposteTechniques(enemy, stroke)
               skillDirection.set(Math.sin(arc.facing), 0, Math.cos(arc.facing))
-              if (!finishing && !execute) this.playContact('heavy', contact, skillDirection, enemy)
+              if (!finishing && !execute) this.playContact(enhanced ? 'iai' : 'heavy', contact, skillDirection, enemy)
               stroke.landed = true
             }
             if (finishing || execute) {
@@ -1297,6 +1329,7 @@ export class Run {
             this.windHit(enemy, arc.origin, damage * (enemy.armored && !pierce ? .62 : 1), pierce ? 5.8 : 4,
               enhanced, false, false, sweep, contact)
             this.emit(kind + '-hit', enemy.id)
+            if (front.combo) this.linkStrike(enemy, front.combo)
           }
         }
       }
@@ -1306,9 +1339,9 @@ export class Run {
 
   private repulseWind() {
     const p = this.physics.pos, { radius, damage } = windTune.repulse
-    this.effects.wind.ring(p, radius)
+    this.effects.wind.shockwave(p, radius)
     this.effects.wind.particles(p, this.cast.facing, radius, 'leaves')
-    this.sound.windSlash()
+    this.sound.windBurst()
     this.pulse = Math.max(this.pulse, .3)
     for (const e of this.enemies) {
       if (e.state === 'dead' || !this.inWindRadius(e, p, radius, 1.75)) continue
@@ -1326,6 +1359,7 @@ export class Run {
       this.effects.signals.reflect(wave.mesh)
       this.effects.remove(-wave.owner.id)
       this.effects.wind.particles(wave.pos, this.cast.facing, 1.15, 'gold')
+      this.effects.wind.reflect(wave.pos, Math.atan2(-wave.dir.x, -wave.dir.z))
       this.emit('wind-reflect', wave.owner.id)
     }
   }
@@ -1338,12 +1372,9 @@ export class Run {
 
   private releaseWind(detonate: boolean) {
     const cast = this.cast, spec = windTune.release
-    this.sound.windSlash()
     if (detonate) {
-      skillPoint.copy(cast.origin).addScaledVector(skillDirection.set(Math.sin(cast.facing), 0, Math.cos(cast.facing)), 6)
-      skillPoint.y = this.physics.height(skillPoint.x, skillPoint.z)
-      this.effects.wind.ring(skillPoint, 4.4, true, .68)
-      this.effects.wind.particles(skillPoint, cast.facing, 5.5, 'gold')
+      this.effects.wind.detonate(cast.origin, cast.facing)
+      this.sound.windBurst(true)
       this.pulse = Math.max(this.pulse, .8)
       this.stop = Math.max(this.stop, spec.hitstop)
       this.emit('release-detonate')
@@ -1355,7 +1386,9 @@ export class Run {
       this.sword.cut(WIND_SLASH_STAGE)
       for (let i = 0; i < ultimateRibbons.length; i++)
         this.windMoves.front('release', cast.origin, cast.facing + ultimateRibbons[i], false, 1, i)
+      this.effects.wind.releaseMarks(cast.origin, cast.facing)
       this.effects.wind.particles(cast.origin, cast.facing, 5.9, 'slash')
+      this.sound.windTear()
       this.pulse = Math.max(this.pulse, .55)
       this.emit('release-cut')
     }
@@ -1379,7 +1412,7 @@ export class Run {
       s.time = clamp(phase, 0, 1) * TUNE.combat.windSlash.duration
       if (cast.time >= windup + .26) this.endWindCast()
     } else if (cast.id === 'pursuit') {
-      const { halfWidth, damage, duration, followup } = windTune.pursuit
+      const { halfWidth, damage, duration, followup, turnStop, turnRange } = windTune.pursuit
       const sx = Math.cos(cast.facing) * halfWidth, sz = -Math.sin(cast.facing) * halfWidth
       dashSweep.a0.copy(p.previous); dashSweep.b0.copy(p.previous)
       dashSweep.a1.copy(p.pos); dashSweep.b1.copy(p.pos)
@@ -1390,10 +1423,18 @@ export class Run {
         if (e.state === 'dead' || cast.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 7 ||
           !swordContact(dashSweep.a0, dashSweep.b0, dashSweep.a1, dashSweep.b1, e.pos, e.spec.r, e.spec.h, .08, contact) ||
           !this.windPath(p.previous, contact)) continue
+        if (this.practice && !this.learnedWindSlash) continue
+        const first = cast.seen.size === 0
         cast.seen.add(e.id)
-        this.strainEnemy(e, .26)
-        this.windHit(e, p.previous, damage * (e.armored ? .72 : 1), e.spec.rank === 'normal' ? 6.2 : 4.4, false, true, false, dashSweep, contact)
-        if (e.hp > 0) this.pursuitTarget = e
+        if (cast.resonant) {
+          if (e.break(undefined, true)) this.onPostureBreak(e)
+        } else this.strainEnemy(e, .26)
+        this.windHit(e, p.previous, damage * (cast.resonant ? 2 : e.armored ? .72 : 1),
+          e.spec.rank === 'normal' ? 6.2 : 4.4, cast.resonant, true, false, dashSweep, contact)
+        if (first && this.growth.learned.has('resonance')) {
+          this.swordIntent = cast.resonant ? 0 : Math.min(2, this.swordIntent + 1)
+          if (cast.resonant) this.emit('resonance', e.id)
+        }
         this.emit('pursuit-hit', e.id)
       }
       this.effects.wind.followPursuit(p.pos, cast.facing)
@@ -1402,9 +1443,18 @@ export class Run {
         this.effects.wind.ghost(p.pos, cast.facing)
       }
       if (cast.time + 1e-9 >= duration) {
+        let nearest = turnRange ** 2
+        for (const e of this.enemies) {
+          const distance = e.pos.distanceToSquared(p.pos)
+          if (!cast.seen.has(e.id) || e.hp <= 0 || distance > nearest || !this.clearPath(e)) continue
+          this.pursuitTarget = e
+          nearest = distance
+        }
+        if (this.pursuitTarget) p.facing = this.angleTo(this.pursuitTarget)
         if (this.hero.carry.sheath(false, false)) this.hero.carry.duration = .16
         this.pursuitFollow = followup
-        this.stop = Math.max(this.stop, .032)
+        this.stop = Math.max(this.stop, turnStop)
+        this.effects.wind.pursuitTrace(cast.origin, p.pos, cast.resonant)
         this.effects.wind.ring(p.pos, 1.65)
         this.sound.metal('seat')
         this.emit('pursuit-ready')
@@ -1419,7 +1469,7 @@ export class Run {
         const sheath = this.hero.scabbard
         this.windChargeCenter.copy(sheath ? sheath.mouth : p.pos)
         if (!sheath) this.windChargeCenter.y += .9
-        this.effects.wind.charge(this.windChargeCenter, Math.min(1, cast.time / charge))
+        this.effects.wind.charge(this.windChargeCenter, Math.min(1, cast.time / charge), p.pos, cast.facing)
         if (cast.time + 1e-9 >= charge) this.releaseWind(false)
       }
       if (cast.released) s.time = (.245 + (cast.time - charge) / .31 * .62) * TUNE.combat.windSlash.duration
@@ -1501,8 +1551,13 @@ export class Run {
     if (this.growth.learned.has('afterimage')) {
       this.dodgeCooldown = 0
       const origin = this.dodgeOrigin.clone()
-      this.echoes.push({ origin, time: techniqueTune.echo.delay })
-      this.effects.techniques.ghost(origin, this.dodgeFacing, true)
+      const spec = techniqueTune.echo
+      const time = rank ? spec.vortexDelay : spec.delay
+      this.echoes.push({
+        origin, time, facing: this.dodgeFacing, gathered: rank > 0,
+        radius: rank ? spec.vortexRadius : spec.radius, damage: rank ? spec.vortexDamage : spec.damage,
+      })
+      this.effects.techniques.ghost(origin, this.dodgeFacing, true, time + .08)
       this.emit('afterimage', e.id)
     }
     return true
@@ -1621,6 +1676,7 @@ export class Run {
       if (stillwater) {
         this.hp = Math.min(TUNE.health, this.hp + windTune.stillwater.heal * stillwater)
         this.wind.resetCooldown('pursuit')
+        this.effects.wind.ring(p, 1.3, true, .38)
         this.emit('stillwater', e.id)
       }
       if (this.growth.learned.has('resonance')) this.swordIntent = Math.min(2, this.swordIntent + 1)
@@ -1701,6 +1757,8 @@ export class Run {
       if (this.cast.id) this.endWindCast()
       this.sword.hit()
       this.input.strike = 0
+      this.pursuitFollow = this.pursuitJump = this.pursuitDive = 0
+      this.pursuitRising = this.aerialPending = false
       this.dodgeTime = 0
       if (this.elapsed - this.lastHitAt <= TUNE.combat.damagePairTime) {
         this.hitProtection = TUNE.combat.damageProtection
@@ -1851,6 +1909,11 @@ export class Run {
       if (!consumed && close && Math.abs(target.y + 0.75 - wave.pos.y) < 1.15) {
         if (wave.byWindArt) {
           this.windHit(owner, wave.pos, wave.parryReturn * 2, 7, true)
+          this.effects.wind.reflect(wave.pos, Math.atan2(wave.dir.x, wave.dir.z))
+          this.effects.wind.particles(wave.pos, Math.atan2(wave.dir.x, wave.dir.z), 1.6, 'gold')
+          this.effects.signals.impact(wave.pos, wave.dir, 1)
+          this.sound.hit(true)
+          this.emit('wind-reflect-hit', owner.id)
           consumed = true
         } else if (wave.reflected) {
           const along = new Vector3(-wave.dir.z, 0.44, wave.dir.x).multiplyScalar(1.1)
@@ -1964,7 +2027,11 @@ export class Run {
     const [mx, mz] = i.direction()
     const engaged = this.fighting
     this.wind.tick(h, engaged || !!this.cast.id || this.sword.stage >= 0 || this.dodgeTime > 0)
-    this.pursuitFollow = Math.max(0, this.pursuitFollow - h)
+    if (this.stop === 0) {
+      this.pursuitFollow = Math.max(0, this.pursuitFollow - h)
+      this.pursuitJump = Math.max(0, this.pursuitJump - h)
+      this.pursuitDive = Math.max(0, this.pursuitDive - h)
+    }
     this.artBufferLeft = Math.max(0, this.artBufferLeft - h)
     this.castGuardLeft = Math.max(0, this.castGuardLeft - h)
     if (i.windArt) {
@@ -1994,7 +2061,9 @@ export class Run {
       this.castGuardLeft = 0
     }
     if (this.artBuffer && this.artBufferLeft > 0 && !this.sword.pendingGuard &&
-        !i.guard && (!this.dodgeBuffer || this.dodgeCooldown > 0) && (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash)) {
+        !i.guard && (!this.dodgeBuffer || this.dodgeCooldown > 0) &&
+        (this.canStartWindArt || this.artBuffer === 'slash' && this.canWindSlash ||
+          this.artBuffer === 'pursuit' && this.canParryPursuit)) {
       this.beginWindArt(this.artBuffer, mx, mz)
       this.artBufferLeft = 0
     }
@@ -2030,13 +2099,21 @@ export class Run {
         this.defense.broken === 0 && !breathing && s.canStep)
       this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
-    const pressedCut = !casting && !dodging && !breathing && s.buffer === 0 && i.takeStrike()
+    const linkedRise = this.pursuitRising && s.stage === 1 && !dodging
+    if ((casting === 'pursuit' || linkedRise || this.pursuitFollow > 0 && i.strike > 0) && i.jump > 0) {
+      this.pursuitJump = windTune.pursuit.linkBuffer
+      i.jump = 0
+    }
+    if (linkedRise && i.takeStrike()) this.pursuitDive = windTune.pursuit.linkBuffer
+    const pressedCut = !casting && !dodging && !breathing && !linkedRise && s.buffer === 0 && i.takeStrike()
     const pressedGuard = !casting && !breathing && i.guard > 0 && this.defense.broken === 0
-    const airCut = pressedCut && !pressedGuard && !finishing && !i.guardHeld && !s.canCounter &&
-      !this.aerialPending && s.stun === 0 && (!p.grounded || i.jump > 0) &&
-      (s.stage < 0 || this.pursuitRising && s.phase >= s.spec.open)
-    const rising = pressedCut && !airCut && !pressedGuard && !finishing && this.pursuitFollow > 0 && s.stage < 0 && !s.stun
-    s.tick(h, casting ? 0 : actor, pressedCut && !rising && !airCut, pressedGuard, {
+    const canLink = !casting && !dodging && !breathing && !pressedGuard && !i.guardHeld && s.stun === 0
+    const rising = canLink && pressedCut && this.pursuitFollow > 0 && s.stage < 0
+    const linkedDive = canLink && linkedRise && this.pursuitDive > 0 &&
+      (!p.grounded || this.pursuitJump > 0) && (this.stroke.landed || s.phase >= s.spec.close)
+    const airCut = canLink && !rising && !s.canCounter && !this.aerialPending &&
+      (linkedDive || pressedCut && !finishing && s.stage < 0 && (!p.grounded || i.jump > 0))
+    s.tick(h, casting ? 0 : actor * (linkedRise ? 1.25 : 1), pressedCut && !rising && !airCut, pressedGuard, {
       sheathed: carrying.readyForIai,
       holdGuard: !casting && !dodging && !breathing && !this.defense.broken && i.guardHeld,
       stepping: dodging || !!casting || breathing,
@@ -2046,13 +2123,20 @@ export class Run {
     if (rising || airCut) {
       this.pursuitRising = rising
       this.pursuitFollow = 0
-      s.cut(rising ? 1 : IAI_STAGE)
+      s.cut(rising ? 1 : AIR_IAI_STAGE)
       if (airCut) {
+        if (linkedDive && this.pursuitJump > 0) i.jump = 1
+        this.pursuitJump = this.pursuitDive = this.aerialAge = 0
         this.aerialPending = true
         this.aerialLeftGround = !p.grounded
+        this.effects.wind.dive(p.pos, p.facing)
         this.emit('air-iai')
       } else this.emit('pursuit-rise')
-    } else if (s.stage !== 1 || s.started) this.pursuitRising = false
+    } else if (this.pursuitRising && (s.stage !== 1 || s.started)) {
+      if (s.stage < 0 && canLink && this.pursuitJump > 0) i.jump = 1
+      this.pursuitRising = false
+      this.pursuitJump = this.pursuitDive = 0
+    }
     if (this.practice) {
       if (s.guardOpened) this.trialAttempts++
       if (guardWasOpen && s.guardLeft <= 0) this.trialStreak = 0
@@ -2073,7 +2157,7 @@ export class Run {
       this.assistLeft = TUNE.combat.assistStep
       this.stroke = freshStroke()
       this.stroke.resonant = this.swordIntent === 2 && (s.stage === 3 || s.iai)
-      this.stroke.cloudbreak = s.iai && learned.has('cloudbreak')
+      this.stroke.cloudbreak = s.iai && s.stage !== AIR_IAI_STAGE && learned.has('cloudbreak')
       this.stroke.chargingStride = this.strideReady
       this.finisherStrike = s.stage === 3 ? finishing : null
       const target = s.stage === 3 ? this.finisherStrike ?? this.target : this.pursuitRising ? this.pursuitTarget : null
@@ -2085,6 +2169,10 @@ export class Run {
       if (s.stage === 3) this.counters++
     }
     if (!frozen) {
+      if (!casting && !this.pursuitRising && this.pursuitJump > 0 && this.pursuitFollow > 0) {
+        i.jump = 1
+        this.pursuitJump = 0
+      }
       const moving = Math.abs(mx) + Math.abs(mz) > 0.01
       const cameraFacing = i.yaw + Math.PI
       let turn = s.stage >= 0 ? 8 : TUNE.move.turn
@@ -2144,6 +2232,11 @@ export class Run {
         : s.stage >= 0 ? 2.5
         : s.guarding ? 3.65
         : carrying.state === 'drawn' ? TUNE.move.combatSpeed : TUNE.move.speed
+      if (this.aerialPending) {
+        this.aerialAge += actor
+        if (!p.grounded && this.aerialAge >= windTune.aerial.diveDelay)
+          p.vel.y = Math.min(p.vel.y, -windTune.aerial.diveSpeed)
+      }
       this.fragments.beforeStep()
       p.tick(
         actor, moveX, moveZ, !casting && !breathing && !dodging && i.jump > 0,
@@ -2196,7 +2289,8 @@ export class Run {
     const prevTip = reach === 1 ? this.hero.prevTip : stretchedPrevTip.lerpVectors(prevBase, this.hero.prevTip, reach)
     const tone = s.stage >= 0 ? this.strokeTone : 'default'
     const aura = this.trialGlow > 0 ? 'gold' :
-      this.canWindSlash || this.swordIntent === 2 || tone === 'ember' || casting === 'release' ? 'ember' :
+      this.canWindSlash || this.swordIntent === 2 || tone === 'ember' || casting === 'release' ||
+        (casting === 'pursuit' && this.cast.resonant) ? 'ember' :
       this.strideReady || tone === 'jade' || !!this.wardRank || casting === 'pursuit' ||
         (learned.has('afterimage') && (dodging || this.dodgeCooldown === 0))
         ? 'jade' : 'default'
@@ -2212,11 +2306,12 @@ export class Run {
       this.stroke.sentWave = true
       this.sound.windStep()
       if (learned.has('whitewake')) {
-        this.waves.push({ arc: new GroundArc(p.pos, p.facing, this.stroke, p.height), facing: p.facing })
+        this.waves.push({ arc: new GroundArc(p.pos, p.facing, this.stroke, p.height), vacuum })
         this.emit('whitewake')
       }
       if (vacuum) {
-        this.windMoves.front('vacuum', p.pos, p.facing, false, vacuum)
+        if (!learned.has('whitewake'))
+          this.windMoves.front('vacuum', p.pos, p.facing, false, vacuum).combo = this.stroke
         this.emit('vacuum')
       }
     }
@@ -2239,7 +2334,7 @@ export class Run {
           prevBase, prevTip, base, tip, e.pos, e.spec.r, e.spec.h, 0.09, contact,
         )
         if (!physical) {
-          if (!locked || s.phase < 0.43) continue
+          if (!locked || s.phase < (this.pursuitRising ? windTune.pursuit.riseAssist : .43)) continue
           contact.copy(e.pos)
           contact.y += clamp(base.y - e.pos.y, 0.2, e.spec.h - 0.16)
           if (contact.distanceTo(base) > base.distanceTo(tip) + e.spec.r + 0.07) continue
