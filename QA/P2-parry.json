@@ -1,0 +1,44 @@
+{
+  "events": [
+    {
+      "t": 0,
+      "name": "wave",
+      "id": 1
+    },
+    {
+      "t": 1.425,
+      "name": "cue",
+      "id": 1
+    },
+    {
+      "t": 1.6417,
+      "name": "parry",
+      "id": 1
+    },
+    {
+      "t": 1.8167,
+      "name": "counter"
+    },
+    {
+      "t": 1.9333,
+      "name": "hit",
+      "id": 1
+    },
+    {
+      "t": 1.9333,
+      "name": "kill",
+      "id": 1
+    },
+    {
+      "t": 1.9333,
+      "name": "riposte-hit",
+      "id": 1
+    }
+  ],
+  "parries": 1,
+  "counters": 1,
+  "kills": 1,
+  "cues": 1,
+  "elapsed": 1.933333333333329,
+  "frames": 221
+}
