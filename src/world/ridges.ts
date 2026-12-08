@@ -4,9 +4,9 @@ const around = 220
 const cross = 14
 const turn = Math.PI * 2
 const ranges = [
-  { center: 132, width: 65, rise: 29, crest: '#73938a', valley: '#536e65' },
-  { center: 177, width: 72, rise: 50, crest: '#668996', valley: '#456877' },
-  { center: 232, width: 81, rise: 69, crest: '#6c8e9c', valley: '#506d84' },
+  { center: 132, width: 65, rise: 29, crest: '#76968f', valley: '#576f69' },
+  { center: 177, width: 72, rise: 50, crest: '#6e90a5', valley: '#57788b' },
+  { center: 232, width: 81, rise: 69, crest: '#819cb4', valley: '#658198' },
 ]
 
 function ridgeNoise(angle: number, frequency: number, seed: number) {

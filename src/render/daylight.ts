@@ -2,7 +2,7 @@ import * as T from 'three'
 import { clamp } from '../core/config'
 import { cloudShader, cloudSun, cloudUniforms } from '../world/clouds'
 
-export const sunOffset = new T.Vector3(-36, 24.8, 19)
+export const sunOffset = new T.Vector3(-36, 29, 19)
 export const sunDirection = sunOffset.clone().normalize()
 export const foregroundFade = {
   anchor: { value: new T.Vector3() },
@@ -30,29 +30,45 @@ export function groundSun(x: number, z: number) {
   return sun
 }
 
-// The fixed terrain shadow map uses an eight-tap, rotated hardware PCF filter.
-const shadowChunk = T.ShaderChunk.shadowmap_pars_fragment.replace(
-  /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5,[\s\S]*?\) \* 0\.2;/,
-  'shadow = (' +
-    Array.from(
-      { length: 8 },
-      (_, i) =>
-        'texture(shadowMap, vec3(shadowCoord.xy + vogelDiskSample(' +
-        i +
-        ',8,phi)*radius, shadowCoord.z))',
-    ).join(' + ') +
-    ') * 0.125;',
-)
+// Stable hardware PCF taps keep penumbras smooth while the camera moves.
+const pcfTaps = /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5,[\s\S]*?\) \* 0\.2;/
+function shadowFilter(receiverPlane: boolean) {
+  const taps = Array.from({ length: 8 }, (_, i) => {
+    const offset = `vogelDiskSample(${i},8,.23)*radius`
+    const depth = receiverPlane ? `shadowCoord.z+dot(depthSlope,${offset})` : 'shadowCoord.z'
+    return `texture(shadowMap,vec3(shadowCoord.xy+${offset},${depth}))`
+  })
+  const slope = receiverPlane ? `
+    // Keep each tap on the receiver's plane. Hardware PCF then needs bias
+    // only for interpolation within one texel, even on a glancing wall.
+    vec3 dx=dFdx(shadowCoord.xyz), dy=dFdy(shadowCoord.xyz);
+    float area=dx.x*dy.y-dx.y*dy.x;
+    vec2 depthSlope=vec2(0.);
+    if (abs(area)>1.e-12) {
+      depthSlope=clamp(vec2(dy.y*dx.z-dx.y*dy.z,dx.x*dy.z-dy.x*dx.z)/area,-2.,2.);
+    }
+    float interpolationBias=.86*dot(texelSize,abs(depthSlope));
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      shadowCoord.z+=interpolationBias;
+    #else
+      shadowCoord.z-=interpolationBias;
+    #endif
+  ` : ''
+  return T.ShaderChunk.shadowmap_pars_fragment.replace(pcfTaps,
+    slope + 'shadow = (' + taps.join(' + ') + ') * 0.125;')
+}
+const shadowChunk = shadowFilter(false)
+const landscapeShadows = shadowFilter(true)
 const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight );',
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
 )
 const skyGradient = `
 vec3 meadowSkyBase(vec3 direction, vec3 sun) {
-  float altitude = pow(max(0., direction.y), .55);
-  vec3 sky = mix(vec3(.48,.61,.69), vec3(.061,.193,.334), altitude);
-  float facing = pow(max(0.,dot(direction,sun)), 18.);
-  return sky + vec3(.41,.219,.085) * facing;
+  float altitude = pow(max(0., direction.y), .52);
+  vec3 sky = mix(vec3(.54,.70,.81), vec3(.079,.253,.485), altitude);
+  float facing = pow(max(0.,dot(direction,sun)), 22.);
+  return sky + vec3(.23,.116,.047) * facing;
 }
 `
 
@@ -131,7 +147,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       reflectedLight.indirectSpecular = mix(vec3(steelSky), reflectedLight.indirectSpecular, .26);
       reflectedLight.directSpecular /= 1. + .26 * steelSun;` : ''
     s.fragmentShader = s.fragmentShader
-      .replace('#include <shadowmap_pars_fragment>', shadowChunk)
+      .replace('#include <shadowmap_pars_fragment>', style === 'terrain' ? landscapeShadows : shadowChunk)
       .replace(
         '#include <lights_fragment_begin>',
         'float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);\n' + directSun,
@@ -154,18 +170,18 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       style === 'grass'
         ? `
       #if NUM_DIR_LIGHTS > 0
-        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 1.65);
+        float back = smoothstep(.10,.90,dot(normalize(fieldPos-cameraPosition),sunAxis));
         float leafSun = clamp(directLight.color.r / max(.01,directionalLights[0].color.r),0.,1.);
         float tip = smoothstep(.30,.95,grassTip);
-        outgoingLight *= mix(.70,1.,smoothstep(0.,.48,grassTip));
-        outgoingLight += diffuseColor.rgb * vec3(1.42,.91,.32) * tip * back * leafSun;
+        outgoingLight *= mix(.88,1.,smoothstep(0.,.52,grassTip));
+        outgoingLight += diffuseColor.rgb * vec3(.61,.41,.18) * tip * back * leafSun;
       #endif`
         : style === 'canopy'
           ? `
       vec3 toEye=normalize(cameraPosition-fieldPos);
       float back=smoothstep(.12,.94,dot(toEye,-sunAxis));
       float edge=pow(1.-max(dot(normal,normalize(vViewPosition)),0.),2.);
-      outgoingLight+=diffuseColor.rgb*vec3(1.28,.89,.28)*back*edge*sunAtPoint;`
+      outgoingLight+=diffuseColor.rgb*vec3(.29,.20,.085)*back*edge*sunAtPoint;`
         : style === 'actor' || enemy
           ? `
       vec3 keyView=normalize(mat3(viewMatrix)*sunAxis);
@@ -182,19 +198,19 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       '#include <opaque_fragment>',
       accent +
         conceal + `
-      float distanceToEye=distance(cameraPosition,fieldPos);
-      float rayLength=max(0.,distanceToEye-36.)*smoothstep(36.,68.,distanceToEye);
-      float eyeH=max(0.,cameraPosition.y-1.4);
-      float farH=max(0.,fieldPos.y-1.4);
-      float vertical=(farH-eyeH)*.16;
-      float valley=abs(vertical)>.01
-        ? (exp(-eyeH*.16)-exp(-farH*.16))/vertical
-        : exp(-eyeH*.16);
-      float basin=exp(-farH*.105)*smoothstep(23.,112.,rayLength);
-      float heightMix=clamp(valley*.7+basin*.6,0.,1.);
-      float fogAmount=1.-exp(-rayLength*(.00155+.0064*heightMix));
-      vec3 air=mix(vec3(.247,.399,.551),vec3(.476,.561,.603),heightMix);
-      outgoingLight=mix(outgoingLight,air,min(.88,fogAmount));
+      float distanceToEye = distance(cameraPosition,fieldPos);
+      float rayLength = max(0., distanceToEye - 43.) * smoothstep(43.,76.,distanceToEye);
+      float eyeH = max(0.,cameraPosition.y - .8);
+      float farH = max(0.,fieldPos.y - .8);
+      float vertical = (farH-eyeH)*.11;
+      float valley = abs(vertical)>.01
+        ? (exp(-eyeH*.11)-exp(-farH*.11))/vertical
+        : exp(-eyeH*.11);
+      float basin = exp(-farH*.11) * smoothstep(36.,106.,rayLength);
+      float lowAir = clamp(valley*.54 + basin*.55, 0., 1.);
+      float fogAmount = 1. - exp(-rayLength*(.0015 + .0037*lowAir));
+      vec3 air = mix(vec3(.275,.458,.656), vec3(.55,.695,.80), lowAir);
+      outgoingLight = mix(outgoingLight,air,fogAmount);
       ${style === 'terrain' ? `
         vec3 sight=normalize(fieldPos-cameraPosition);
         vec3 horizon=meadowSkyBase(sight,sunAxis);
