@@ -1,5 +1,9 @@
 # 风息之刃 · Windtrace
 
+[在浏览器中游玩《风息之刃》](https://nanhudev.github.io/Windtrace/) · [在 GitHub 中打开重构分支](https://github.com/nanhudev/Windtrace/tree/rebuild/traveler-v0.3)
+
+GitHub Actions 在每次合入 main 时运行测试、构建发行版并更新试玩页。桌面键鼠可操作。
+
 V0.2.1 是一款桌面键鼠第三人称动作 Roguelite。旅人从风息古道出发，沿六处固定驻点积累经验、选择刀法，在残塔挑战草原剑士。标题页的「防反试炼」可单独练习敌人的亮刃预警和反击。
 
 ## 直接游玩发行包
