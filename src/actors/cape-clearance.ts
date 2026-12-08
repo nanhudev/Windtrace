@@ -1,10 +1,11 @@
 import { Matrix4, Mesh, Object3D, Vector3 } from 'three'
 
-const columns = 30, rows = 34
-const left = -0.94, bottom = -1.38
-const columnsPerMeter = columns / 1.88, rowsPerMeter = rows / 1.66
+const columns = 36, rows = 38
+const left = -1.15, bottom = -1.53
+const columnsPerMeter = columns / 2.30, rowsPerMeter = rows / 1.97
 const column = (x: number) => Math.floor((x - left) * columnsPerMeter)
 const row = (y: number) => Math.floor((y - bottom) * rowsPerMeter)
+export type CapeLattice = { points: Vector3[]; cols: number; rows: number }
 export const scarfBackClearance = 0.026
 
 // The mantle and its shoulder panel share the Cape frame. Their projected
@@ -35,22 +36,42 @@ export class CapeClearance {
         const a = (vertices?.[k] ?? k) * 3
         const b = (vertices?.[k + 1] ?? k + 1) * 3
         const c = (vertices?.[k + 2] ?? k + 2) * 3
-        const ux=position[b]-position[a], uy=position[b+1]-position[a+1], uz=position[b+2]-position[a+2]
-        const vx=position[c]-position[a], vy=position[c+1]-position[a+1], vz=position[c+2]-position[a+2]
-        const nz=Math.abs(ux*vy-uy*vx)
-        const length=Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,nz)
-        const slope=length>1e-8?Math.max(.48,nz/length):1
-        const z=Math.min(position[a+2],position[b+2],position[c+2])-scarfBackClearance*(1/slope-1)
-        const x0 = Math.max(0, column(Math.min(position[a], position[b], position[c])))
-        const x1 = Math.min(columns - 1, column(Math.max(position[a], position[b], position[c])))
-        const y0 = Math.max(0, row(Math.min(position[a + 1], position[b + 1], position[c + 1])))
-        const y1 = Math.min(rows - 1, row(Math.max(position[a + 1], position[b + 1], position[c + 1])))
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-          const cell = y * columns + x
-          this.depth[cell] = Math.min(this.depth[cell], z)
-        }
+        this.raster(position[a], position[a+1], position[a+2], position[b], position[b+1], position[b+2],
+          position[c], position[c+1], position[c+2])
       }
     }
+    this.sampleCorners()
+  }
+
+  updateLattice(...panels: CapeLattice[]) {
+    this.depth.fill(Infinity)
+    for (const { points, cols, rows } of panels) {
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+        const n = y * (cols + 1) + x
+        const a = points[n], b = points[n+1], c = points[n+cols+1], d = points[n+cols+2]
+        this.raster(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z)
+        this.raster(b.x,b.y,b.z,c.x,c.y,c.z,d.x,d.y,d.z)
+      }
+    }
+    this.sampleCorners()
+  }
+
+  private raster(ax: number, ay: number, az: number, bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number) {
+    const ux=bx-ax, uy=by-ay, uz=bz-az, vx=cx-ax, vy=cy-ay, vz=cz-az
+    const nz=Math.abs(ux*vy-uy*vx)
+    const length=Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,nz)
+    const slope=length>1e-8?Math.max(.48,nz/length):1
+    const z=Math.min(az,bz,cz)-scarfBackClearance*(1/slope-1)
+    const x0 = Math.max(0, column(Math.min(ax,bx,cx))), x1 = Math.min(columns - 1, column(Math.max(ax,bx,cx)))
+    const y0 = Math.max(0, row(Math.min(ay,by,cy))), y1 = Math.min(rows - 1, row(Math.max(ay,by,cy)))
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const cell = y * columns + x
+      this.depth[cell] = Math.min(this.depth[cell], z)
+    }
+  }
+
+  private sampleCorners() {
     for (let y = 0; y <= rows; y++) for (let x = 0; x <= columns; x++) {
       let back = Infinity
       for (let j = Math.max(0, y - 1); j <= Math.min(rows - 1, y); j++)
