@@ -251,6 +251,7 @@ export async function fieldChecks(g: Run) {
       kind,
       caps: g.fragments.last?.caps ?? 0,
       parts: parts.length,
+      segments: parts.reduce((sum, p) => sum + p.segments.length, 0),
       colliders: parts.map((p) => p.body.numColliders()),
       travel: parts.map((p) =>
         Math.hypot(
@@ -263,7 +264,7 @@ export async function fieldChecks(g: Run) {
   expect(
     '四种原始 GLB 的反击切面与落点',
     profiles.every(
-      (p) => p.parts === 2 && p.caps > 0 && p.travel.every((d) => d < 6),
+      (p) => p.parts === 2 && p.caps > 0 && p.segments > 4 && p.travel.every((d) => d < 6),
     ),
     profiles,
   )
@@ -275,13 +276,14 @@ export async function fieldChecks(g: Run) {
   ordinary.enter('broken', 10)
   tap(0)
   tick(85)
+  const severed = g.events.some((event) => event.name === 'sever' && event.id === ordinary.id)
   expect(
-    '普通斩击采用屈膝倒地并给基础经验',
+    '普通一段斩击也切开倒地并发放基础经验',
     g.kills === 1 &&
-      !ordinary.severed &&
-      g.fragments.pieces.length === 0 &&
+      severed &&
+      g.fragments.pieces.length === 2 &&
       g.growth.earned === 25,
-    { kills: g.kills, xp: g.growth.earned, severed: ordinary.severed },
+    { kills: g.kills, xp: g.growth.earned, severed },
   )
   const other = g.enemies[0]
   other.pos.set(0, height(0, 3.35), 3.35)
@@ -307,6 +309,27 @@ export async function fieldChecks(g: Run) {
       g.owned.size === 1 &&
       g.growth.pending === 0,
     { level: g.growth.level, options, same },
+  )
+  const combos = []
+  for (const stage of [1, 2]) {
+    start()
+    const foe = g.enemies[0]
+    foe.pos.set(0, height(0, 3.42), 3.42)
+    foe.hp = stage === 1 ? 24 : 51
+    foe.camp = -1
+    foe.enter('broken', 10)
+    tap(0)
+    let finisher = -1
+    tick(160, () => {
+      if (g.kills && finisher < 0) finisher = g.sword.stage
+      if (g.sword.stage >= 0 && g.sword.stage < stage && g.sword.phase > 0.49) tap(0)
+    })
+    combos.push({ stage, finisher, kills: g.kills, caps: g.fragments.last?.caps ?? 0, xp: g.growth.earned })
+  }
+  expect(
+    '二段与三段终结击均能切开同一目标',
+    combos.every((c) => c.finisher === c.stage && c.kills === 1 && c.caps > 0 && c.xp === 25),
+    combos,
   )
   start()
   const boss = g.enemies.find((e) => e.kind === 'duelist')!

@@ -86,10 +86,10 @@ export const TUNE = {
   },
   debris: {
     gravity: 9.81,
-    friction: 0.74,
-    bounce: 0.13,
+    friction: 0.84,
+    bounce: 0.04,
     linearDamping: 0.21,
-    angularDamping: 0.54,
+    angularDamping: 1.35,
     density: 78,
     armorDensity: 140,
     separation: 2.38,

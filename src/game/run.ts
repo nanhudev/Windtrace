@@ -8,7 +8,7 @@ import { height, track } from '../world/terrain'
 import { Sword, swordContact } from './combat'
 import { camps, closestCamp, Growth, totalFoes } from './field'
 import { Fragments } from './fragments'
-import { findCut, type ContactPlane, type Sweep } from './cut-geometry'
+import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { drawThree, type Upgrade } from './upgrades'
 import { Effects } from '../render/effects'
 import { Sound } from './audio'
@@ -19,6 +19,13 @@ type Arc = {
   life: number
   seen: Set<number>
   id: number
+}
+type Strike = {
+  point: Vector3
+  sweep: Sweep
+  cut?: ContactPlane
+  blade?: boolean
+  counter?: boolean
 }
 const contact = new Vector3(),
   mid = new Vector3(),
@@ -288,24 +295,19 @@ export class Run {
     }
     return e
   }
-  private damage(
-    e: Enemy,
-    n: number,
-    force: number,
-    cut: ContactPlane | null = null,
-    strikePoint?: Vector3,
-  ) {
+  private damage(e: Enemy, n: number, force: number, strike: Strike) {
     if (e.state === 'dead') return
     vec.subVectors(e.pos, this.physics.pos)
     vec.y = 0
     vec.normalize()
     this.wakeCamp(e.camp)
     const died = e.take(Math.round(n), vec.x, vec.z, force)
+    const severed = died && this.releaseCorpse(e, strike, force, vec)
     mid.copy(e.pos)
     mid.y += e.spec.h * 0.58
-    if (strikePoint)
+    if (strike.blade)
       this.effects.slashContact(
-        strikePoint,
+        strike.point,
         this.hero.prevTip,
         this.hero.tip,
         this.sword.stage,
@@ -318,25 +320,9 @@ export class Run {
       this.kills++
       this.defeated.add(e.id)
       this.lastKill = this.elapsed
-      if (cut) {
-        const velocity = e.pos
-          .clone()
-          .sub(e.previous)
-          .multiplyScalar(e.lastPoseStep > 0 ? 1 / e.lastPoseStep : 0)
-        e.severed = this.fragments.sever(
-          e.rig.root,
-          cut,
-          velocity,
-          e.kind === 'guardian',
-        )
-        if (e.severed) {
-          e.rig.root.visible = false
-          this.effects.remove(e.id)
-          this.emit('sever', e.id)
-        }
-      }
+      if (severed) this.emit('sever', e.id)
       if (!this.practice) {
-        const xp = this.growth.award(e.kind, !!cut)
+        const xp = this.growth.award(e.kind, !!strike.counter)
         this.lastXP = xp.value
         this.xpNotice = 1.6
         this.effects.absorb(mid, 3 + (e.id % 3))
@@ -351,6 +337,30 @@ export class Run {
       this.emit('kill', e.id)
       if (this.owned.has('heal')) this.hp = Math.min(TUNE.health, this.hp + 8)
     }
+  }
+  private releaseCorpse(e: Enemy, strike: Strike, force: number, forward: Vector3) {
+    const root = e.rig.root
+    root.position.copy(e.pos)
+    const velocity = e.pos
+      .clone()
+      .sub(e.previous)
+      .multiplyScalar(e.lastPoseStep > 0 ? 1 / e.lastPoseStep : 0)
+    const heavy = e.kind === 'guardian'
+    const exact = strike.cut ?? findCut(root, strike.sweep, strike.point)
+    let severed = !!exact && this.fragments.sever(root, exact, velocity, heavy, force)
+    if (!severed) {
+      const center = e.rig.nodes.Chest.localToWorld(
+        new Vector3(0, e.kind === 'beast' ? 0 : 0.21, 0),
+      )
+      const projected = exact
+        ? { ...exact, point: center }
+        : sweepPlane(strike.sweep, center, forward)
+      severed = this.fragments.sever(root, projected, velocity, heavy, force)
+      if (!severed) this.fragments.collapse(root, projected, velocity, heavy, force)
+    }
+    root.visible = false
+    this.effects.remove(e.id)
+    return severed
   }
   private echoCut(from: Enemy, to: Enemy, origin: ContactPlane) {
     const center = to.pos.clone()
@@ -371,9 +381,11 @@ export class Run {
     const id = 500000 + to.id
     this.effects.trails.add(sweep.a0, sweep.b0, id, 3)
     this.effects.trails.add(sweep.a1, sweep.b1, id, 3)
-    return findCut(to.rig.root, sweep, center)
+    to.rig.root.position.copy(to.pos)
+    const cut = findCut(to.rig.root, sweep, center)
+    return cut && { sweep, point: cut.point, cut, counter: true }
   }
-  private bladeHit(e: Enemy, cut: ContactPlane | null) {
+  private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
     const s = this.sword
     this.hero.motion.contact(s.stage)
     impactDir.subVectors(this.hero.tip, this.hero.prevTip).normalize()
@@ -384,8 +396,13 @@ export class Run {
         (this.frozenStride ? 1.65 : 1) *
         (s.stage === 3 && this.charged ? 2 : 1),
       s.stage >= 2 || this.frozenStride ? 8 : 3,
-      cut,
-      cut?.point ?? contact,
+      {
+        sweep,
+        cut,
+        point: cut?.point ?? contact,
+        blade: true,
+        counter: s.stage === 3,
+      },
     )
     this.sound.hit(s.stage >= 2)
     this.stop = Math.max(this.stop, TUNE.combat.hitstop[s.stage])
@@ -661,6 +678,12 @@ export class Run {
       )
     }
     if (s.active && !frozen && this.hero.exposed) {
+      const sweep: Sweep = {
+        a0: this.hero.prevBase,
+        b0: this.hero.prevTip,
+        a1: this.hero.base,
+        b1: this.hero.tip,
+      }
       for (const e of this.enemies) {
         if (
           e.state === 'dead' ||
@@ -681,20 +704,15 @@ export class Run {
             contact,
           )
         ) {
-          let cut: ContactPlane | null = null
+          let cut: ContactPlane | undefined
           if (s.stage === 3) {
             e.rig.root.position.copy(e.pos)
-            const sweep: Sweep = {
-              a0: this.hero.prevBase,
-              b0: this.hero.prevTip,
-              a1: this.hero.base,
-              b1: this.hero.tip,
-            }
-            cut = findCut(e.rig.root, sweep, contact)
-            if (!cut) continue
+            const exact = findCut(e.rig.root, sweep, contact)
+            if (!exact) continue
+            cut = exact
           }
           s.seen.add(e.id)
-          this.bladeHit(e, cut)
+          this.bladeHit(e, sweep, cut)
         }
       }
     }
@@ -702,7 +720,8 @@ export class Run {
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
     for (const a of this.arcs) {
       a.life -= world
-      a.p.addScaledVector(a.dir, world * 22)
+      const travel = world * 22
+      a.p.addScaledVector(a.dir, travel)
       l.set(-a.dir.z, 0, a.dir.x).multiplyScalar(1.0).add(a.p)
       r.copy(a.p).multiplyScalar(2).sub(l)
       this.effects.trails.add(l, r, a.id, 3)
@@ -712,7 +731,15 @@ export class Run {
         mid.y += e.spec.h * 0.48
         if (a.p.distanceToSquared(mid) < 2.4) {
           a.seen.add(e.id)
-          this.damage(e, 25, 3)
+          this.damage(e, 25, 3, {
+            point: a.p,
+            sweep: {
+              a0: l.clone().addScaledVector(a.dir, -travel),
+              b0: r.clone().addScaledVector(a.dir, -travel),
+              a1: l,
+              b1: r,
+            },
+          })
         }
       }
     }
@@ -730,7 +757,7 @@ export class Run {
     for (const e of this.enemies) {
       const old = e.state
       e.tick(world, p.pos, this.enemies, occupied < tokens, this.physics)
-      if (e.severed) continue
+      if (e.state === 'dead') continue
       if (old === 'chase' && e.state === 'windup') occupied++
       if (e.flash) {
         this.sound.cue(

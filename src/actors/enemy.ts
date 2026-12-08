@@ -74,7 +74,6 @@ export class Enemy {
   home = new Vector3()
   camp = -1
   patrolRadius = 0
-  severed = false
   private distant?: Mesh
   private dormantClock = 0
   get alert() {
@@ -240,6 +239,10 @@ export class Enemy {
     this.lastPoseStep = dt
     this.flash = false
     this.timer += dt
+    if (this.state === 'dead') {
+      if (this.timer >= this.duration) this.removed = true
+      return
+    }
     this.ready = Math.max(0, this.ready - dt)
     this.hitFlash = Math.max(0, this.hitFlash - dt)
     const dx = target.x - this.pos.x,
@@ -312,10 +315,6 @@ export class Enemy {
           this.dormantClock = 0
         }
       }
-      return
-    }
-    if (this.severed) {
-      if (this.timer >= this.duration) this.removed = true
       return
     }
     if (this.distant) {
@@ -398,14 +397,11 @@ export class Enemy {
           this.wind()
         } else this.enter('recover', this.spec.rest)
       }
-    } else if (this.state === 'dead') {
-      if (this.timer >= this.duration) this.removed = true
     } else if (this.timer >= this.duration) {
       this.enter('chase', 1)
       this.ready = this.kind === 'duelist' ? 0.18 : 0.32
     }
     if (
-      this.state !== 'dead' &&
       d < this.spec.r + 0.31 &&
       Math.abs(this.pos.y - target.y) < 1.4
     )

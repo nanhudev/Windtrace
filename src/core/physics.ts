@@ -7,6 +7,9 @@ export async function initPhysics() {
 }
 const solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
   scenery = RAPIER.QueryFilterFlags.ONLY_FIXED
+const actorContacts = 0x00040001
+// Group 1 is the traversable world. Group 8 adds the visible scenery hulls.
+export const corpseContacts = 0x00020009
 export class Physics {
   world = new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
   character = this.world.createCharacterController(0.018)
@@ -42,7 +45,7 @@ export class Physics {
     this.collider = this.world.createCollider(
       // The kinematic controller moves on the responsive actor clock during slow motion.
       // Keep it out of the debris solver so it cannot impart unbounded momentum.
-      RAPIER.ColliderDesc.capsule(0.53, 0.33).setCollisionGroups(0x00040001),
+      RAPIER.ColliderDesc.capsule(0.53, 0.33).setCollisionGroups(actorContacts),
       this.body,
     )
     this.character.enableAutostep(0.32, 0.23, true)
@@ -93,9 +96,9 @@ export class Physics {
   }
   cameraHull(points: ReadonlyArray<readonly [number, number, number]>) {
     const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(points.flat()))
-    // Match the visible silhouette without adding contacts to gameplay.
+    // The camera and corpses use the silhouette. Living actors use the coarse colliders.
     if (hull)
-      this.world.createCollider(hull.setSensor(true).setCollisionGroups(0))
+      this.world.createCollider(hull.setCollisionGroups(0x00080002))
   }
   tick(
     dt: number,
@@ -163,7 +166,7 @@ export class Physics {
       this.collider,
       { x: mx, y: this.vel.y * dt, z: mz },
       solid,
-      undefined,
+      actorContacts,
       (c) => c.handle !== this.collider.handle && !c.parent()?.isDynamic(),
     )
     const d = this.character.computedMovement(),
@@ -188,7 +191,7 @@ export class Physics {
       length,
       true,
       solid,
-      undefined,
+      actorContacts,
       this.collider,
       this.body,
       (c) => !c.parent()?.isDynamic(),
@@ -237,7 +240,7 @@ export class Physics {
       this.upright,
       this.spawnBall,
       solid,
-      undefined,
+      actorContacts,
       this.collider,
       this.body,
     )

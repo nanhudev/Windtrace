@@ -1,11 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as T from 'three'
-import { TUNE } from '../core/config'
-import type { Physics } from '../core/physics'
-import { bisect, type ContactPlane } from './cut-geometry'
+import { TUNE, clamp } from '../core/config'
+import { corpseContacts, type Physics } from '../core/physics'
+import { bakeBody, type BodyPart, type ContactPlane } from './cut-geometry'
 const dynamics = TUNE.debris
 const vector = () => new T.Vector3()
 const targetRot = new T.Quaternion()
+const upright = new T.Quaternion()
+const fixed =
+  RAPIER.QueryFilterFlags.ONLY_FIXED | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
 const dirs = Array.from({ length: 38 }, (_, i) => {
   const y = 1 - ((i + 0.5) * 2) / 38,
     r = Math.sqrt(1 - y * y),
@@ -72,12 +75,43 @@ function hull(points: number[]) {
     new Float32Array(pts.flatMap((p) => [p.x, p.y, p.z])),
   )
 }
-type Piece = {
+type Segment = {
   mesh: T.Mesh
   body: RAPIER.RigidBody
   prev: T.Vector3
   rot: T.Quaternion
+  bone: T.Object3D
+  center: T.Vector3
+}
+type Piece = {
+  mesh: T.Mesh
+  body: RAPIER.RigidBody
+  segments: Segment[]
   age: number
+  quiet: number
+}
+function jointProfile(name: string): [T.Vector3, number, number] {
+  const side = name.endsWith('L') ? 1 : -1
+  if (/^(Shin|Knee)/.test(name)) return [new T.Vector3(1, 0, 0), -0.22, 1.33]
+  if (name.startsWith('Fore')) return [new T.Vector3(1, 0, 0), -1.1, 0.32]
+  if (name.startsWith('Arm')) return [new T.Vector3(1, 0, side * 0.6), -0.82, 0.85]
+  if (/^(Thigh|Leg)/.test(name)) return [new T.Vector3(1, 0, side * 0.24), -0.86, 0.94]
+  if (name === 'Tail') return [new T.Vector3(1, 0.6, 0), -0.7, 0.7]
+  return [new T.Vector3(1, 0, 0.25), -0.45, 0.52]
+}
+function colliders(part: BodyPart, density: number) {
+  const shapes: RAPIER.ColliderDesc[] = []
+  for (const [name, points] of part.hulls) {
+    const desc = hull(points)
+    if (desc) {
+      const accessory = /^(Cape|Scarf|Sheath|Weapon)$/.test(name)
+      shapes.push(desc.setDensity(accessory ? density * 0.14 : density))
+    }
+  }
+  return shapes
+}
+function lengthSquared({ x, y, z }: RAPIER.Vector) {
+  return x * x + y * y + z * z
 }
 export class Fragments {
   pieces: Piece[] = []
@@ -99,125 +133,246 @@ export class Fragments {
     cut: ContactPlane,
     velocity: T.Vector3,
     heavy: boolean,
+    force = 5,
   ) {
     const stamp = performance.now()
-    const halves = bisect(root, cut)
-    if (halves.length !== 2) return false
-    const pair: Piece[] = [],
-      shapes: number[] = []
-    for (const [side, half] of halves.entries()) {
-      const sign = side === 0 ? 1 : -1,
-        pos = half.center.clone().addScaledVector(cut.normal, 0.008 * sign)
-      const body = this.physics.world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic()
-          .setTranslation(pos.x, pos.y, pos.z)
-          .setGravityScale(dynamics.gravity / TUNE.move.gravity)
-          .setLinearDamping(dynamics.linearDamping)
-          .setAngularDamping(dynamics.angularDamping)
-          .setCcdEnabled(true)
-          .setCanSleep(true),
-      )
-      for (const points of half.hulls.values()) {
-        const desc = hull(points)
-        if (desc)
-          this.physics.world.createCollider(
-            desc
-              .setDensity(heavy ? dynamics.armorDensity : dynamics.density)
-              .setFriction(dynamics.friction)
-              .setRestitution(dynamics.bounce)
-              .setCollisionGroups(0x00020003),
-            body,
-          )
-      }
-      if (!body.numColliders()) {
-        half.geometry.computeBoundingBox()
-        const size = half.geometry
-          .boundingBox!.getSize(vector())
-          .multiplyScalar(0.5)
-        this.physics.world.createCollider(
-          RAPIER.ColliderDesc.cuboid(
-            Math.max(0.009, size.x),
-            Math.max(0.009, size.y),
-            Math.max(0.009, size.z),
-          )
-            .setDensity(58)
-            .setRestitution(0.1)
-            .setFriction(0.72)
-            .setCollisionGroups(0x00020003),
-          body,
-        )
-      }
-      const mesh = new T.Mesh(half.geometry, half.materials)
-      mesh.castShadow = mesh.receiveShadow = true
-      mesh.position.copy(pos)
-      this.scene.add(mesh)
-      const start = velocity
-        .clone()
-        .clampLength(0, 3)
-        .multiplyScalar(dynamics.motionCarry)
-        .addScaledVector(cut.direction, dynamics.bladeSpeed)
-      body.setLinvel(start, true)
-      const piece = { mesh, body, prev: pos, rot: new T.Quaternion(), age: 0 }
-      this.pieces.push(piece)
-      pair.push(piece)
-      shapes.push(body.numColliders())
+    const halves = bakeBody(root, cut)
+    const caps = halves[0].reduce((sum, part) => sum + part.capTriangles, 0)
+    if (!caps || halves.some((parts) => !parts.length)) {
+      for (const parts of halves) for (const part of parts) part.geometry.dispose()
+      return false
     }
-    const m0 = pair[0].body.mass(),
-      m1 = pair[1].body.mass()
-    const impulse =
-      ((heavy ? dynamics.armorSeparation : dynamics.separation) * m0 * m1) /
-      Math.max(0.001, m0 + m1)
-    for (const [i, p] of pair.entries()) {
+    const pair = halves.map((parts, side) =>
+      this.spawn(parts, heavy, cut, side === 0 ? 1 : -1),
+    )
+    const masses = pair.map((p) =>
+      p.segments.reduce((sum, segment) => sum + segment.body.mass(), 0),
+    )
+    const strength = clamp(force / 5, 0.6, 1.6)
+    const relativeSpeed =
+      (heavy ? dynamics.armorSeparation : dynamics.separation) * (0.78 + 0.22 * strength)
+    const launch = this.launchVelocity(velocity, cut.direction, strength, heavy)
+    for (const [i, piece] of pair.entries()) {
       const sign = i === 0 ? 1 : -1
-      const strike = cut.normal.clone().multiplyScalar(sign * impulse)
-      const application = vector().copy(p.body.worldCom()).lerp(cut.point, 0.53)
-      p.body.applyImpulseAtPoint(strike, application, true)
+      // Equal-and-opposite separation impulse, shared by the joints on each side.
+      const separation = relativeSpeed * masses[1 - i] / (masses[0] + masses[1])
+      const away = cut.normal.clone().multiplyScalar(separation * sign)
+      const start = launch.clone().add(away)
+      this.launch(piece, start, cut.point, away.addScaledVector(cut.direction, 0.54 * strength))
     }
     this.last = {
       point: cut.point.toArray(),
       normal: cut.normal.toArray(),
       direction: cut.direction.toArray(),
       millis: performance.now() - stamp,
-      caps: halves[0].capTriangles,
-      shapes,
+      caps,
+      shapes: pair.map((p) =>
+        p.segments.reduce((sum, s) => sum + s.body.numColliders(), 0),
+      ),
       bodies: pair.map((p) => p.body.handle),
     }
     return true
   }
-  beforeStep() {
-    for (const p of this.pieces) {
-      p.prev.copy(p.body.translation())
-      p.rot.copy(p.body.rotation())
+  collapse(
+    root: T.Object3D,
+    hit: ContactPlane,
+    velocity: T.Vector3,
+    heavy: boolean,
+    force: number,
+  ) {
+    const [parts] = bakeBody(root, null)
+    if (!parts.length) return
+    const piece = this.spawn(parts, heavy)
+    const start = this.launchVelocity(velocity, hit.direction, clamp(force / 5, 0.6, 1.6), heavy)
+    this.launch(piece, start, hit.point, hit.direction)
+  }
+  private launchVelocity(
+    velocity: T.Vector3,
+    direction: T.Vector3,
+    strength: number,
+    heavy: boolean,
+  ) {
+    return velocity
+      .clone()
+      .clampLength(0, 3)
+      .multiplyScalar(dynamics.motionCarry)
+      .addScaledVector(
+        direction,
+        dynamics.bladeSpeed * (0.65 + 0.35 * strength) * (heavy ? 0.68 : 1),
+      )
+  }
+  private launch(piece: Piece, velocity: T.Vector3, point: T.Vector3, strike: T.Vector3) {
+    for (const { body } of piece.segments) body.setLinvel(velocity, true)
+    const arm = vector().copy(point).sub(piece.body.worldCom()).clampLength(0, 0.48)
+    piece.body.applyTorqueImpulse(arm.cross(strike).multiplyScalar(piece.body.mass() * 0.53), true)
+    piece.body.setAngvel(vector().copy(piece.body.angvel()).clampLength(0, 7), true)
+  }
+  private spawn(parts: BodyPart[], heavy: boolean, cut?: ContactPlane, side = 1): Piece {
+    const world = this.physics.world
+    const sections = parts.map((part) => {
+      const mesh = new T.Mesh(part.geometry, part.materials)
+      mesh.castShadow = mesh.receiveShadow = true
+      const shapes = colliders(part, heavy ? dynamics.armorDensity : dynamics.density)
+      return { part, mesh, shapes }
+    })
+    const solid = sections.filter((section) => section.shapes.length)
+    if (!solid.length) {
+      const section = sections.reduce((a, b) =>
+        a.part.geometry.boundingSphere!.radius >= b.part.geometry.boundingSphere!.radius ? a : b,
+      )
+      section.part.geometry.computeBoundingBox()
+      const size = section.part.geometry.boundingBox!.getSize(vector()).multiplyScalar(0.5)
+      section.shapes.push(
+        RAPIER.ColliderDesc.cuboid(
+          Math.max(0.009, size.x),
+          Math.max(0.009, size.y),
+          Math.max(0.009, size.z),
+        ).setDensity(dynamics.density),
+      )
+      solid.push(section)
     }
+    const shift = cut ? cut.normal.clone().multiplyScalar(0.012 * side) : vector()
+    // Move the whole half together out of spawn overlaps. Independent
+    // depenetration here would start the joints already pulled apart.
+    for (let i = 0; i < 4; i++) {
+      let distance = -0.012
+      const correction = vector()
+      for (const { part, shapes } of solid) {
+        const position = part.center.clone().add(shift)
+        for (const { shape } of shapes)
+          world.intersectionsWithShape(
+            position,
+            upright,
+            shape,
+            (obstacle) => {
+              const contact = obstacle.contactShape(shape, position, upright, 0)
+              if (contact && contact.distance < distance) {
+                distance = contact.distance
+                correction.copy(contact.normal1)
+              }
+              return true
+            },
+            fixed,
+            corpseContacts,
+          )
+      }
+      if (!correction.lengthSq()) break
+      shift.addScaledVector(correction, Math.min(0.35, -distance + 0.012))
+    }
+    const segments = solid.map(({ part, mesh, shapes }) => {
+      const pos = part.center.clone().add(shift)
+      const body = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(pos.x, pos.y, pos.z)
+          .setGravityScale(dynamics.gravity / TUNE.move.gravity)
+          .setLinearDamping(dynamics.linearDamping)
+          .setAngularDamping(dynamics.angularDamping)
+          .setAdditionalMass(heavy ? 0.7 : 0.4)
+          .setAdditionalSolverIterations(5)
+          .setCcdEnabled(true),
+      )
+      for (const desc of shapes)
+        world.createCollider(
+          desc
+            .setFriction(dynamics.friction)
+            .setRestitution(dynamics.bounce)
+            .setContactSkin(0.007)
+            .setCollisionGroups(corpseContacts),
+          body,
+        )
+      mesh.position.copy(pos)
+      this.scene.add(mesh)
+      return {
+        mesh,
+        body,
+        prev: pos,
+        rot: new T.Quaternion(),
+        bone: part.bone,
+        center: part.center,
+      }
+    })
+    const byBone = new Map(segments.map((segment) => [segment.bone, segment]))
+    const parent = (bone: T.Object3D) => {
+      for (let node = bone.parent; node; node = node.parent) {
+        const segment = byBone.get(node)
+        if (segment) return segment
+      }
+    }
+    const main = segments.reduce((a, b) => a.body.mass() >= b.body.mass() ? a : b)
+    let anchor = main
+    for (let ancestor = parent(anchor.bone); ancestor; ancestor = parent(ancestor.bone))
+      anchor = ancestor
+    for (const segment of segments) {
+      if (segment === anchor) continue
+      const link = parent(segment.bone) ?? anchor
+      const pivot = segment.bone.getWorldPosition(vector())
+      if (cut) {
+        const distance = vector().subVectors(pivot, cut.point).dot(cut.normal) * side
+        if (distance < 0) pivot.addScaledVector(cut.normal, -distance * side)
+      }
+      const [axis, low, high] = jointProfile(segment.bone.name)
+      axis.applyQuaternion(segment.bone.getWorldQuaternion(new T.Quaternion())).normalize()
+      const joint = world.createImpulseJoint(
+        RAPIER.JointData.revolute(pivot.clone().sub(link.center), pivot.sub(segment.center), axis),
+        link.body,
+        segment.body,
+        true,
+      ) as RAPIER.RevoluteImpulseJoint
+      joint.setLimits(low, high)
+      joint.setContactsEnabled(false)
+    }
+    for (const { part, mesh } of sections) {
+      if (byBone.has(part.bone)) continue
+      const carrier = parent(part.bone) ?? main
+      mesh.position.copy(part.center).sub(carrier.center)
+      carrier.mesh.add(mesh)
+    }
+    const piece = { mesh: main.mesh, body: main.body, segments, age: 0, quiet: 0 }
+    this.pieces.push(piece)
+    return piece
+  }
+  beforeStep() {
+    for (const piece of this.pieces)
+      for (const segment of piece.segments) {
+        segment.prev.copy(segment.body.translation())
+        segment.rot.copy(segment.body.rotation())
+      }
   }
   step(dt: number) {
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const p = this.pieces[i]
       p.age += dt
+      const resting =
+        p.age > 0.85 &&
+        p.segments.every(({ body }) =>
+          lengthSquared(body.linvel()) < 0.13 ** 2 && lengthSquared(body.angvel()) < 0.22 ** 2,
+        )
+      p.quiet = resting ? p.quiet + dt : 0
+      if (p.quiet > 0.35)
+        for (const { body } of p.segments) if (!body.isSleeping()) body.sleep()
       if (
         p.age > dynamics.lifetime ||
-        (p.age > dynamics.sleepRetention && p.body.isSleeping())
+        (p.age > dynamics.sleepRetention && p.segments.every(({ body }) => body.isSleeping()))
       )
         this.remove(i)
     }
   }
   render(alpha: number) {
-    for (const p of this.pieces) {
-      p.mesh.position.lerpVectors(
-        p.prev,
-        p.body.translation() as T.Vector3,
-        alpha,
-      )
-      p.mesh.quaternion
-        .copy(p.rot)
-        .slerp(targetRot.copy(p.body.rotation()), alpha)
-    }
+    for (const piece of this.pieces)
+      for (const { mesh, body, prev, rot } of piece.segments) {
+        mesh.position.lerpVectors(prev, body.translation() as T.Vector3, alpha)
+        mesh.quaternion.copy(rot).slerp(targetRot.copy(body.rotation()), alpha)
+      }
   }
   private remove(i: number) {
     const p = this.pieces[i]
-    this.physics.world.removeRigidBody(p.body)
-    p.mesh.removeFromParent()
-    p.mesh.geometry.dispose()
+    for (const { body, mesh } of p.segments) {
+      this.physics.world.removeRigidBody(body)
+      mesh.removeFromParent()
+      mesh.traverse((obj) => {
+        if (obj instanceof T.Mesh) obj.geometry.dispose()
+      })
+    }
     this.pieces.splice(i, 1)
   }
   clear() {
