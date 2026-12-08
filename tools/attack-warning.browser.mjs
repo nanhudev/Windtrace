@@ -112,11 +112,15 @@ try {
         hold('flash', 'press', marker, enemy.rig.tip)
       } else if (check.next === 'press' && this.elapsed >= check.flashAt + 0.075) {
         hold('press', 'parry')
-      } else if (check.next === 'parry' && this.parries > 0) {
-        check.parryAt = this.elapsed
-        check.hp = this.hp
-        check.cueDismissed = !marker?.visible
-        hold('parry', 'done')
+      } else if (check.next === 'parry') {
+        if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
+        if (this.parries > 0) {
+          check.parryAt = this.elapsed
+          check.window = this.sword.window
+          check.hp = this.hp
+          check.cueDismissed = !marker?.visible
+          hold('parry', 'done')
+        }
       }
     }
   })
@@ -134,20 +138,34 @@ try {
   await page.getByText('精准防反', { exact: true }).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, parryAt, hp, cueDismissed, anchorError } = window.warningCheck
-    return { chargeAt, flashAt, parryAt, hp, cueDismissed, anchorError }
+    const { chargeAt, flashAt, guardAt, parryAt, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, guardWindow, hp, cueDismissed, anchorError }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
   assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
   assert.equal(details.anchorError.charge, 0, 'Windup glint moved off the weapon tip')
   assert.equal(details.anchorError.flash, 0, 'Bright glint moved off the weapon tip')
+  const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
+  const inputToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
+  assert.equal(details.guardWindow, 0.21)
+  assert.ok(flashToParryMs >= 250 && flashToParryMs <= 290, 'Unexpected flash-to-contact time: ' + flashToParryMs)
+  assert.ok(inputToParryMs > 150 && inputToParryMs < 210, 'The parry must exercise the extended interval: ' + inputToParryMs)
   assert.equal(details.hp, 100)
   assert.equal(details.cueDismissed, true)
   console.log(JSON.stringify({
-    leadMs, flashToParryMs: Math.round((details.parryAt - details.flashAt) * 1000),
+    leadMs, flashToParryMs, inputToParryMs, guardWindowMs: details.guardWindow * 1000,
     chargePixels, flashPixels, hp: details.hp, cueDismissed: details.cueDismissed,
     anchorError: details.anchorError,
   }))
+
+  const mechanicsReport = page.waitForResponse(
+    (response) => response.url().endsWith('/__windtrace_capture?name=V02-combat.json'),
+    { timeout: 60_000 },
+  )
+  await page.goto(url + '/?qa=mechanics')
+  const report = (await mechanicsReport).request().postDataJSON()
+  assert.equal(report.passed, report.total, JSON.stringify(report.cases.filter((c) => !c.pass)))
+  console.log('Browser combat checks passed: ' + report.passed + '/' + report.total)
 } finally {
   await browser.close()
 }
