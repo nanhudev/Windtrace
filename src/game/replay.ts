@@ -33,6 +33,7 @@ let guardSerial = 0,
 const held = new Set<string>(),
   visited = new Set<number>(),
   kills: unknown[] = [],
+  insights: { time: number; level: number; cards: number }[] = [],
   cuts: unknown[] = [],
   timings: number[] = []
 const saved = new Set<string>(),
@@ -400,6 +401,17 @@ export function afterFrame(
     }
     return
   }
+  if (mode === 'techniques') {
+    if (clock > 1) {
+      done = true
+      void import('./technique-fixtures')
+        .then((m) => m.techniqueChecks(g, f))
+        .catch((error) => report('V03-techniques', {
+          passed: 0, total: 1, cases: [{ pass: false, error: String(error) }],
+        }))
+    }
+    return
+  }
   if (mode === 'mechanics' || mode === 'systems') {
     if (!began && clock > 1) {
       began = true
@@ -427,6 +439,12 @@ export function afterFrame(
     began = true
     if (mode === 'acceptance') capture(f, 'title')
     g.start(77331)
+    return
+  }
+  if (g.mode === 'insight') {
+    release()
+    insights.push({ time: g.elapsed, level: g.growth.level, cards: g.insightChoices.length })
+    press('Digit3')
     return
   }
   if (g.mode === 'play') {
@@ -526,6 +544,7 @@ export function afterFrame(
       uniqueKills: [...g.defeated],
       kills,
       cuts,
+      insights,
       visited: [...visited],
       level: g.growth.level,
       xp: g.growth.earned,

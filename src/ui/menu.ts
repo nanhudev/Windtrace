@@ -1,6 +1,8 @@
 import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
+import { styles, techniques } from '../game/techniques'
 import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/settings'
+
 
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
@@ -90,20 +92,52 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   const g = session.game
   const state = g.flow.state
   if (state.mode === 'opening' || state.mode === 'play') return ''
+  if (state.mode === 'insight') {
+    const cards = g.insightChoices.map((id, index) => {
+      const card = techniques[id]
+      return `
+        <button class="insight-card" data-action="learn" data-technique="${id}" data-style="${card.style}">
+          <span class="insight-card-mark" aria-hidden="true">${card.mark}</span>
+          <span class="insight-card-style">${styles[card.style].name}</span>
+          <strong>${card.name}</strong>
+          <span class="insight-card-detail">${card.description}</span>
+          <kbd>${index + 1}</kbd>
+        </button>`
+    }).join('')
+    return box(`
+      <h2 id="panel-heading">领悟秘技</h2>
+      <p class="caption">从三式中择一 · 待领悟 ${g.growth.pending} 次</p>
+      <div class="insight-cards">${cards}</div>
+      <div class="insight-actions">${ghost('defer-insight', '稍后领悟')}</div>
+    `, 'insight-box')
+  }
   if (overlay === 'clear-save' && state.panel === 'settings') return box(`
     <h2 id="panel-heading">清空存档</h2>
     <p class="caption">将删除当前浏览器里的旅途进度与上次结算记录。清空后无法恢复。</p>
     <p class="settings-status" role="status"></p>
     <div class="menu-actions">${backAction('dismiss-overlay', '返回设置')}${ghost('confirm-clear', '确认清空')}</div>
   `, 'confirmation')
-  if (overlay === 'techniques' && state.mode === 'pause' && g.learnedWindSlash) return box(`
-    <h2 id="panel-heading">已习秘技</h2>
-    <button class="technique-card" data-action="inspect-technique" aria-expanded="false" aria-controls="technique-note">
-      ${techniqueGlyph}<span><b>大斜斩</b><small>已领悟</small></span><span class="technique-mark" aria-hidden="true">斩</span>
-    </button>
-    <p class="caption" id="technique-note" hidden>${windSlashHelp}</p>
-    <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
-  `)
+  const hasTechniques = g.learnedWindSlash || g.growth.learned.size > 0
+  if (overlay === 'techniques' && state.mode === 'pause' && hasTechniques) {
+    const cards = [...g.growth.learned].map((id) => {
+      const card = techniques[id]
+      return `
+        <li class="learned-technique" data-style="${card.style}">
+          <span class="technique-mark" aria-hidden="true">${card.mark}</span>
+          <div><strong>${card.name}</strong><small>${styles[card.style].name}</small><p>${card.description}</p></div>
+        </li>`
+    }).join('')
+    return box(`
+      <h2 id="panel-heading">已习秘技</h2>
+      ${g.learnedWindSlash ? `
+        <button class="technique-card" data-action="inspect-technique" aria-expanded="false" aria-controls="technique-note">
+          ${techniqueGlyph}<span><b>大斜斩</b><small>已领悟</small></span><span class="technique-mark" aria-hidden="true">斩</span>
+        </button>
+        <p class="caption" id="technique-note" hidden>${windSlashHelp}</p>` : ''}
+      ${cards ? `<ul class="learned-deck">${cards}</ul>` : ''}
+      <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
+    `)
+  }
   if (state.panel === 'settings') return preferences(session, tab)
   if (state.panel === 'replace') return box(`
     <h2 id="panel-heading">新启旅途</h2>
@@ -144,7 +178,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     return box(`
       <h2 id="panel-heading">风声暂歇</h2>
       <div class="stack">${action('resume', '继续挑战')}${ghost('settings', '设置')}
-      ${g.learnedWindSlash ? ghost('techniques', '已习秘技') : ''}${ghost('title', '回到标题')}</div>
+      ${hasTechniques ? ghost('techniques', '已习秘技') : ''}${ghost('title', '回到标题')}</div>
       ${saveStatus}`)
   }
   const won = state.mode === 'won'

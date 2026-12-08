@@ -188,7 +188,7 @@ export class Enemy {
     }
     return false
   }
-  break(direction?: Vector3) {
+  break(direction?: Vector3, forcePosture = false) {
     this.landed = true
     this.air = 0
     const shove = this.kind === 'guardian' ? 2.9 : this.kind === 'beast' ? 6.8 : 4.8
@@ -198,7 +198,7 @@ export class Enemy {
       this.hitPower = 1.2
     }
     // A boss's multihit attack keeps its cadence after an early deflection.
-    if (this.kind === 'duelist' && this.attackIndex < this.attack.beats.length - 1) {
+    if (!forcePosture && this.kind === 'duelist' && this.attackIndex < this.attack.beats.length - 1) {
       this.parriedBeats++
       this.enter('recover', Math.max(0.24, this.beat.swing - this.timer + this.beat.recovery))
     } else {

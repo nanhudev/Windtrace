@@ -1,6 +1,7 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps } from '../game/field'
+import { techniqueTune } from '../game/techniques'
 import type { Run } from '../game/run'
 import type { EnemyBars, Settings } from '../flow/settings'
 import { windSlashHelp } from './menu'
@@ -32,6 +33,9 @@ export class HUD {
   private lifeText: HTMLElement
   private growth: HTMLElement
   private level: HTMLElement
+  private pending: HTMLElement
+  private mastery: HTMLElement
+  private trial: HTMLElement
   private region: HTMLElement
   private counter: HTMLElement
   private clock: HTMLElement
@@ -56,6 +60,9 @@ export class HUD {
         <div class="life-line"><i></i><b></b></div>
         <div class="growth"><i></i><small data-level></small></div>
         <span class="learned-mark" title="${windSlashHelp}" aria-label="已领悟大斜斩" hidden>斩</span>
+        <div class="insight-hint" hidden></div>
+        <div class="mastery-hint" hidden></div>
+        <div class="trial-stats" hidden></div>
       </div>
       <div class="locale"><strong></strong><small><span data-count></span><time></time></small>
         <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
@@ -72,6 +79,9 @@ export class HUD {
     this.lifeText = element('[data-life]')
     this.growth = element('.growth')
     this.level = element('[data-level]')
+    this.pending = element('.insight-hint')
+    this.mastery = element('.mastery-hint')
+    this.trial = element('.trial-stats')
     this.region = element('.locale strong')
     this.counter = element('[data-count]')
     this.clock = element('.locale time')
@@ -118,7 +128,8 @@ export class HUD {
     this.growth.classList.toggle('receiving', g.xpNotice > 0)
     this.level.textContent = 'Lv. ' + growth.level + '    ' +
       (growth.next ? growth.xp + ' / ' + growth.next + ' XP' : '圆满') +
-      (g.xpNotice > 0 ? '   +' + g.lastXP : '')
+      (g.xpNotice > 0 ? '   +' + (g.lastXP - g.lastXPBonus) + (g.lastXPBonus > 0 ? '  鎏金 +' + g.lastXPBonus : '') : '')
+    this.markTechniques(g)
     this.region.textContent = g.area
     this.counter.textContent = '残敌 ' + g.remaining
     this.clock.textContent = seconds(g.elapsed)
@@ -147,6 +158,31 @@ export class HUD {
       this.hint.dataset.message = message
       this.hint.innerHTML = message
       this.hint.classList.toggle('show', !!message)
+    }
+  }
+
+  private markTechniques(g: Run) {
+    const pending = g.growth.pending, learned = g.growth.learned
+    this.pending.hidden = g.practice || pending === 0
+    if (!this.pending.hidden) {
+      const message = (g.canChooseTechnique ? 'E 领悟' : '待领悟') + ' ' + pending + ' 次'
+      if (this.pending.textContent !== message) this.pending.textContent = message
+    }
+    const states: string[] = []
+    if (learned.has('resonance')) states.push('剑意 ' + g.swordIntent + ' / 2')
+    if (learned.has('stride')) states.push(g.strideReady ? '逐风就绪' :
+      '逐风 ' + g.strideMeters.toFixed(1) + ' / ' + techniqueTune.strideDistance + ' m')
+    const mastery = states.join('　')
+    this.mastery.hidden = !mastery
+    this.mastery.classList.toggle('ember', g.swordIntent === 2)
+    if (this.mastery.textContent !== mastery) this.mastery.textContent = mastery
+
+    this.trial.hidden = !g.practice
+    if (!this.trial.hidden) {
+      const accuracy = g.trialAccuracy === null ? '—' : g.trialAccuracy + '%'
+      const trial = '连弹 ' + g.trialStreak + '　最佳 ' + g.trialBest + '　精准度 ' + accuracy
+      if (this.trial.textContent !== trial) this.trial.textContent = trial
+      this.trial.classList.toggle('milestone', g.trialGlow > 0)
     }
   }
 

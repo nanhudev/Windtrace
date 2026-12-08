@@ -1,4 +1,5 @@
 import type { EnemyKind } from '../actors/enemy'
+import { techniqueChoices, techniqueTune, type Technique } from './techniques'
 export type Post = readonly [
   kind: EnemyKind,
   x: number,
@@ -77,38 +78,68 @@ export const totalFoes = camps.reduce((n, c) => n + c.posts.length, 0)
 export const bossId = 1 + camps.flatMap((camp) => camp.posts).findIndex(([kind]) => kind === 'duelist')
 export type SkillId = 'wind-slash'
 export const bounty: Record<EnemyKind, number> = {
-  roamer: 25,
-  beast: 30,
-  guardian: 65,
-  duelist: 150,
+  roamer: 26,
+  beast: 32,
+  guardian: 75,
+  duelist: 180,
 }
-export const thresholds = [50, 80, 110, 150] as const
+export const thresholds = [45, 75, 110, 155, 210] as const
 export class Growth {
   level = 1
   xp = 0
   earned = 0
-  pendingUpgrades = 0
   readonly owned = new Set<SkillId>()
+  private mastered = new Set<Technique>()
+
+  get learned(): ReadonlySet<Technique> { return this.mastered }
+  get pending() { return this.level - 1 - this.mastered.size }
+  get damageScale() { return 1 + (this.level - 1) * techniqueTune.levelDamage }
+  get next() { return thresholds[this.level - 1] ?? 0 }
+
   reset() {
     this.level = 1
-    this.xp = this.earned = this.pendingUpgrades = 0
+    this.xp = this.earned = 0
+    this.mastered.clear()
     this.owned.clear()
+
   }
-  get next() {
-    return thresholds[this.level - 1] ?? 0
+
+  choices(seed: number) {
+    return this.pending > 0 ? techniqueChoices(seed, this.mastered) : []
   }
-  award(kind: EnemyKind, counter: boolean) {
-    const value = Math.round(bounty[kind] * (counter ? 1.2 : 1))
+
+  learn(seed: number, id: Technique) {
+    if (!this.choices(seed).includes(id)) return false
+    this.mastered.add(id)
+    return true
+  }
+
+  restore(earned: number, learned: readonly Technique[] = []) {
+    this.reset()
+    this.earn(earned)
+    for (const id of learned) {
+      if (this.pending === 0) break
+      this.mastered.add(id)
+    }
+  }
+
+  award(kind: EnemyKind, technical: boolean) {
+    const base = bounty[kind]
+    const bonus = technical ? Math.round(base * 0.25) : 0
+    const value = base + bonus
+    return { value, bonus, levels: this.earn(value) }
+  }
+
+  private earn(value: number) {
+    const before = this.level
     this.earned += value
     this.xp += value
-    let levels = 0
     while (this.next && this.xp >= this.next) {
       this.xp -= this.next
       this.level++
-      levels++
     }
-    this.pendingUpgrades += levels
-    return { value, levels }
+    return this.level - before
+
   }
 }
 export function closestCamp(x: number, z: number) {

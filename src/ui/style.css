@@ -277,6 +277,16 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .growth > i { width: var(--xp,0%); background: var(--jade); transition: width .27s ease; }
 .growth.receiving > i { box-shadow: 1px 0 8px #b6ffe9ae; }
 .growth small { display: inline-block; margin-top: 6px; white-space: pre; font-size: inherit; }
+.insight-hint, .mastery-hint, .trial-stats {
+  margin-top: 7px; font-size: 12px; color: #e3ebda;
+  text-shadow: 0 1px 4px #18241c, 0 0 8px #18241c;
+}
+.insight-hint, .mastery-hint.ember, .trial-stats.milestone {
+  color: #ffe0a4;
+  text-shadow: 0 1px 4px #443019, 0 0 12px #ad7333;
+}
+.mastery-hint { color: #a9ebd3; font-variant-numeric: tabular-nums; }
+.trial-stats { font-variant-numeric: tabular-nums; }
 .locale { top: clamp(20px,5vh,60px); right: clamp(20px,4vw,72px); text-align: right; }
 .locale strong { display: block; font: 600 clamp(16px,1.55vw,24px)/1.2 var(--song); letter-spacing: .16em; color: var(--paper); }
 .locale small { display: flex; justify-content: flex-end; gap: 12px; margin-top: 7px; color: #f3e3ba; font-size: 12px; }
@@ -557,6 +567,48 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 }
 .title-secondary {
   margin-top: 16px;
+}
+.insight-box {
+  left: 50%; transform: translate(-50%, -50%); width: min(860px, 92vw);
+  max-height: calc(100dvh - 32px); padding: 4px; overflow: auto;
+}
+.insight-box .caption { margin-bottom: 21px; }
+.insight-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.insight-card {
+  --school: #d5e9eb;
+  position: relative; display: grid; align-content: start; gap: 10px;
+  min-height: 184px; padding: 17px 17px 39px; text-align: left;
+  font: inherit; cursor: pointer; color: #f4eedb; border: 1px solid #cfe8d539;
+  border-top-color: var(--school); background: #17332de5;
+  transition: background .16s ease, transform .16s ease, border-color .16s ease;
+}
+.insight-card[data-style="iai"] { --school: #efc48c; }
+.insight-card[data-style="wind"] { --school: #a3ead3; }
+.insight-card:hover, .insight-card:focus-visible {
+  background: #20433ce8; border-color: var(--school); transform: translateY(-2px);
+  outline: 1px solid var(--school); outline-offset: 2px;
+}
+.insight-card-mark { color: var(--school); opacity: .23; position: absolute; right: 12px; bottom: 21px; font-size: 49px; pointer-events: none; }
+.insight-card-style { color: var(--school); font-size: 12px; }
+.insight-card strong { font-size: 21px; }
+.insight-card-detail { position: relative; color: #e3e8d9; font-size: 13px; line-height: 1.55; }
+.insight-card kbd { position: absolute; left: 17px; bottom: 13px; font-size: 12px; color: var(--school); }
+.insight-actions { margin-top: 15px; }
+.learned-deck { list-style: none; margin: 14px 0; padding: 0; max-height: 45vh; overflow-y: auto; }
+.learned-technique {
+  display: flex; align-items: flex-start; gap: 14px; padding: 12px 0;
+  border-bottom: 1px solid rgba(214, 234, 232, .15);
+}
+.learned-technique .technique-mark { flex: 0 0 24px; color: #c1e9f0; }
+.learned-technique[data-style="iai"] .technique-mark { color: #eab684; }
+.learned-technique[data-style="wind"] .technique-mark { color: #98e0ce; }
+.learned-technique small { display: inline-block; margin-left: 10px; color: #abd1c6; }
+.learned-technique p { margin: 5px 0 0; color: #dddeda; font-size: 13px; line-height: 1.5; }
+@media (max-width: 650px) {
+  .insight-cards { grid-template-columns: 1fr; gap: 8px; }
+  .insight-card { min-height: auto; padding: 13px 46px 14px 14px; gap: 5px; }
+  .insight-card kbd { left: auto; right: 16px; }
+  .insight-card-mark { font-size: 31px; right: 11px; bottom: 31px; }
 }
 .save-status {
   margin-bottom: 0;

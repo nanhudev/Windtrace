@@ -35,6 +35,9 @@ test('story, opening, paused settings, replay and results have legal return rout
   assert.deepEqual(flow.state, { mode: 'pause', panel: 'settings' })
   assert.ok(flow.panel('home'))
   assert.ok(flow.go('play'))
+  assert.ok(flow.go('insight'))
+  assert.equal(flow.panel('settings'), false)
+  assert.ok(flow.go('play'))
   assert.ok(flow.go('lost'))
   assert.ok(flow.go('title'))
   assert.ok(flow.panel('replace'))
@@ -90,7 +93,7 @@ test('legacy settings keep their values and malformed preferences use sane defau
 
 const checkpoint: JourneySave = {
   seed: 15, position: [2.4, -16], yaw: 0.75, facing: 1.5, pitch: 0.29, firstPerson: false,
-  hp: 82, elapsed: 37, level: 2, xp: 5, totalXp: 55, pendingUpgrades: 1, owned: ['wind-slash'],
+  hp: 82, elapsed: 37, level: 2, xp: 10, totalXp: 55, pendingUpgrades: 1, owned: ['wind-slash'],
   parries: 1, counters: 1, tutorialReleased: true, defeated: [1],
   foes: Array.from({ length: totalFoes }, (_, i) => i === 0 ? 0 : 12), completed: false,
 }
@@ -183,7 +186,7 @@ test('old saves migrate with fixed IDs and the parry skill, and bad envelopes ar
   storage.setItem('windtrace.journey.v1', JSON.stringify({ version: 1, checkpoint: legacy }))
   storage.setItem('windtrace.opening.seen.v1', '1')
   const store = new JourneyStore(storage)
-  assert.equal(store.checkpoint?.pendingUpgrades, 0)
+  assert.equal(store.checkpoint?.pendingUpgrades, 1)
   assert.deepEqual(store.checkpoint?.defeated, [1])
   assert.deepEqual(store.checkpoint?.owned, ['wind-slash'])
   assert.equal(store.seenOpening, true)
@@ -193,6 +196,26 @@ test('old saves migrate with fixed IDs and the parry skill, and bad envelopes ar
   assert.equal(new JourneyStore(storage).checkpoint, null)
   storage.setItem(saveKey, '{invalid')
   assert.equal(new JourneyStore(storage).checkpoint, null)
+})
+
+test('a checkpoint keeps unique learned techniques and the independent best trial streak', () => {
+  const values = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value) },
+  }
+  const saved = decodeJourney({
+    ...checkpoint, level: 3, xp: 0, totalXp: 120,
+    techniques: ['stride', 'unknown', 'stride', 'whitewake'],
+  })!
+  assert.deepEqual(saved.techniques, ['stride', 'whitewake'])
+  const store = new JourneyStore(storage)
+  assert.ok(store.save(saved))
+  store.rememberTrialBest(5)
+  store.rememberTrialBest(3)
+  const resumed = new JourneyStore(storage)
+  assert.equal(resumed.trialBest, 5)
+  assert.deepEqual(resumed.checkpoint, saved)
 })
 
 test('blocked browser storage leaves a usable in-memory checkpoint', () => {
