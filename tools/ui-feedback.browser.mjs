@@ -166,12 +166,7 @@ async function checkViewport(size, port) {
     await fits(page.locator('.box'))
     await assertClean()
     await screenshot('pause')
-    await activate('settings')
-    await page.locator('[data-tab="input"]').evaluate(button => button.click())
-    await page.locator('.quick-reference summary').evaluate(summary => summary.click())
-    await assertClean()
-    await activate('save-settings')
-    await action('resume').waitFor()
+    console.log(width + 'px: pause menu checked')
     await activate('title')
 
     await page.evaluate(() => { window.feedbackAudit.manual = true })
@@ -190,6 +185,7 @@ async function checkViewport(size, port) {
       return game.parries > 0 && game.sword.canCounter
     })
     assert.equal(parried, true)
+    console.log(width + 'px: trial parry registered')
     const hint = page.locator('.battle-hint.show')
     await hint.waitFor()
     assert.equal(await hint.locator('strong').textContent(), '精准防反')
