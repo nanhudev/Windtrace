@@ -288,6 +288,7 @@ export class Rig {
     turn = 0,
     land = 0,
   ) {
+    this.scabbard?.captureTransition(this.carry)
     this.clock += dt
     this.lastPose = pose
     this.root.position.copy(pos)
@@ -529,8 +530,10 @@ export class Rig {
         (this.carry.state === 'drawing' || this.carry.state === 'sheathing')
       ) {
         const phase = this.carry.phase
-        n.Chest.rotation.y += 0.43 * Math.sin(Math.PI * phase)
-        if (this.carry.state === 'sheathing') {
+        const pull = Math.sin(Math.PI * phase)
+        const sheathing = this.carry.state === 'sheathing'
+        n.Chest.rotation.y += 0.43 * (sheathing ? pull * pull : pull)
+        if (sheathing) {
           const { push, seat } = sheathPhases
           const settle =
             smoother((phase - push) / (seat - push)) *

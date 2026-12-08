@@ -97,8 +97,11 @@ export async function fieldChecks(g: Run) {
   tick(44)
   const sheathStart = g.elapsed,
     worldAtSheathStart = g.worldTime
+  const hiltBefore = g.hero.root.worldToLocal(weapon.getWorldPosition(new Vector3()))
   key('KeyR')
   tick(1)
+  const firstStep = g.hero.root.worldToLocal(weapon.getWorldPosition(new Vector3()))
+    .distanceTo(hiltBefore)
   const at = g.physics.pos.clone()
   g.input.keys.add('KeyW')
   key('Space')
@@ -108,7 +111,8 @@ export async function fieldChecks(g: Run) {
     slowest = 1,
     seatError: number | undefined
   const socket = new Vector3(),
-    collar = new Vector3()
+    collar = new Vector3(),
+    insertion: number[] = []
   tick(112, () => {
     peak = Math.max(peak, g.physics.pos.y - at.y)
     slowest = Math.min(slowest, g.worldRate)
@@ -117,6 +121,8 @@ export async function fieldChecks(g: Run) {
       if (phase >= sheathPhases.align && phase < sheathPhases.slide &&
           weapon.parent === g.hero.nodes.Sheath && g.hero.scabbard?.sliding === 1)
         holdFrames++
+      if (phase >= sheathPhases.slide && phase <= sheathPhases.seat)
+        insertion.push(g.hero.scabbard!.sliding)
       if (phase > 0.55 && phase < 0.84)
         slideError = Math.max(
           slideError,
@@ -146,6 +152,16 @@ export async function fieldChecks(g: Run) {
       beats[1].t - beats[0].t > 0.29 && seatError !== undefined && seatError < 0.003 &&
       g.worldRate === 1,
     { holdFrames, slowest, worldDelay, beats, seatError },
+  )
+  const speed = insertion.slice(1).map((s, i) => insertion[i] - s)
+  const fastest = speed.indexOf(Math.max(...speed))
+  const accelerates = speed.slice(0, fastest).every((s, i) => s <= speed[i + 1] + 1e-6)
+  const decelerates = speed.slice(fastest, -1).every((s, i) => s >= speed[fastest + i + 1] - 1e-6)
+  expect(
+    '收刀接续持刀位置并连续滑入',
+    firstStep < 0.02 && fastest > 3 && fastest < speed.length - 4 &&
+      speed.every((s) => s > 0) && accelerates && decelerates,
+    { firstStep, frameCount: insertion.length, fastest, accelerates, decelerates },
   )
   const cancels = []
   for (const [phase, button] of [
