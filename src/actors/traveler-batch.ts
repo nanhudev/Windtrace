@@ -1,122 +1,127 @@
 import {
-  BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Matrix3, Matrix4, Mesh,
-  SkinnedMesh, Sphere, Vector3, type Material, type Object3D,
+  Bone, BufferGeometry, Float32BufferAttribute, Group, Matrix4, Mesh, Skeleton, SkinnedMesh,
+  Uint16BufferAttribute, type Material, type Object3D,
 } from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
-type Part = { mesh:Mesh; vertex:number; count:number }
-type Packet = { mesh:Mesh; parts:Part[] }
+type RigidPacket = { sources: Mesh[]; mesh: SkinnedMesh }
 
-// The transform hierarchy remains available to IK, the bore, cloth and V.
-// Render packets share UVs and indices, and stream only posed vertices.
+function join(geometries: BufferGeometry[]) {
+  const geometry = mergeGeometries(geometries)
+  if (!geometry) throw new Error('Traveler packet attributes must agree')
+  return geometry
+}
+
+// Each strip was bound under a different attachment. Folding its bind matrix
+// into the inverse bind of its bones reproduces its original GPU deformation
+// exactly, including the ribbon vertices sewn to the first cape bone.
+function joinDrapery(strips: SkinnedMesh[]) {
+  const bones: Bone[] = [], inverses: Matrix4[] = []
+  const geometries = strips.map(strip => {
+    const geometry = strip.geometry.clone()
+    const index = geometry.getAttribute('skinIndex')
+    const offset = bones.length
+    for (let i = 0; i < index.count; i++)
+      for (let j = 0; j < 4; j++)
+        index.setComponent(i, j, offset + index.getComponent(i, j))
+    bones.push(...strip.skeleton.bones)
+    for (const inverse of strip.skeleton.boneInverses)
+      inverses.push(new Matrix4().multiplyMatrices(inverse, strip.bindMatrix))
+    strip.layers.disable(0)
+    return geometry
+  })
+  const mesh = new SkinnedMesh(join(geometries), strips[0].material)
+  mesh.name = 'TravelerDrapery'
+  mesh.bind(new Skeleton(bones, inverses), new Matrix4())
+  mesh.frustumCulled = false
+  mesh.castShadow = mesh.receiveShadow = true
+  return mesh
+}
+
+// Equipment vertices stay in their authored local coordinates. A rigid weight
+// of one makes the GPU use the source mount, including during saya reparenting.
+function joinEquipment(sources: Mesh[], material: Material, castShadow: boolean) {
+  const geometries = sources.map((source, index) => {
+    const geometry = new BufferGeometry().copy(source.geometry)
+    const count = geometry.getAttribute('position').count
+    const joints = new Uint16Array(count * 4), weights = new Float32Array(count * 4)
+    for (let i = 0; i < count; i++) {
+      joints[4 * i] = index
+      weights[4 * i] = 1
+    }
+    geometry.setAttribute('skinIndex', new Uint16BufferAttribute(joints, 4))
+    geometry.setAttribute('skinWeight', new Float32BufferAttribute(weights, 4))
+    source.layers.disable(0)
+    return geometry
+  })
+  const mesh = new SkinnedMesh(join(geometries), material)
+  mesh.name = material.name
+  mesh.frustumCulled = false
+  mesh.castShadow = castShadow
+  mesh.receiveShadow = true
+  const bones = sources.map(() => new Bone())
+  mesh.bind(new Skeleton(bones, bones.map(() => new Matrix4())), new Matrix4())
+  return { sources, mesh }
+}
+
 export class TravelerBatch {
-  readonly display=new Group()
-  private packets: Packet[] = []
-  private inverse=new Matrix4()
-  private transform=new Matrix4()
-  private normalFrame=new Matrix3()
-  private point=new Vector3()
-  private normal=new Vector3()
+  readonly display = new Group()
+  private readonly equipment: RigidPacket[] = []
+  private readonly owned: SkinnedMesh[] = []
 
-  constructor(private root:Object3D, source:Object3D) {
-    const buckets=new Map<Material,Mesh[]>()
-    const skins: SkinnedMesh[] = []
-    source.traverse(node=>{
+  constructor(private readonly root: Object3D, source: Object3D) {
+    const skins: SkinnedMesh[] = [], strips: SkinnedMesh[] = []
+    const buckets = new Map<Material, Mesh[]>()
+    source.traverse(node => {
       if (node instanceof SkinnedMesh) {
-        skins.push(node)
-        return
+        if (node.name === 'CapeOuter' || node.name === 'ScarfSilk') strips.push(node)
+        else skins.push(node)
+      } else if (node instanceof Mesh && !Array.isArray(node.material) && !node.morphTargetInfluences) {
+        const bucket = buckets.get(node.material)
+        if (bucket) bucket.push(node)
+        else buckets.set(node.material, [node])
       }
-      if(!(node instanceof Mesh) || Array.isArray(node.material)) return
-      const bucket=buckets.get(node.material)
-      if(bucket) bucket.push(node)
-      else buckets.set(node.material,[node])
     })
-    const world = root!==source
-    this.display.name='TravelerDrawPackets'
+    this.display.name = 'TravelerDrawPackets'
     root.add(this.display)
     for (const skin of skins) this.display.attach(skin)
-    for(const [material,meshes] of buckets){
-      let vertices=0
-      const parts=meshes.map(mesh=>{
-        const count=mesh.geometry.attributes.position.count
-        const part={mesh,vertex:vertices,count}
-        vertices+=count
-        return part
-      })
-      const verticesBuffer=new BufferGeometry()
-      const uv=new Float32Array(vertices*2)
-      const indices:number[]=[]
-      for(const {mesh,vertex,count} of parts){
-        const src=mesh.geometry, tex=src.attributes.uv
-        for(let i=0;i<count;i++){
-          uv[2*(vertex+i)]=tex.getX(i)
-          uv[2*(vertex+i)+1]=tex.getY(i)
-        }
-        if(src.index) {
-          for(let i=0;i<src.index.count;i++) indices.push(vertex+src.index.getX(i))
-        } else {
-          for(let i=0;i<count;i++) indices.push(vertex+i)
-        }
-        mesh.layers.disable(0)
-      }
-      verticesBuffer.setAttribute('position',new BufferAttribute(new Float32Array(vertices*3),3).setUsage(DynamicDrawUsage))
-      verticesBuffer.setAttribute('normal',new BufferAttribute(new Float32Array(vertices*3),3).setUsage(DynamicDrawUsage))
-      verticesBuffer.setAttribute('uv',new BufferAttribute(uv,2))
-      verticesBuffer.setIndex(indices)
-      verticesBuffer.boundingSphere=new Sphere(new Vector3(0,1,0),2.8)
-      const mesh=new Mesh(verticesBuffer,material)
-      mesh.name=material.name
-      mesh.receiveShadow=true
-      mesh.castShadow=world && material.name === 'Traveler sword fittings'
-      this.display.add(mesh)
-      this.packets.push({mesh,parts})
+    if (strips.length) {
+      strips.sort((a, b) => a.name.localeCompare(b.name))
+      this.owned.push(joinDrapery(strips))
     }
+    for (const [material, sources] of buckets) {
+      const packet = joinEquipment(sources, material, root !== source && sources.some(source => source.castShadow))
+      this.equipment.push(packet)
+      this.owned.push(packet.mesh)
+    }
+    for (const mesh of this.owned) this.display.add(mesh)
+    this.sync()
   }
 
   sync() {
-    if(!this.root.visible)return
-    this.root.updateWorldMatrix(true,true)
-    this.inverse.copy(this.root.matrixWorld).invert()
-    for(const {mesh,parts} of this.packets){
-      const position=mesh.geometry.attributes.position, normals=mesh.geometry.attributes.normal
-      for(const part of parts){
-        const source=part.mesh
-        const src=source.geometry.attributes
-        const morph=source.geometry.morphAttributes
-        this.transform.multiplyMatrices(this.inverse,source.matrixWorld)
-        this.normalFrame.getNormalMatrix(this.transform)
-        for(let i=0;i<part.count;i++){
-          const slot=part.vertex+i
-          if(!source.visible){
-            position.setXYZ(slot,0,-2,0)
-            normals.setXYZ(slot,0,1,0)
-            continue
-          }
-          const p=this.point.fromBufferAttribute(src.position,i)
-          const n=this.normal.fromBufferAttribute(src.normal,i)
-          for(let k=0;k<(source.morphTargetInfluences?.length??0);k++){
-            const weight=source.morphTargetInfluences![k]
-            const shape=morph.position![k], normal=morph.normal![k]
-            p.x+=(shape.getX(i)-src.position.getX(i))*weight
-            p.y+=(shape.getY(i)-src.position.getY(i))*weight
-            p.z+=(shape.getZ(i)-src.position.getZ(i))*weight
-            n.x+=(normal.getX(i)-src.normal.getX(i))*weight
-            n.y+=(normal.getY(i)-src.normal.getY(i))*weight
-            n.z+=(normal.getZ(i)-src.normal.getZ(i))*weight
-          }
-          p.applyMatrix4(this.transform)
-          n.applyNormalMatrix(this.normalFrame)
-          position.setXYZ(slot,p.x,p.y,p.z)
-          normals.setXYZ(slot,n.x,n.y,n.z)
-        }
+    if (!this.root.visible) return
+    this.root.updateWorldMatrix(true, true)
+    for (let i = 0; i < this.equipment.length; i++) {
+      const { sources, mesh } = this.equipment[i]
+      mesh.visible = false
+      for (let j = 0; j < sources.length; j++) {
+        const source = sources[j]
+        let parent: Object3D | null = source
+        while (parent && parent !== this.root && parent.visible) parent = parent.parent
+        const frame = mesh.skeleton.bones[j].matrixWorld
+        if (parent === this.root) {
+          frame.copy(source.matrixWorld)
+          mesh.visible = true
+        } else frame.makeScale(0, 0, 0)
       }
-      position.needsUpdate=true
-      normals.needsUpdate=true
     }
   }
 
-  dispose(){
-    for(const {mesh} of this.packets)mesh.geometry.dispose()
+  dispose() {
+    for (const mesh of this.owned) {
+      mesh.geometry.dispose()
+      mesh.skeleton.dispose()
+    }
     this.display.removeFromParent()
   }
 }
-

@@ -244,7 +244,7 @@ try {
   assert.ok(report.slope.smallest>=.15,JSON.stringify(report.slope))
   if(report.firstPerson) assert.ok(report.firstPerson.fp)
   for(const sample of Object.values(report.frames)) {
-    assert.ok(sample.count>0 && sample.count<=6,JSON.stringify(sample))
+    assert.ok(sample.count>0 && sample.count<=4,JSON.stringify(sample))
     assert.ok(sample.triangles<=18000,JSON.stringify(sample))
   }
 } finally {

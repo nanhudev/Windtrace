@@ -145,7 +145,7 @@ export class Rig {
     this.model.traverse((o) => {
       this.nodes[o.name] = o
       if (o instanceof T.Mesh) {
-        const light = o.name === 'ChippedSteel' ? 'steel' : 'surface'
+        const light = o.name === 'ChippedSteel' ? 'steel' : o instanceof T.SkinnedMesh ? 'actor' : 'surface'
         const finish = (original: T.Material) => {
           if (!(original instanceof T.MeshStandardMaterial)) return original
           if (kind === 'traveler') {

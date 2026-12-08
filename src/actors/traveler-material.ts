@@ -1,110 +1,126 @@
 import {
-  Color, DataTexture, DoubleSide, LinearFilter, LinearMipmapLinearFilter, MeshPhysicalMaterial,
-  RGBAFormat, SRGBColorSpace,
+  Color, DataTexture, DoubleSide, MeshPhysicalMaterial, NearestFilter, RGBAFormat, SRGBColorSpace,
 } from 'three'
 
-const stone = new Color(0x28363e), nap = new Color(0x434c55), lining = new Color(0x10171c)
-const boot = new Color(0x212023), red = new Color(0x923c40), silkEdge = new Color(0x542f3b)
-const sample = new Color()
-const unit = (v: number) => Math.max(0, Math.min(1, v))
-const blend = (a: number, b: number, v: number) => {
-  const t = unit((v - a) / (b - a))
-  return t * t * (3 - 2 * t)
-}
+// Dyes are specified in sRGB and interpolated in linear light. Garment colors
+// live on the tailoring vertices, so a seam follows its panel through skinning.
+const dyes = {
+  outer:   [new Color(0x203239), new Color(0x37515a)],
+  lining:  [new Color(0x8b9a9b), new Color(0xc5cbc5)],
+  binding: [new Color(0x677774), new Color(0x99a39b)],
+  leather: [new Color(0x242a2c), new Color(0x414644)],
+  shadow:  [new Color(0x080f15), new Color(0x17242a)],
+  silk:    [new Color(0x632f36), new Color(0x8d4243)],
+} as const
 
-export const travelerCloth = new MeshPhysicalMaterial({
-  name: 'Traveler plain cloth', vertexColors: true, roughness: .87,
-  sheen: .32, sheenColor: 0x8b929c, sheenRoughness: .82, specularIntensity: .27,
-})
+export type MasterFinish = keyof typeof dyes
 
-// Evaluate the edge of the wrapped collar in bind space, so the narrow red
-// band stays crisp through joint bends on the same single surface.
-travelerCloth.onBeforeCompile = shader => {
-  shader.uniforms.collarSilk = { value: red }
-  shader.vertexShader = 'varying vec3 clothRest;\n' + shader.vertexShader
-  shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\nclothRest = position;')
-  shader.fragmentShader = 'varying vec3 clothRest; uniform vec3 collarSilk;\n' + shader.fragmentShader
-  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-    #include <color_fragment>
-    float foldY = clothRest.y + .17 * clothRest.x - .12 * clothRest.z;
-    float collar = smoothstep(1.408, 1.415, foldY) * (1. - smoothstep(1.464, 1.473, foldY));
-    collar *= 1. - smoothstep(.122, .152, abs(clothRest.x));
-    diffuseColor.rgb = mix(diffuseColor.rgb, collarSilk * (0.76 + 0.24 * smoothstep(1.414,1.462,foldY)), collar);
-  `)
-}
-
-export const travelerCape = new MeshPhysicalMaterial({
-  name: 'Traveler mantle', vertexColors: true, side: DoubleSide, roughness: .85,
-  sheen: .32, sheenColor: 0xa4adb4, sheenRoughness: .78, specularIntensity: .29,
-})
-
-export const travelerScarf = new MeshPhysicalMaterial({
-  name: 'Traveler crimson silk', vertexColors: true, side: DoubleSide, roughness: .82,
-  sheen: .38, sheenColor: 0x9c5f67, sheenRoughness: .81, specularIntensity: .28,
-})
-
-export function travelerColors(x: number, y: number, z: number, recess: number) {
-  const drape = .14 + .32 * blend(.85, 1.9, y) + .10 * Math.cos(17 * x - y * 2)
-  sample.copy(stone).lerp(nap, drape).lerp(boot, 1 - blend(.14, .34, y))
-  const lapel = x - (.130 - .36 * (y - 1.04))
-  const front = blend(.045,.115,z) * blend(.77,.96,y) * (1 - blend(1.37,1.47,y))
-  sample.lerp(nap, front * .48 * blend(-.017,.014,lapel) * (1 - blend(.082,.13,lapel)))
-  sample.lerp(lining, front * .32 * (1 - blend(.004,.020,Math.abs(lapel))))
-  sample.lerp(lining, (1 - blend(.006, .050, recess)) * blend(.043, .106, z) * blend(1.48, 1.60, y))
-  return [sample.r, sample.g, sample.b]
+export function masterColors(finish: MasterFinish, shade = .5): [number, number, number] {
+  const [low, high] = dyes[finish]
+  const t = Math.max(0, Math.min(1, shade))
+  return [low.r + (high.r - low.r) * t, low.g + (high.g - low.g) * t, low.b + (high.b - low.b) * t]
 }
 
 export function draperyColors(across: number, down: number, scarf: boolean) {
-  const light = unit(.27 + .10 * Math.cos(across * Math.PI * 4) + down * .17)
-  if (scarf) sample.copy(red).lerp(silkEdge, light)
-  else sample.copy(stone).lerp(nap, light + .19 * blend(.91, 1, down))
-  return [sample.r, sample.g, sample.b]
+  // A broad bias in the fabric's dye leaves all smaller folds to actual light.
+  const bias = .42 + .14 * across - .10 * down
+  return masterColors(scarf ? 'silk' : 'outer', bias)
 }
 
-// The katana still shares one compact atlas across its metal, grip and saya.
+export const travelerCloth = new MeshPhysicalMaterial({
+  name: 'Traveler tailored robe', vertexColors: true, roughness: .84,
+  sheen: .28, sheenColor: 0x9cafb1, sheenRoughness: .79, specularIntensity: .27,
+})
+
+// clothFinish varies continuously at the glove/cuff and boot/pant transitions.
+// Positive values polish the leather; negative values absorb light in the hood.
+function finishVarying(shader: Parameters<MeshPhysicalMaterial['onBeforeCompile']>[0], attribute: string) {
+  shader.vertexShader = `attribute float ${attribute};\nvarying float vClothFinish;\n` + shader.vertexShader
+  shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>',
+    `#include <color_vertex>\nvClothFinish = ${attribute};`)
+  shader.fragmentShader = 'varying float vClothFinish;\n' + shader.fragmentShader
+}
+
+travelerCloth.onBeforeCompile = shader => {
+  finishVarying(shader, 'clothFinish')
+  shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    float leather = max(vClothFinish, 0.0);
+    float recess = max(-vClothFinish, 0.0);
+    roughnessFactor = mix(mix(roughnessFactor, .68, leather), .98, recess);`)
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
+    #include <lights_physical_fragment>
+    #ifdef USE_SHEEN
+      material.sheenColor *= (1.0 - leather * .93) * (1.0 - recess);
+    #endif
+    float reflectance = 1.0 - recess * .96;
+    material.specularColor *= reflectance;
+    material.specularColorBlended *= reflectance;
+    material.specularF90 *= reflectance;`)
+}
+
+// Both fabrics share a GPU draw. The reverse of the mantle reveals a cool stone
+// facing when the train turns. The ribbon stays oxblood on both sides.
+export const travelerCape = new MeshPhysicalMaterial({
+  name: 'Traveler mantle and ribbon', vertexColors: true, side: DoubleSide, roughness: .85,
+  sheen: .37, sheenColor: 0xa4b5b6, sheenRoughness: .79, specularIntensity: .29,
+})
+export const travelerScarf = travelerCape
+const reverseDye = new Color(0x859593)
+const silkLuster = new Color(0xb67c73).multiplyScalar(.52)
+travelerCape.onBeforeCompile = shader => {
+  finishVarying(shader, 'silk')
+  shader.uniforms.mantleReverse = { value: reverseDye }
+  shader.uniforms.silkLuster = { value: silkLuster }
+  shader.fragmentShader = 'uniform vec3 mantleReverse; uniform vec3 silkLuster;\n' + shader.fragmentShader
+  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
+    #include <color_fragment>
+    float silk = vClothFinish;
+    float reverse = gl_FrontFacing ? 0.0 : 1.0 - silk;
+    diffuseColor.rgb = mix(diffuseColor.rgb, mantleReverse, reverse);`)
+  shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+    #include <roughnessmap_fragment>
+    roughnessFactor = mix(roughnessFactor, .54, silk);`)
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
+    #include <lights_physical_fragment>
+    #ifdef USE_SHEEN
+      material.sheenColor = mix(material.sheenColor, silkLuster, silk);
+      material.sheenRoughness = mix(material.sheenRoughness, .50, silk);
+    #endif`)
+}
+
+// The sword, grip and lacquered sheath have their own modeled profiles. Each
+// finish only needs one albedo and one roughness/metalness swatch in the batch.
 const finishes = {
-  gold: [0xa48a63, .36, .86],
-  lacquer: [0x242328, .33, .12],
-  lining: [0x303137, .63, .11],
-  braid: [0x3c3735, .80, .02],
+  gold:   [0xaa9978, .39, .84],
+  lacquer: [0x202a2d, .30, .05],
+  lining: [0x313735, .65, .04],
+  braid:  [0x3f413e, .78, .00],
 } as const
 export type TravelerFinish = keyof typeof finishes
-const tile = 128, atlas = tile * Object.keys(finishes).length, pad = 6
 const names = Object.keys(finishes) as TravelerFinish[]
 
 export function tailorUV(name: TravelerFinish, u: number, v: number) {
-  const interior = tile - pad * 2 - 1
-  return [(names.indexOf(name) * tile + pad + u * interior + .5) / atlas,
-    (pad + v * interior + .5) / tile] as const
+  return [(names.indexOf(name) + .25 + .5 * u) / names.length, v] as const
 }
 
 let weaponSurface: MeshPhysicalMaterial | undefined
 export function travelerSurface() {
   if (weaponSurface) return weaponSurface
-  const colors = new Uint8Array(atlas * tile * 4), surface = new Uint8Array(colors.length)
-  for (const [i, name] of names.entries()) {
+  const colors = new Uint8Array(names.length * 4), surface = new Uint8Array(colors.length)
+  names.forEach((name, i) => {
     const [hex, roughness, metalness] = finishes[name]
-    for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
-      const index = (y * atlas + i * tile + x) * 4
-      const tone = 1 + .025 * Math.cos(x * Math.PI * 2 / tile) * Math.cos(y * Math.PI / tile)
-      const thread = name === 'braid' ? .034 * Math.sin((x + y) * .85) : 0
-      colors.set([(hex >> 16) * (tone + thread), (hex >> 8 & 255) * (tone + thread),
-        (hex & 255) * (tone + thread), 255], index)
-      surface.set([255, 255 * (roughness + thread), 255 * metalness, 255], index)
-    }
-  }
-  function texture(data: Uint8Array) {
-    const tex = new DataTexture(data, atlas, tile, RGBAFormat)
-    tex.magFilter = LinearFilter
-    tex.minFilter = LinearMipmapLinearFilter
-    tex.generateMipmaps = true
+    colors.set([hex >> 16, (hex >> 8) & 255, hex & 255, 255], i * 4)
+    surface.set([255, Math.round(255 * roughness), Math.round(255 * metalness), 255], i * 4)
+  })
+  function swatches(data: Uint8Array) {
+    const tex = new DataTexture(data, names.length, 1, RGBAFormat)
+    tex.magFilter = tex.minFilter = NearestFilter
     tex.needsUpdate = true
     return tex
   }
-  const map = texture(colors)
+  const map = swatches(colors), orm = swatches(surface)
   map.colorSpace = SRGBColorSpace
-  const orm = texture(surface)
   weaponSurface = new MeshPhysicalMaterial({
     name: 'Traveler sword fittings', map, roughnessMap: orm, metalnessMap: orm,
     roughness: 1, metalness: 1, side: DoubleSide,

@@ -1,10 +1,10 @@
-import { Bone, Group, Matrix4, Mesh, Skeleton, SkinnedMesh, type Object3D } from 'three'
+import { Bone, BufferGeometry, Group, Matrix4, Mesh, Skeleton, SkinnedMesh, type Object3D } from 'three'
 import type { Rig } from '../actors/rig'
 import { TravelerBatch } from '../actors/traveler-batch'
 
 export class FirstPersonRig {
   readonly root = new Group()
-  private parts = new Map<Mesh, Mesh>()
+  private readonly parts: { source: Mesh; copy: Mesh }[] = []
   private worldToBody = new Matrix4()
   private batch: TravelerBatch
   private readonly source: SkinnedMesh
@@ -25,12 +25,15 @@ export class FirstPersonRig {
       copy.castShadow = false
       copy.layers.enable(0)
       this.root.add(copy)
-      this.parts.set(part, copy)
+      this.parts.push({ source: part, copy })
     })
 
     this.source = hero.nodes.TravelerBody as SkinnedMesh
-    const geometry = this.source.geometry.clone()
-    const sleeve = geometry.attributes.sleeve, index = geometry.index!
+    // The eye view only needs a different index list. Both views can share the
+    // immutable position, normal, finish and skin buffers on the GPU.
+    const full = this.source.geometry, geometry = new BufferGeometry()
+    for (const name of Object.keys(full.attributes)) geometry.setAttribute(name, full.attributes[name])
+    const sleeve = full.attributes.sleeve, index = full.index!
     const triangles: number[] = []
     for (let i = 0; i < index.count; i += 3) {
       const a = index.getX(i), b = index.getX(i+1), c = index.getX(i+2)
@@ -58,7 +61,8 @@ export class FirstPersonRig {
     this.hero.root.updateMatrixWorld(true)
     this.worldToBody.copy(this.hero.root.matrixWorld).invert()
     const armed = this.hero.carry.state !== 'sheathed'
-    for (const [source, copy] of this.parts) {
+    for (let i = 0; i < this.parts.length; i++) {
+      const { source, copy } = this.parts[i]
       copy.visible = source.visible && armed
       copy.matrix.multiplyMatrices(this.worldToBody, source.matrixWorld)
       copy.matrixWorldNeedsUpdate = true

@@ -2,6 +2,8 @@ import { AnimationClip, Bone, Euler, Group, Quaternion, QuaternionKeyframeTrack,
 import { buildDrapery } from './fabric'
 import { sculptTraveler } from './traveler-sculpt'
 
+export { travelerPanels } from './fabric'
+
 export const travelerBladeTip = [0.064, 0, 1.7] as const
 
 type Point = [number, number, number]
@@ -24,7 +26,14 @@ export function buildTraveler() {
   const pelvis = joint(root, 'Pelvis', [0,.865,0])
   const spine = joint(pelvis, 'Spine', [0,.075,0])
   const chest = joint(spine, 'Chest', [0,.12,0])
-  joint(chest, 'Head', [0,.455,.008])
+  const head = joint(chest, 'Head', [0,.455,.008])
+  // Legacy portrait controllers can still blink/scale this socket. The mask
+  // itself is part of the head surface and never emits light.
+  const eyes = new Group()
+  eyes.name = 'Eyes'
+  eyes.position.set(0, .190, .094)
+  head.add(eyes)
+  const eyeGlow = { value: 0 }
   const limbs: { bone: Bone; amount: number; direction: number }[] = []
   const neutral: Bone[] = []
 
@@ -65,20 +74,24 @@ export function buildTraveler() {
   const seam = mantle.skeleton.bones[0]
   // Both leading edges share the same sewn rib. The first scarf strip follows
   // the back direction from this edge to the free ribbon, even under setback.
-  const scarf = joint(seam, 'Scarf', [-.039,.035,-.035])
+  const scarf = joint(seam, 'Scarf', [-.039, mantle.userData.selvedgeY, -.035])
   const ribbon = buildDrapery(scarf, true, seam)
   joint(ribbon.skeleton.bones.at(-2)!, 'ScarfTip', [0,0,-.051])
   scene.updateMatrixWorld(true)
 
-  const animations = [['Idle',2.4,.036], ['Run',.47,.82], ['BattleStep',.54,.44]].map(([name,length,strength]) => {
-    const duration = Number(length), amp = Number(strength)
+  const cycles = [
+    { name: 'Idle', duration: 3.6, amplitude: .012 },
+    { name: 'Run', duration: .47, amplitude: .82 },
+    { name: 'BattleStep', duration: .54, amplitude: .44 },
+  ]
+  const animations = cycles.map(({ name, duration, amplitude }) => {
     const tracks = limbs.map(({ bone, amount, direction }) => {
       const r = new Quaternion(), e = new Euler()
       const ticks = Array.from({ length: 9 }, (_, i) => i * duration / 8)
-      const values = ticks.flatMap((_, i) => r.setFromEuler(e.set(Math.sin(i*Math.PI/4)*amount*amp*direction,0,0)).toArray())
+      const values = ticks.flatMap((_, i) => r.setFromEuler(e.set(Math.sin(i*Math.PI/4)*amount*amplitude*direction,0,0)).toArray())
       return new QuaternionKeyframeTrack(bone.name + '.quaternion', ticks, values)
     })
-    return new AnimationClip(String(name), duration, tracks)
+    return new AnimationClip(name, duration, tracks)
   })
-  return { scene, animations }
+  return { scene, animations, eyes, eyeGlow }
 }
