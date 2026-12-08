@@ -132,10 +132,12 @@ export async function techniqueChecks(g: Run, film: Film) {
   g.hero.carry.advance(1)
   const chase = near('roamer', 0, 3.6)
   chase.wind()
-  let dodgeAt = Infinity
+  let stepped = false
   tick(190, () => {
-    if (chase.flash) dodgeAt = g.elapsed + TUNE.combat.cueAdvance + .078
-    if (g.elapsed >= dodgeAt) { press('ShiftLeft'); dodgeAt = Infinity }
+    if (!stepped && chase.secondsToImpact <= 0.065) {
+      press('ShiftLeft')
+      stepped = true
+    }
   }, () => events('afterimage').length > 0)
   const dodged = events('afterimage').length > 0 && g.hp === TUNE.health && shown('windstep-afterimage')
   if (dodged) images.push(capture('afterimage'))
@@ -176,7 +178,7 @@ export async function techniqueChecks(g: Run, film: Film) {
   const rival = g.enemies[0]
   let guardAt = Infinity
   tick(4600, () => {
-    if (rival.flash) guardAt = g.elapsed + TUNE.combat.cueAdvance + .078
+    if (rival.flash) guardAt = g.elapsed + TUNE.step
     if (g.elapsed >= guardAt) {
       if (g.parries % 2) tap(2)
       else press('KeyQ')
