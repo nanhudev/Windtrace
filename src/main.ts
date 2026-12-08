@@ -3,6 +3,7 @@ import * as T from 'three'
 import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
 import { ChaseCamera } from './render/camera'
+import { FirstPersonRig } from './render/first-person'
 import { TUNE, clamp } from './core/config'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
@@ -24,7 +25,10 @@ async function boot() {
     game = new Run(scene, physics, input, effects, new Sound()),
     world = new World(scene, film.renderer, physics),
     ui = new Interface(game, camera, film),
+    hands = new FirstPersonRig(game.hero),
     titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
+  camera.camera.add(hands.root)
+  scene.add(camera.camera)
   const resize = () => {
     film.resize(innerWidth, innerHeight)
     camera.resize(innerWidth, innerHeight)
@@ -71,6 +75,8 @@ async function boot() {
     if (game.mode === 'title') {
       visualTime += dt
       const t = visualTime
+      game.hero.root.visible = true
+      hands.update(false)
       game.hero.update(
         dt,
         heroTitle,
@@ -130,6 +136,8 @@ async function boot() {
           dt * (game.stop > 0 ? 0 : game.slow > 0 ? TUNE.combat.slow : 1)
       if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
       camera.update(dt, position, speed, input, physics, game.film)
+      game.hero.root.visible = !camera.eyeView
+      hands.update(camera.eyeView)
       active = camera.camera
       if (game.debug) {
         const pts = [

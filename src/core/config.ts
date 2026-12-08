@@ -16,9 +16,11 @@ export const TUNE = {
     fov: 75,
     distance: 5.3,
     pitch: 0.285,
+    framingTilt: 0.105,
     sensitivity: 0.00235,
     minPitch: -0.25,
     maxPitch: 1.1,
+    firstPerson: { eyeHeight: 1.62, minPitch: -1.22, maxPitch: 1.22 },
   },
   combat: {
     inputBuffer: 0.19,

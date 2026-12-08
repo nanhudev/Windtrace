@@ -549,8 +549,12 @@ export class Run {
     }
     if (!frozen) {
       const [dx, dz] = i.direction(),
-        moving = Math.abs(dx) + Math.abs(dz) > 0.01
-      if (s.stage >= 0 && !moving) {
+        moving = Math.abs(dx) + Math.abs(dz) > 0.01,
+        turn = s.stage >= 0 ? 8 : TUNE.move.turn
+      if (i.firstPerson) {
+        const angle = deltaAngle(p.facing, i.yaw + Math.PI)
+        p.facing += clamp(angle, -turn * actor, turn * actor)
+      } else if (s.stage >= 0 && !moving) {
         const target = s.stage === 3 ? this.target : this.nearest()
         if (
           target &&
@@ -585,7 +589,7 @@ export class Run {
         i.jump > 0,
         runSpeed,
         s.drive,
-        s.stage >= 0 ? 8 : TUNE.move.turn,
+        i.firstPerson ? 0 : turn,
         world,
       )
       this.fragments.step(world)

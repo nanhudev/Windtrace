@@ -3,6 +3,7 @@ export class Input {
   keys = new Set<string>()
   yaw = 0
   pitch: number = TUNE.camera.pitch
+  firstPerson = false
   sensitivity = 1
   active = false
   locked = false
@@ -35,6 +36,7 @@ export class Input {
           'KeyD',
           'KeyQ',
           'KeyR',
+          'KeyV',
           'KeyE',
           'Tab',
           'Space',
@@ -47,6 +49,12 @@ export class Input {
       )
         e.preventDefault()
       if (!e.repeat) {
+        if (e.code === 'KeyV') {
+          this.firstPerson = !this.firstPerson
+          const tilt = TUNE.camera.framingTilt * (this.firstPerson ? -1 : 1)
+          this.pitch = this.limitPitch(this.pitch + tilt)
+          return
+        }
         if (e.code === 'KeyR') this.sheath = 1
         if (e.code === 'KeyE' || e.code === 'Tab') {
           this.onLearn()
@@ -73,10 +81,8 @@ export class Input {
         (this.locked || this.dragged || e.target === this.canvas)
       ) {
         this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
-        this.pitch = clamp(
+        this.pitch = this.limitPitch(
           this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity,
-          TUNE.camera.minPitch,
-          TUNE.camera.maxPitch,
         )
       }
     })
@@ -85,7 +91,7 @@ export class Input {
       (e) => {
         if (this.active) {
           e.preventDefault()
-          this.onZoom(Math.sign(e.deltaY) * 0.3)
+          if (!this.firstPerson) this.onZoom(Math.sign(e.deltaY) * 0.3)
         }
       },
       { passive: false },
@@ -102,6 +108,10 @@ export class Input {
       if (this.active) this.onPause()
       this.clear()
     })
+  }
+  private limitPitch(pitch: number) {
+    const view = this.firstPerson ? TUNE.camera.firstPerson : TUNE.camera
+    return clamp(pitch, view.minPitch, view.maxPitch)
   }
   grab() {
     try {
