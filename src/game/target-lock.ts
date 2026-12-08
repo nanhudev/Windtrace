@@ -22,7 +22,7 @@ export class TargetLock {
 
   update(dt: number, enemies: readonly Enemy[], physics: Physics, yaw: number, toggle: boolean, cycle: number) {
     const p = physics.pos
-    if (this.target && (this.target.hp <= 0 || this.target.removed ||
+    if (this.target && (this.target.hp <= 0 || this.target.removed || this.target.state === 'returning' ||
         this.target.pos.distanceToSquared(p) > releaseRange ** 2)) this.clear()
     if (this.target) {
       this.trace -= dt

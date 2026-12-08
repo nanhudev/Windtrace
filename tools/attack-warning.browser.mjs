@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
+import { verifyDuel } from './duel.browser.mjs'
 
 const { browser, page } = await launch()
 page.setDefaultTimeout(35_000)
@@ -174,6 +175,7 @@ async function verifyTrial() {
   await resume()
   await waitForStage('parry')
   await page.getByText('精准防反', { exact: true }).waitFor()
+  await page.getByText(/^完美 \+\d+ ms$/).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
     const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash } = window.warningCheck
@@ -245,6 +247,12 @@ try {
     }
   }
 
+  try {
+    await verifyDuel(page, url)
+  } catch (error) {
+    console.error(error)
+    failures.push(error)
+  }
   await page.setViewportSize({ width: 480, height: 270 })
   page.on('request', (request) => {
     if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return

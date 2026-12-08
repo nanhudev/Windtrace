@@ -869,7 +869,7 @@ export class Run {
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     this.hitDirection.copy(impactDir)
     const hpBefore = e.hp
-    const execution = !this.practice && (hit.execute || (finishing && damage >= hpBefore))
+    const execution = e !== this.trialEnemy && (hit.execute || (finishing && damage >= hpBefore))
     const firstExecution = execution && !this.windSlashExecuted
     this.damage(e, damage, stroke.chargingStride ? 13 : heavy ? 8 : 3, {
       sweep, cut, point, tone: finishing ? 'ember' : this.strokeTone, technical: riposte || s.iai,

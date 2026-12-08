@@ -85,7 +85,7 @@ void main() {
     alpha = stroke(abs(d-.77),.040) + .48*stroke(abs(d-.91),.009);
     if (mode == 5) {
       alpha += .44*(1.-smoothstep(.0,.39,d)) + .32*ring(r,.58,.013);
-      color = mix(tint,vec3(1.84,1.20,.42),.5+.48*sin(clock*7.));
+      color = mix(tint,vec3(1.84,1.20,.42),.5+.48*(1.-progress)*sin(clock*7.));
     } else alpha += .62*(1.-smoothstep(.02,.18,d));
   } else if (mode == 6) {
     float arc = p.y + .43 - .72 * p.x * p.x;
@@ -152,6 +152,7 @@ export class CombatSignals {
   private quad = new PlaneGeometry(2, 2)
   private cues: Cue[]
   private postures: Mark[]
+  private finishers: Mark[]
   private edges: Mark[]
   private impacts: Impact[]
   private projectiles: Mark[]
@@ -173,6 +174,11 @@ export class CombatSignals {
   constructor(scene: Object3D) {
     this.cues = Array.from({ length: 20 }, () => ({ owner: 0, mesh: this.create(scene), white: false, strength: 0 }))
     this.postures = Array.from({ length: 16 }, () => this.create(scene))
+    this.finishers = Array.from({ length: 8 }, (_, slot) => {
+      const marker = this.create(scene, false)
+      marker.name = 'combat-finisher-' + slot
+      return marker
+    })
     this.edges = Array.from({ length: 4 }, () => this.create(scene, false))
     this.impacts = Array.from({ length: 8 }, () => ({ mesh: this.create(scene), age: 1, radius: 1 }))
     this.projectiles = Array.from({ length: 8 }, () => this.create(scene))
@@ -334,7 +340,7 @@ export class CombatSignals {
   present(enemies: readonly Enemy[], camera: PerspectiveCamera, locked: Enemy | null, player: Vector3, reduced: boolean) {
     this.reduced = reduced
     camera.updateMatrixWorld()
-    let floor = 0, warnings = 0
+    let floor = 0, finish = 0, warnings = 0
     for (const e of enemies) {
       if (e.hp <= 0 || !e.rig.root.visible) continue
       const at = e.rig.root.position
@@ -345,6 +351,12 @@ export class CombatSignals {
         mesh.rotation.set(-Math.PI / 2, 0, 0)
         const radius = e.spec.r + (e.canFinish ? .58 : .40)
         this.style(mesh, 3, 0, e.canFinish ? ember : paleGold, radius, radius, 0.77, e.posture)
+      }
+      if (e.canFinish && e !== locked && distance < 10 ** 2 && finish < this.finishers.length) {
+        const marker = this.finishers[finish++]
+        e.rig.nodes.Chest.getWorldPosition(marker.position).y += 0.14
+        const size = .185 + (reduced ? 0 : .021 * Math.sin(this.time * 7))
+        this.style(marker, 5, 1, ember, size, size, .92, Number(reduced))
       }
       const mark = this.marker(e.id)
       if (mark) {
@@ -362,6 +374,7 @@ export class CombatSignals {
       if (cue.owner >= 0 || !cue.mesh.visible || warnings === this.edges.length) continue
       if (this.edge(this.edges[warnings], cue.mesh.position, camera, false, cue.white, 0.24)) warnings++
     }
+    for (; finish < this.finishers.length; finish++) this.finishers[finish].visible = false
     for (; floor < this.postures.length; floor++) this.postures[floor].visible = false
     for (; warnings < this.edges.length; warnings++) this.edges[warnings].visible = false
 
@@ -373,7 +386,7 @@ export class CombatSignals {
       else {
         const broken = locked.canFinish
         const size = broken ? .23 + (reduced ? 0 : .02 * Math.sin(this.time * 7)) : .164
-        this.style(this.lock, broken ? 5 : 4, 1, broken ? ember : paleGold, size, size, 0.96)
+        this.style(this.lock, broken ? 5 : 4, 1, broken ? ember : paleGold, size, size, 0.96, Number(reduced))
       }
     }
   }
@@ -397,6 +410,8 @@ export class CombatSignals {
   hideTactical() {
     this.lock.visible = false
     for (const mesh of this.edges) mesh.visible = false
+    for (const mesh of this.postures) mesh.visible = false
+    for (const mesh of this.finishers) mesh.visible = false
   }
 
   reset() {
@@ -408,8 +423,7 @@ export class CombatSignals {
       wave.age = 1
       wave.mesh.visible = false
     }
-    for (const mesh of this.postures) mesh.visible = false
-    for (const mesh of this.edges) mesh.visible = false
+    this.hideTactical()
     for (const mesh of this.projectiles) mesh.visible = false
     this.lock.visible = this.sparkMesh.visible = false
     this.sparkTimes.array.fill(0)

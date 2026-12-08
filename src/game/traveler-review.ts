@@ -14,7 +14,7 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     const p=g.physics.pos
     g.hero.traveler!.fabric.present()
     const active=view==='play'?chase.camera:camera
-    if(view==='play')chase.update(1/60,p,g.physics.vel.length(),g.input,g.physics,g.film,g.hitDirection,g.lock.target?.pos ?? null)
+    if(view==='play')chase.update(1/60,p,g.physics.vel.length(),g.input,g.physics,g.film,g.hitDirection,{ target: g.lock.target?.pos, locked: !!g.lock.target })
     else {
       const local=view==='front'?[-1.62,1.38,3.24]:view==='sword'?[-2.85,1.63,2.39]:[1.58,1.62,-2.95]
       g.hero.root.localToWorld(camera.position.set(local[0],local[1],local[2]))

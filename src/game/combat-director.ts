@@ -64,13 +64,15 @@ export class CombatDirector {
       slot.anchor.set(player.x + Math.sin(orbit) * radius, player.y, player.z + Math.cos(orbit) * radius)
       slot.primary = false
     }
-    for (const current of [this.melee, this.ranged]) {
-      const enemy = current.active ?? current.candidate
-      if (enemy) {
-        const slot = this.slots.get(enemy.id)
-        if (slot) slot.primary = true
-      }
-    }
+    this.assignPrimary(this.melee)
+    this.assignPrimary(this.ranged)
+  }
+
+  private assignPrimary(current: Lane) {
+    const enemy = current.active ?? current.candidate
+    if (!enemy) return
+    const slot = this.slots.get(enemy.id)
+    if (slot) slot.primary = true
   }
 
   private prepLane(current: Lane, player: Vector3) {
