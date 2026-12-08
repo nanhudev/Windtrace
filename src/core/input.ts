@@ -7,7 +7,7 @@ const attackQueueLimit = 4
 const gameKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV',
   'ShiftLeft', 'ShiftRight', 'Space', 'Escape', 'Tab',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyH', 'Digit4',
 ])
 
 export class Input {
@@ -27,6 +27,7 @@ export class Input {
   lockToggle = false
   lockStep = 0
   targetLocked = false
+  breathe = false
   private flick = 0
   private lastFlick = 0
   onPause = () => {}
@@ -103,6 +104,10 @@ export class Input {
           break
         case 'Tab':
           this.lockToggle = true
+          break
+        case 'KeyH':
+        case 'Digit4':
+          this.breathe = true
           break
         case 'Escape':
           this.onPause()
@@ -230,7 +235,7 @@ export class Input {
   clear() {
     this.keys.clear()
     this.jump = this.strike = this.guard = this.sheath = this.dodge = 0
-    this.lockToggle = false
+    this.lockToggle = this.breathe = false
     this.lockStep = this.flick = 0
     this.mouseButtons = 0
   }

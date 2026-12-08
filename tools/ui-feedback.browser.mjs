@@ -67,7 +67,7 @@ async function checkViewport(size, port) {
     assert.equal(new Set(keys.map(key => key.y)).size, width === 640 ? 2 : 1)
     const esc = keys.find(key => key.key === 'Esc')
     assert.ok(keys.filter(key => key.y === esc.y).length >= 4)
-    assert.deepEqual(keys.map(({key}) => key), ['WASD', '鼠标 / V', '左键', 'Q / 右键', 'Shift', '空格', 'Tab / 中键', 'R', 'Esc'])
+    assert.deepEqual(keys.map(({key}) => key), ['WASD', '鼠标 / V', '左键', 'Q / 右键', 'Shift', '空格', 'H / 4', 'R', 'Esc'])
     await assertClean()
     await screenshot('preheat')
     await action('settings').click()
@@ -121,10 +121,12 @@ async function checkViewport(size, port) {
     console.log(width + 'px: journey started')
     await hud.waitFor({ state: 'visible' })
     await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#hud')).opacity) > .99)
+    const breath = page.locator('.duel-breath')
     const life = page.getByRole('meter', { name: '生命', exact: true })
     const posture = page.getByRole('meter', { name: '主角架势', exact: true })
     assert.equal(await life.getAttribute('aria-valuenow'), '100')
     assert.equal(await posture.getAttribute('aria-valuenow'), '0')
+    assert.match(await breath.innerText(), /^调息 3 \/ 3$/)
     assert.match(await page.locator('[data-waypoint]').textContent(), /^\d+ m$/)
     assert.equal(await page.locator('.battle-hint').isVisible(), false)
     await fits(page.locator('.vital'))
@@ -132,7 +134,29 @@ async function checkViewport(size, port) {
     await screenshot('journey')
     console.log(width + 'px: exploration HUD checked')
 
-    assert.equal(await page.locator('.duel-breath').count(), 0)
+    await page.evaluate(() => {
+      const audit = window.feedbackAudit
+      audit.manual = true
+      for (let i = 0; i < 20 && !audit.game.physics.grounded; i++) audit.tick(1 / 120)
+      audit.game.hp = 56
+    })
+    const breathing = await page.evaluate(() => {
+      for (const type of ['keydown', 'keyup'])
+        document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyH', bubbles: true }))
+      const { game, tick } = window.feedbackAudit
+      tick(1 / 120)
+      return { active: game.defense.breathing > 0, grounded: game.physics.grounded, mode: game.mode }
+    })
+    assert.deepEqual(breathing, { active: true, grounded: true, mode: 'play' })
+    await page.waitForFunction(() => document.querySelector('.duel-breath.charging')?.textContent.includes('调息中'))
+    await page.evaluate(() => {
+      const { game, tick } = window.feedbackAudit
+      for (let i = 0; i < 100 && game.defense.breathing > 0; i++) tick(1 / 120)
+    })
+    await page.waitForFunction(() => document.querySelector('.duel-breath').textContent === '调息 2 / 3')
+    assert.ok(Number(await life.getAttribute('aria-valuenow')) > 56)
+    console.log(width + 'px: recovery charge and countdown verified')
+    await page.evaluate(() => { window.feedbackAudit.manual = false })
 
     await page.keyboard.press('Escape')
     await action('resume').waitFor()
@@ -144,6 +168,26 @@ async function checkViewport(size, port) {
     await screenshot('pause')
     console.log(width + 'px: pause menu checked')
     await activate('title')
+
+    if (width === 640) {
+      await page.evaluate(() => {
+        const key = 'windtrace.save.v1'
+        const slot = JSON.parse(localStorage.getItem(key))
+        Object.assign(slot.checkpoint, { level: 3, xp: 5, totalXp: 125, pendingUpgrades: 2, techniques: ['stride'] })
+        slot.checkpoint.breath.wind = 90
+        localStorage.setItem(key, JSON.stringify(slot))
+      })
+      await activate('continue')
+      await page.waitForFunction(() => document.querySelector('.duel-breath').textContent === '调息 2 / 3')
+      await assertClean()
+      const migrated = await page.evaluate(() => window.feedbackAudit.game.checkpoint())
+      assert.equal(migrated.breath.charges, 2)
+      assert.ok(!('level' in migrated || 'techniques' in migrated || 'wind' in migrated.breath))
+      await page.keyboard.press('Escape')
+      await action('resume').waitFor()
+      await activate('title')
+      console.log(width + 'px: legacy checkpoint migrated with its recovery charges')
+    }
 
     await page.evaluate(() => { window.feedbackAudit.manual = true })
     await activate('practice')

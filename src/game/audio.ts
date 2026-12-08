@@ -301,6 +301,10 @@ export class Sound {
     this.tone(388, 375, .33, .16, 'sine', .012, pan)
     this.tone(1106, 1068, .17, .12, 'triangle', .018, pan)
   }
+  breathe() {
+    this.air(355, 876, 0.57, 0.14, 0.65)
+    this.tone(246, 368, 0.53, 0.08, 'sine', 0.08)
+  }
   stoneBreak(pan: number) {
     this.tone(78, 34, .28, .39, 'triangle', 0, pan)
     this.tone(335, 218, .26, .19, 'sine', .01, pan)

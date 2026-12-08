@@ -222,10 +222,10 @@ test('current saves ignore obsolete progression while keeping health and trial r
   const retained = { ...checkpoint }
   storage.setItem(saveKey, JSON.stringify({ version: 1, checkpoint: {
     ...retained, level: -2, xp: null, pendingUpgrades: 10, owned: ['obsolete'],
-    techniques: { stale: true }, wind: { energy: 95 }, breath: { charges: 2 },
+    techniques: { stale: true }, wind: { energy: 95 }, breath: { charges: 2, kills: 1, wind: 92 },
   } }))
   const saved = decodeJourney(JSON.parse(storage.getItem(saveKey)!).checkpoint)!
-  assert.deepEqual(saved, retained)
+  assert.deepEqual(saved, { ...retained, breath: { charges: 2, kills: 1, parries: 0 } })
   const store = new JourneyStore(storage)
   assert.ok(store.save(saved))
   store.rememberTrialBest(5)
