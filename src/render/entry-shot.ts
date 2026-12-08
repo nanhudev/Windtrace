@@ -1,11 +1,12 @@
 import { CubicBezierCurve3, PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import { TUNE, clamp } from '../core/config'
+import { chapterVistaDistance } from '../world/chapter'
+import { clamp } from '../core/config'
 import type { Physics } from '../core/physics'
 
 const duration = 1.1
 
 export class EntryShot {
-  readonly camera = new PerspectiveCamera(48, 1, .09, TUNE.camera.far)
+  readonly camera = new PerspectiveCamera(48, 1, .09, chapterVistaDistance)
   private readonly path = new CubicBezierCurve3()
   private readonly opening = new Quaternion()
   private fov = 48

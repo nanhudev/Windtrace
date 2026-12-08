@@ -1,131 +1,150 @@
 import { TUNE, clamp } from '../core/config'
-
-export const meadowSpawn = { x: 0, z: 72 } as const
-export const towerSite = { x: 23, z: -122, crown: 20 } as const
-export const northOverlook = { x: 12, z: -129 } as const
-
-// Centers are also the encounter anchors. The outer radius feathers each
-// fighting floor into its valley, terrace or stretch of road.
-export const meadowStations = [
-  { center: [-6, 18],   floor: 3.1,  clear: 9,  outer: 19 },
-  { center: [-53, -31], floor: 3.4,  clear: 9,  outer: 22 },
-  { center: [51, -43],  floor: 13.1, clear: 11, outer: 23 },
-  { center: [3, -51],   floor: 8.0,  clear: 10, outer: 21, roadAscent: 0 },
-  { center: [-64, -67], floor: 5.8,  clear: 10, outer: 22 },
-  { center: [12, -114], floor: 21.0, clear: 17, outer: 29, roadAscent: 13 },
-] as const
+import { archSites, campSites, overlookSite, spawnSite, towerSite } from './chapter'
+export { spawnSite as meadowSpawn, overlookSite as northOverlook, towerSite } from './chapter'
 
 const ease = (from: number, to: number, value: number) => {
   const t = clamp((value - from) / (to - from), 0, 1)
-  return t*t*(3-2*t)
+  return t * t * (3 - 2 * t)
 }
-const cornerStart = 108
+
+// A rounded-square watershed gives both wings room to breathe without ever
+// exposing the square edge of the collision mesh.
 function rimDistance(x: number, z: number) {
-  const ax = Math.abs(x), az = Math.abs(z)
-  return Math.min(Math.max(ax, az), cornerStart)
-    + Math.hypot(Math.max(0, ax-cornerStart), Math.max(0, az-cornerStart))
+  const angle = Math.atan2(z, x)
+  const xx = x * x, zz = z * z
+  const radius = Math.sqrt(Math.sqrt(xx * xx + zz * zz))
+  return radius - (137 + 1.7 * Math.sin(3 * angle + .4) + 1.1 * Math.cos(5 * angle))
 }
+
 export function boundaryWind(x: number, z: number) {
-  return ease(129.5, 138, rimDistance(x, z))
+  return ease(-7, 2, rimDistance(x, z))
 }
-// Gradient of the rounded rim at points in the return wind. This keeps
-// tangent travel possible and prevents diagonal input from sliding out.
+
 export function boundaryNormal(x: number, z: number, out: { x: number; z: number }) {
-  const dx = Math.sign(x)*Math.max(0, Math.abs(x)-cornerStart)
-  const dz = Math.sign(z)*Math.max(0, Math.abs(z)-cornerStart)
-  const length = Math.hypot(dx, dz) || 1
-  out.x = dx/length
-  out.z = dz/length
+  const nx = rimDistance(x + .25, z) - rimDistance(x - .25, z)
+  const nz = rimDistance(x, z + .25) - rimDistance(x, z - .25)
+  const len = Math.hypot(nx, nz) || 1
+  out.x = nx / len
+  out.z = nz / len
+}
+
+function hill(x: number, z: number, cx: number, cz: number, rx: number, rz: number) {
+  const u = (x - cx) / rx, v = (z - cz) / rz
+  return Math.exp(-(u * u + v * v))
+}
+
+// A long graded ramp with rounded feet and crest. Most of its length has a
+// constant pitch; the gate court interrupts the climb for the third encounter.
+function grade(from: number, to: number, v: number) {
+  const t = clamp((v - from) / (to - from), 0, 1)
+  const shoulder = .13
+  if (t < shoulder) return t * t / (2 * shoulder * (1 - shoulder))
+  if (t > 1 - shoulder) return 1 - (1 - t) ** 2 / (2 * shoulder * (1 - shoulder))
+  return (t - shoulder / 2) / (1 - shoulder)
+}
+
+function relief(x: number, z: number) {
+  const undulation = 1.25 * Math.sin(z * .055 + x * .026) +
+    .92 * Math.cos(x * .063 - z * .026) + .34 * Math.sin(z * .105 - x * .048)
+  const returnPass = 10.4 * hill(x, z, -4, 79, 43, 32)
+  const westernGlen = 4.7 * hill(x, z, -51, -39, 31, 45)
+  const eastShelf = 10.2 * hill(x, z, 49, -40, 32, 43)
+  const uplands = 5.3 * hill(x, z, -94, 29, 36, 35) +
+    6.7 * hill(x, z, 93, 22, 36, 42) + 8.5 * hill(x, z, -94, -87, 34, 29)
+  // The long northern ascent becomes a single shoulder of the escarpment.
+  const crownAcross = (x - 15) / 68
+  const north = (7.3 * grade(13, 46, -z) + 10.6 * grade(62, 98, -z)) *
+    (.34 + .66 * Math.exp(-crownAcross * crownAcross)) + 2.6 * hill(x, z, towerSite.x, towerSite.z - 2, 27, 11)
+  return undulation * (.52 + .48 * ease(12, 42, Math.abs(x - 5))) + returnPass - westernGlen + eastShelf + uplands + north
+}
+
+// Basins remain level across a full dodge and the first enemy patrol loop.
+// Their shoulders blend back into the hillside well outside the fighting space.
+const terraces = [
+  ...campSites.map((site, i) => ({ ...site, inner: i === 5 ? 10 : 6.4, outer: i === 5 ? 18 : 15 })),
+  { ...towerSite, inner: 4, outer: 8 },
+  { x: 0, z: 5, inner: 5.1, outer: 9 },
+].map(p => ({ ...p, floor: relief(p.x, p.z) }))
+
+export function height(x: number, z: number) {
+  let y = relief(x, z)
+  for (const p of terraces) {
+    const dx = x - p.x, dz = z - p.z, rr = dx * dx + dz * dz
+    if (rr >= p.outer * p.outer) continue
+    const blend = ease(p.inner, p.outer, Math.sqrt(rr))
+    y = p.floor + (y - p.floor) * blend
+  }
+  const edge = rimDistance(x, z)
+  if (edge < -9) return y
+  // Leave the north lookout exposed above a concave, below-grade valley.
+  // Other edges turn up into a low, weathered shoulder before the land falls away.
+  const northLip = ease(106, 133, -z) * (1 - ease(30, 88, Math.abs(x - overlookSite.x)))
+  const bank = ease(-9, 6, edge) * (1 - ease(6, 28, edge)) * (1 - northLip)
+  const basin = ease(1, 33, edge)
+  const folds = 2 * Math.cos(x * .046 + z * .031) + 1.8 * Math.sin(z * .065 - x * .031)
+  return y * (1 - basin) + bank * (3.8 + .5 * folds) + basin * (-10 + folds)
 }
 
 const bends = [
-  [-136, 12], [-114, 12], [-89, 16], [-66, 7], [-51, 3], [-40, 1],
-  [-20, -12], [0, -15], [18, -6], [38, 5], [57, 4], [72, 0], [93, -3],
-] as const
-
-// Precompute one Hermite polynomial per reach. Terrain baking, grass streaming
-// and foot placement all sample this centerline.
-const reaches = bends.slice(0,-1).map(([za, xa], i) => {
-  const [zb, xb] = bends[i+1]
-  const [zp, xp] = bends[Math.max(0,i-1)]
-  const [zn, xn] = bends[Math.min(bends.length-1,i+2)]
-  const span = zb-za
-  const m0 = span*(xb-xp)/(zb-zp), m1 = span*(xn-xa)/(zn-za)
-  return { za, zb, inv: 1/span, a: 2*(xa-xb)+m0+m1, b: 3*(xb-xa)-2*m0-m1, c: m0, d: xa }
-})
+  [overlookSite.z, overlookSite.x], [-118, 10], [campSites[5].z, campSites[5].x],
+  [-87, 14], ...[...archSites].reverse().map(p => [p.z, p.x]), [-26, -3.8], [-2, 7.1],
+  [campSites[0].z, campSites[0].x], [47, -8.6], [spawnSite.z, spawnSite.x], [92, 6],
+]
 export function roadCenter(z: number) {
-  if (z <= bends[0][0]) return bends[0][1]
-  let lo = 0, hi = reaches.length - 1
-  while (lo < hi) {
-    const mid = (lo+hi) >>> 1
-    if (z > reaches[mid].zb) lo = mid+1
-    else hi = mid
-  }
-  const reach = reaches[lo], t = Math.min(1,(z-reach.za)*reach.inv)
-  return ((reach.a*t+reach.b)*t+reach.c)*t+reach.d
+  const i = bends.findIndex(([at]) => at > z)
+  if (i < 0) return bends[bends.length - 1][1]
+  if (i === 0) return bends[0][1]
+  const [za, xa] = bends[i - 1], [zb, xb] = bends[i]
+  const [zp, xp] = bends[Math.max(0, i - 2)]
+  const [zn, xn] = bends[Math.min(bends.length - 1, i + 1)]
+  const d = zb - za, t = (z - za) / d, u = t * t
+  return xa * (2 * u * t - 3 * u + 1) + xb * (-2 * u * t + 3 * u) +
+    (u * t - 2 * u + t) * d * (xb - xp) / (zb - zp) +
+    (u * t - u) * d * (xn - xa) / (zn - za)
 }
+
 export function track(x: number, z: number) {
   return Math.abs(x - roadCenter(z))
 }
-
-function rise(x: number, z: number, cx: number, cz: number, rx: number, rz: number) {
-  const u = (x-cx)/rx, v = (z-cz)/rz
-  const t = Math.max(0,1-u*u-v*v)
-  return t*t*(3-2*t)
-}
-
-// A constant-grade climb with a short eased approach and crest.
-function northernAscent(z: number) {
-  const t = clamp((-z-61)/37, 0, 1)
-  const blend = .12
-  if (t < blend) return 13*t*t/(2*blend*(1-blend))
-  if (t > 1-blend) return 13*(1-(1-t)**2/(2*blend*(1-blend)))
-  return 13*(t-blend/2)/(1-blend)
-}
-
-export function height(x: number, z: number) {
-  // A sunward saddle overlooks a shallow basin. The northern land rises in
-  // two long grades so the growing tower remains visible above the arcades.
-  const ascent = northernAscent(z)
-  const shelf = 1 - .72*ease(19,98,Math.abs(x-12))
-  const grade = 2.7 + 5.4*ease(29,-41,z) + ascent*shelf
-  const shoulder = 8.6*rise(x,z,-3,79,55,49)
-  const wings = -4.7*rise(x,z,-56,-49,54,48) + 5.6*rise(x,z,51,-43,49,38)
-    + 4.5*rise(x,z,-99,18,37,55) + 5.2*rise(x,z,92,20,50,47)
-  const folds = 1.6*Math.sin(.041*x+.029*z) + 1.15*Math.cos(.048*z-.021*x)
-    + .62*Math.sin(.071*x-.035*z)
-  let h = grade + shoulder + wings + folds*(.08+.92*ease(4,29,track(x,z)))*(1-.82*ease(-63,-98,z))
-
-  for (const station of meadowStations) {
-    const {center: [cx,cz], floor, clear, outer} = station
-    if (Math.abs(x-cx) >= outer || Math.abs(z-cz) >= outer) continue
-    const r2 = (x-cx)**2 + (z-cz)**2
-    if (r2 >= outer*outer) continue
-    // Preserve the road grade through the outer shoulders of both northern
-    // stations. Blending to a constant summit height here creates a second lip.
-    const gradeOffset = 'roadAscent' in station ? ascent-station.roadAscent : 0
-    const level = floor + .013*(x-cx) - .016*(z-cz) + gradeOffset
-    h = level + (h-level)*ease(clear,outer,Math.sqrt(r2))
-  }
-  const shore = rimDistance(x,z)
-  if (shore <= 132) return h
-  // Across the northern lip the ground falls away, opening the sightline
-  // between the summit and the mountain ranges. The same surface feeds the skirt.
-  const basin = -8 + 2.2*Math.cos(.039*x+.024*z) + 2.8*Math.sin(.032*z-.012*x)
-  return h + (basin-h)*ease(132,165,shore)
-}
 export type GroundContact = { x: number; z: number; radius: number; strength: number }
+let gridHeights: Float32Array | undefined
+function playableSamples() {
+  if (gridHeights) return gridHeights
+  const { extent, segments } = TUNE.map
+  const stride = segments + 1, cell = 2 * extent / segments
+  gridHeights = new Float32Array(stride * stride)
+  for (let j = 0; j <= segments; j++)
+    for (let i = 0; i <= segments; i++)
+      gridHeights[j * stride + i] = height(-extent + i * cell, -extent + j * cell)
+  return gridHeights
+}
+
+// Linear interpolation on the very same diagonal as the Rapier trimesh.
+// Grass at the far edge of a cell stays planted even on the steep valley rim.
+export function groundSurface(x: number, z: number) {
+  const { extent, segments } = TUNE.map
+  if (Math.max(Math.abs(x), Math.abs(z)) > extent) return height(x, z)
+  const cell = 2 * extent / segments, stride = segments + 1
+  const gx = (x + extent) / cell, gz = (z + extent) / cell
+  const i = Math.min(segments - 1, Math.floor(gx)), j = Math.min(segments - 1, Math.floor(gz))
+  const u = gx - i, v = gz - j, k = j * stride + i
+  const h = playableSamples(), b = h[k + 1], c = h[k + stride]
+  if (u + v <= 1) return (1 - u - v) * h[k] + u * b + v * c
+  return (1 - v) * b + (1 - u) * c + (u + v - 1) * h[k + stride + 1]
+}
+
 export function groundGrid() {
   const n = TUNE.map.segments,
     e = TUNE.map.extent,
     p = new Float32Array((n + 1) * (n + 1) * 3),
-    ix = new Uint32Array(n * n * 6)
+    ix = new Uint32Array(n * n * 6),
+    heights = playableSamples()
   for (let j = 0; j <= n; j++)
     for (let i = 0; i <= n; i++) {
       let k = j * (n + 1) + i,
         x = -e + (2 * e * i) / n,
         z = -e + (2 * e * j) / n
-      p.set([x, height(x, z), z], k * 3)
+      p.set([x, heights[k], z], k * 3)
       if (i < n && j < n)
         ix.set(
           [k, k + n + 1, k + 1, k + 1, k + n + 1, k + n + 2],

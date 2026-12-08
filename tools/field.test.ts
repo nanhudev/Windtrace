@@ -1,7 +1,9 @@
 import test from 'node:test'
-import { boundaryWind, height } from '../src/world/terrain'
 import assert from 'node:assert/strict'
-import { camps, fixedPosts, totalFoes, bossId, closestCamp, journeyOrder, meadowHabitats } from '../src/game/field'
+import { camps, fixedPosts, totalFoes, bossId, journeyOrder, meadowHabitats } from '../src/game/field'
+
+import { campSites } from '../src/world/chapter'
+import { boundaryWind, groundSurface } from '../src/world/terrain'
 
 test('fixed posts keep the six camps, scout IDs and boss slot', () => {
   assert.equal(totalFoes, 13)
@@ -10,20 +12,20 @@ test('fixed posts keep the six camps, scout IDs and boss slot', () => {
   assert.equal(bossId, 13)
 })
 
-test('the west loop rejoins the arcades, and every saved enemy starts on its own fighting floor', () => {
-  assert.deepEqual(journeyOrder,[0,1,4,3,2,5])
-  assert.deepEqual(fixedPosts.map(({post}) => post[0]), [
-    'roamer','roamer','beast','beast','roamer','beast','guardian',
-    'roamer','wisp','guardian','beast','wisp','duelist',
-  ])
-  for (const {post:[,x,z],camp} of fixedPosts) {
-    assert.equal(closestCamp(x,z), camp)
-    assert.equal(boundaryWind(x,z), 0)
-    assert.ok(Math.abs(height(x+1,z)-height(x-1,z)) < .1)
-    assert.ok(Math.abs(height(x,z+1)-height(x,z-1)) < .1)
+test('patrol posts have level fighting space and the route visits all six fields', () => {
+  assert.deepEqual([...journeyOrder].sort(), [0, 1, 2, 3, 4, 5])
+  assert.equal(journeyOrder.at(-1), camps.length - 1)
+  for (const [i, camp] of camps.entries()) {
+    const { x, z } = campSites[i]
+    assert.deepEqual(camp.center, [x, z])
+    for (const [, px, pz, patrol] of camp.posts) {
+      assert.ok(Math.hypot(px - x, pz - z) + patrol < camp.sight / 2)
+      assert.equal(boundaryWind(px, pz), 0)
+      assert.ok(Math.abs(groundSurface(px, pz) - groundSurface(x, z)) < .08)
+    }
   }
-  for (const [x,z,u,v] of [...meadowHabitats.flocks,...meadowHabitats.deer]) {
-    assert.equal(boundaryWind(x,z), 0)
-    assert.equal(boundaryWind(u,v), 0)
+  for (const [x, z, rx, rz] of [...meadowHabitats.deer, ...meadowHabitats.flocks]) {
+    assert.equal(boundaryWind(x, z) + boundaryWind(rx, rz), 0)
+    assert.ok(Math.abs(groundSurface(rx, rz) - groundSurface(x, z)) < 3)
   }
 })

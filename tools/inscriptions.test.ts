@@ -1,40 +1,36 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { chapterArea, inscriptions } from '../src/game/chapter-story'
 import { camps } from '../src/game/field'
-import { meadowArea, meadowInscriptions, MeadowInscriptions } from '../src/game/inscriptions'
-import { meadowSpawn, northOverlook } from '../src/world/terrain'
+import { MeadowInscriptions } from '../src/game/inscriptions'
+import { overlookSite } from '../src/world/chapter'
 
-test('location names distinguish the return pass, six encounters and the northern overlook', () => {
-  assert.equal(meadowArea(meadowSpawn.x, meadowSpawn.z), '归风口')
-  assert.equal(meadowArea(northOverlook.x, northOverlook.z), '风坛北崖')
-  for (const camp of camps) assert.equal(meadowArea(...camp.center), camp.name)
+test('the side stelae, northern brink and all six camps keep distinct place names', () => {
+  assert.equal(chapterArea(24, 25).name, '无名碑林')
+  assert.equal(chapterArea(overlookSite.x, overlookSite.z).name, '风坛北崖')
+  for (const c of camps) assert.equal(chapterArea(...c.center).name, c.name)
 })
 
-test('each relic can be read in place; the three roads open only after the duel', () => {
-  const trail = new MeadowInscriptions()
-  for (const stone of meadowInscriptions) {
-    if (stone.id === 'horizon') {
-      assert.equal(trail.update(stone.x, stone.z, false, true, .1), undefined)
-      assert.equal(trail.reachedOverlook, false)
+test('stones become remembered after a quiet reading and resume correctly after an interruption', () => {
+  const trail = new MeadowInscriptions(), read = new Set<string>()
+  for (const stone of inscriptions) {
+    const { x, z } = stone.at
+    const won = stone.id === 'bearings'
+    if (stone.id === 'bearings' || stone.id === 'altar') {
+      assert.equal(trail.update(x,z,!won,true,.25,read), undefined)
     }
-    const won = stone.id === 'horizon'
-    assert.equal(trail.update(stone.x, stone.z, won, true, .1), stone)
+    assert.equal(trail.update(x,z,won,true,.28,read), stone)
     assert.ok(trail.opacity > 0 && trail.opacity < 1)
-    assert.equal(trail.update(stone.x, stone.z, won, true, 1.5), stone)
+    assert.equal(trail.update(x,z,won,false,4,read), undefined)
+    assert.equal(read.has(stone.id), false)
+    assert.equal(trail.update(95,50,won,true,.1,read), undefined)
+    assert.equal(trail.update(x,z,won,true,1.5,read), stone)
+    assert.ok(read.has(stone.id))
     assert.equal(trail.opacity, 1)
-    assert.equal(trail.update(stone.x, stone.z, won, true, 1.2), stone)
+    assert.equal(trail.update(x,z,won,true,1.2,read), stone)
     assert.ok(trail.opacity > 0 && trail.opacity < 1)
-    assert.equal(trail.update(stone.x, stone.z, won, true, .3), undefined)
-    assert.equal(trail.update(stone.x, stone.z, won, true, .1), undefined)
+    assert.equal(trail.update(x,z,won,true,.31,read), undefined)
+    assert.equal(trail.update(x,z,won,true,.25,read), undefined)
   }
-  assert.equal(trail.reachedOverlook, true)
-})
-
-test('short combat interruptions leave new inscriptions readable without queueing distant text', () => {
-  const trail = new MeadowInscriptions()
-  const west = meadowInscriptions.find(stone => stone.id === 'grove')!
-  assert.equal(trail.update(west.x, west.z, false, true, .15), west)
-  assert.equal(trail.update(west.x, west.z, false, false, 5), undefined)
-  assert.equal(trail.update(110, 80, false, true, 1), undefined)
-  assert.equal(trail.update(west.x, west.z, false, true, .15), west)
+  assert.equal(read.size, 7)
 })

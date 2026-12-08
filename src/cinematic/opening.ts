@@ -1,16 +1,16 @@
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three'
 import { Rig } from '../actors/rig'
 import { clamp } from '../core/config'
-import { height, meadowSpawn, towerSite } from '../world/terrain'
-import { camps } from '../game/field'
+import { height } from '../world/terrain'
 import { Sound } from '../game/audio'
 import { GroundContacts } from '../render/ground-contacts'
 import { CutsceneDirector } from './director'
-import { storyboard, type OpeningEvent } from './storyboard'
 import { CinematicScreen } from './screen'
+import { camps } from '../game/field'
+import { spawnSite, towerSite } from '../world/chapter'
+import { openingFeet, storyboard, type OpeningEvent } from './prairie-flight'
 
-const heroPosition = new Vector3(meadowSpawn.x, height(meadowSpawn.x, meadowSpawn.z) + .04, meadowSpawn.z)
-const heroHeading = Math.atan2(towerSite.x - meadowSpawn.x, towerSite.z - meadowSpawn.z)
+const heroHeading = Math.atan2(towerSite.x - spawnSite.x, towerSite.z - spawnSite.z)
 
 export class Opening {
   private screen = new CinematicScreen()
@@ -34,8 +34,8 @@ export class Opening {
     if (!this.traveler) {
       this.traveler = new Rig('traveler')
       this.cast.add(this.traveler.root)
-      for (const [kind, x, z] of camps[3].posts) {
-        if (kind !== 'roamer' && kind !== 'guardian') continue
+      const posts = camps[3].posts.filter(([kind]) => kind === 'roamer' || kind === 'guardian')
+      for (const [kind, x, z] of posts) {
         const rig = new Rig(kind)
         this.cast.add(rig.root)
         this.sentries.push({ rig, position: new Vector3(x, height(x, z) + .02, z), yaw: 0.28 })
@@ -80,17 +80,17 @@ export class Opening {
     this.cast.visible = !frame.handoff
     const turn = clamp((t - 11.95) / 2.1, 0, 1)
     const yaw = heroHeading + (Math.PI - heroHeading) * turn * turn * (3 - 2 * turn)
-    traveler.root.visible = frame.shot >= 2
+    traveler.root.visible = t > 8
     if (traveler.root.visible && this.cast.visible) {
-      this.contacts.set(0, heroPosition, heroPosition.y - .04, 1.31)
-      traveler.update(dt, heroPosition, yaw, 0, true, 0)
+      this.contacts.set(0, openingFeet, openingFeet.y - .04, 1.31)
+      traveler.update(dt, openingFeet, yaw, 0, true, 0)
       this.sheath += ((this.reach ? 1 : 0) - this.sheath) * (1 - Math.exp(-dt * 7))
       traveler.scabbard?.steadySheath(this.sheath * 0.88)
       traveler.traveler?.fabric.present()
     } else this.contacts.hide(0)
     traveler.batch?.sync()
     for (const [i, post] of this.sentries.entries()) {
-      post.rig.root.visible = frame.shot === 1
+      post.rig.root.visible = t < 9
       if (post.rig.root.visible && this.cast.visible) {
         this.contacts.set(i + 1, post.position, post.position.y - .02, post.rig.kind === 'guardian' ? 1.8 : 1.12)
         post.rig.update(dt, post.position, post.yaw, 0, true, 0)
@@ -105,8 +105,7 @@ export class Opening {
         gust += pulse.strength * Math.sin(Math.PI * age) ** 2
       }
     }
-    if (frame.shot >= 2 || frame.handoff) this.focus.copy(heroPosition)
-    else this.focus.set(camera.position.x, height(camera.position.x, camera.position.z), camera.position.z)
+    this.focus.set(camera.position.x, height(camera.position.x, camera.position.z), camera.position.z)
     this.screen.draw(frame)
     return { camera, position: this.focus, time: t, gust, handoff: frame.handoff, done: frame.done }
   }

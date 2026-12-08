@@ -1,14 +1,14 @@
 import { Vector3 } from 'three'
-import type { Physics } from '../core/physics'
 import { TUNE } from '../core/config'
+import type { Physics } from '../core/physics'
+import { height } from '../world/terrain'
 
 // Only the browser playtest uses this navigator. It guides ordinary WASD around scenery.
 export function walkingRoute(physics: Physics, from: Vector3, to: Vector3) {
   const tile = 1.5
   const ix = (x: number) => Math.round(x / tile)
   const limit = Math.floor((TUNE.map.extent - 1) / tile)
-  const stride = limit * 2 + 1
-  const key = (x: number, z: number) => (x + limit) * stride + z + limit
+  const key = (x: number, z: number) => (x + limit) * (2 * limit + 1) + z + limit
   const tx = ix(to.x),
     tz = ix(to.z),
     sx = ix(from.x),
@@ -40,7 +40,7 @@ export function walkingRoute(physics: Physics, from: Vector3, to: Vector3) {
       const route: Vector3[] = []
       for (let c: Cell | undefined = cur; c?.parent; c = c.parent)
         route.push(
-          new Vector3(c.x * tile, physics.height(c.x * tile, c.z * tile), c.z * tile),
+          new Vector3(c.x * tile, height(c.x * tile, c.z * tile), c.z * tile),
         )
       return route.reverse()
     }

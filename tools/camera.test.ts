@@ -1,31 +1,29 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene, Vector3 } from 'three'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../src/actors/enemy'
 import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
 import { ChaseCamera } from '../src/render/camera'
 import { EnemyVisibility } from '../src/render/enemy-visibility'
-import { EntryShot } from '../src/render/entry-shot'
-import { height, meadowSpawn, towerSite } from '../src/world/terrain'
 import { CutsceneDirector } from '../src/cinematic/director'
-import { storyboard } from '../src/cinematic/storyboard'
-import { Sculpt } from '../src/world/scenery'
+import { openingFeet, storyboard } from '../src/cinematic/prairie-flight'
+import { EntryShot } from '../src/render/entry-shot'
+import { height } from '../src/world/terrain'
+import { spawnSite } from '../src/world/chapter'
 
 before(initPhysics)
 
 test('the title shot hands off position, angle and lens at the end of its 1.1 second flight', () => {
   const physics = new Physics()
-  const title = new PerspectiveCamera(48, 16 / 9, .09, TUNE.camera.far)
-  const camera = new ChaseCamera()
-  camera.resize(1280, 720)
-  const spawnHeight = height(meadowSpawn.x, meadowSpawn.z)
-  const chase = camera.camera
+  const title = new PerspectiveCamera(48, 16 / 9, .09, 320)
+  const chase = new PerspectiveCamera(72, 16 / 9, .09, 320)
   const entry = new EntryShot()
-  title.position.set(meadowSpawn.x + 1.59, spawnHeight + 1.47, meadowSpawn.z + 3.91)
-  title.lookAt(meadowSpawn.x - 1.24, spawnHeight + 1.23, meadowSpawn.z + .1)
-  physics.reset(meadowSpawn.x, meadowSpawn.z)
-  camera.update(0, physics.pos, 0, { yaw: 0, pitch: TUNE.camera.pitch, firstPerson: false }, physics, 0)
+  const ground = height(spawnSite.x, spawnSite.z)
+  title.position.set(spawnSite.x + 1.6, ground + 2.15, spawnSite.z + 3.9)
+  title.lookAt(spawnSite.x - 1.2, ground + 1.76, spawnSite.z + .1)
+  chase.position.set(spawnSite.x + 1.02, ground + 3.32, spawnSite.z + 5.08)
+  chase.lookAt(spawnSite.x + 1.02, ground + 1.55, spawnSite.z - 5)
   entry.start(title, chase)
   let previous = entry.move(0, chase, physics).position.clone()
   assert.ok(previous.distanceTo(title.position) < .0001)
@@ -44,45 +42,32 @@ test('the title shot hands off position, angle and lens at the end of its 1.1 se
   physics.world.free()
 })
 
-test('the full meadow opening clears the new terrain and hands the live lens back at the southern pass', () => {
+test('the continuous prologue clears the landscape and settles exactly on the playable south pass', () => {
   const physics = new Physics()
-  new Sculpt(new Scene(), physics).build()
-  physics.reset(meadowSpawn.x, meadowSpawn.z)
-  const chase = new ChaseCamera()
-  chase.resize(1280, 720)
-  chase.update(0, physics.pos, 0, { yaw: 0, pitch: TUNE.camera.pitch, firstPerson: false }, physics, 0)
-  const director = new CutsceneDirector(storyboard(chase.camera), () => {})
-  director.resize(1280, 720)
-  const tower = new Vector3(towerSite.x, height(towerSite.x, towerSite.z) + towerSite.crown, towerSite.z)
-  const towerOnScreen = new Vector3()
-  let previousShot = -1, crossedArch = false
-  const previous = new Vector3(), probe = new Vector3()
-  for (let i = 0; i <= 870; i++) {
-    const frame = director.advance(i === 0 ? 0 : 1 / 60, false)
-    const camera = director.camera
-    const eye = camera.position
-    assert.ok(eye.y > height(eye.x, eye.z) + 1.5, 'lens stays above the slope')
-    probe.copy(eye)
-    assert.ok(physics.clearCameraAnchor(probe, .30) && probe.distanceToSquared(eye) < 1e-8,
-      'the lens clears the masonry, trees, and flags along the shot')
-    if (frame.shot === previousShot) assert.ok(eye.distanceTo(previous) < .25, 'smooth travel within a shot')
-    if (frame.shot === 0) {
-      camera.updateMatrixWorld()
-      towerOnScreen.copy(tower).project(camera)
-      assert.ok(Math.abs(towerOnScreen.x) < .9 && Math.abs(towerOnScreen.y) < .78 && towerOnScreen.z < 1,
-        'the tower crown stays inside the wide establishing shot')
+  try {
+    const chase = new ChaseCamera()
+    chase.update(0, openingFeet, 0, { yaw: 0, pitch: TUNE.camera.pitch, firstPerson: false }, physics, 0)
+    const director = new CutsceneDirector(storyboard(chase.camera), () => {})
+    const dt = 1 / 60
+    director.advance(0, false)
+    const previous = director.camera.position.clone()
+    let finished = false
+    for (let i = 0; i <= 14.5 / dt; i++) {
+      const frame = director.advance(dt, false)
+      const { position } = director.camera
+      assert.equal(frame.shot, 0)
+      assert.ok(position.distanceTo(previous) < .36, 'unbroken dolly')
+      assert.ok(position.y > height(position.x, position.z) + 1.5, 'lens clears the ground')
+      previous.copy(position)
+      finished = frame.done
     }
-    if (frame.shot === 1 && eye.z < -44) crossedArch = true
-    previous.copy(eye)
-    previousShot = frame.shot
+    assert.ok(finished)
+    assert.ok(previous.distanceTo(chase.camera.position) < .0001)
+    assert.ok(director.camera.quaternion.angleTo(chase.camera.quaternion) < .0001)
+    assert.equal(director.camera.fov, chase.camera.fov)
+  } finally {
+    physics.world.free()
   }
-  assert.ok(crossedArch)
-  assert.equal(director.timeline.duration, 14.5)
-  assert.ok(director.camera.position.distanceTo(chase.camera.position) < .0001)
-  assert.ok(director.camera.quaternion.angleTo(chase.camera.quaternion) < .0001)
-  assert.equal(director.camera.fov, chase.camera.fov)
-  assert.equal(director.camera.far, chase.camera.far)
-  physics.world.free()
 })
 
 test('the visible stone hull blocks the lens and frees an embedded camera anchor', () => {

@@ -7,8 +7,9 @@ import { report, screenshot } from '../core/capture'
 import { TUNE, deltaAngle } from '../core/config'
 import { turnCamera } from './replay-input'
 import { walkingRoute } from './replay-route'
-import { camps, journeyOrder } from './field'
-import { height, meadowSpawn } from '../world/terrain'
+import { journeyOrder } from './field'
+import { spawnSite, campSites, memorySite, type Site } from '../world/chapter'
+import { height } from '../world/terrain'
 let mode = '',
   done = false,
   clock = 0,
@@ -67,15 +68,16 @@ const motionFrames: {
   hip: number
   cape: number
 }[] = []
-const grove = camps[1].center
-const viewPoint = (x: number, z: number, above: number) =>
-  [x, height(x, z) + above, z] as const
-const groveEye = viewPoint(grove[0] + 8, grove[1] + 11, 2.45)
-const groveLook = viewPoint(grove[0], grove[1], 1.9)
+function groundView(site: Site, dx: number, dz: number, lift: number): [number, number, number] {
+  const x = site.x + dx, z = site.z + dz
+  return [x, height(x, z) + lift, z]
+}
+const groveEye = groundView(campSites[1], 4, 7, 2.4)
+const groveAim = groundView(memorySite, 5, 8, 3.2)
 const shots = [
-  { name: 'road', at: viewPoint(meadowSpawn.x + 1.5, meadowSpawn.z + 3.8, 2.4), look: viewPoint(...camps[0].center, 1.5), t: 3 },
-  { name: 'grove', at: groveEye, look: groveLook, t: 3 },
-  { name: 'grove-cloud', at: groveEye, look: groveLook, t: 36 },
+  { name: 'road', at: groundView(spawnSite, 2, 5, 3.4), look: groundView(campSites[0], 2, 0, 5.6), t: 3 },
+  { name: 'grove', at: groveEye, look: groveAim, t: 3 },
+  { name: 'grove-cloud', at: groveEye, look: groveAim, t: 36 },
 ] as const
 export function review(camera: PerspectiveCamera, p: Vector3, t: number) {
   if (mode === 'motion' && observed?.mode === 'play') {
@@ -141,7 +143,7 @@ export function review(camera: PerspectiveCamera, p: Vector3, t: number) {
   const s = shots[Math.min(shot, shots.length - 1)]
   camera.position.set(...(s.at as readonly [number, number, number]))
   camera.lookAt(...(s.look as readonly [number, number, number]))
-  p.set(s.look[0], 1, s.look[2])
+  p.set(s.at[0], height(s.at[0], s.at[2]), s.at[2])
   return s.t
 }
 function key(code: string, on: boolean) {

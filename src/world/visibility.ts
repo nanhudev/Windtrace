@@ -35,17 +35,18 @@ export class WorldVisibility {
   private readonly projection = new T.Matrix4()
   private readonly lastPosition = new T.Vector3(Infinity,Infinity,Infinity)
   private readonly lastRotation = new T.Quaternion()
-  private lastLens = new T.Vector2(NaN, NaN)
+  private readonly lastLens = new T.Vector2(NaN, NaN)
 
-  add(mesh: T.Mesh, patchSize: number) {
-    if (mesh.castShadow && mesh.parent) {
-      // The cached sun sees the entire landscape, regardless of the active view.
+  add(mesh: T.Mesh, patchSize: number, shadow?: WorldVisibility) {
+    if (shadow && mesh.castShadow && mesh.parent) {
+      // Shadow and camera have independent selections; trees behind the eye can cast ahead.
       const caster=mesh.clone()
       caster.geometry=mesh.geometry.clone()
       caster.name=mesh.name+' shadow'
       caster.layers.set(landscapeShadowLayer)
       mesh.parent.add(caster)
       mesh.castShadow=false
+      shadow.add(caster, patchSize)
     }
     mesh.frustumCulled=false
     if(mesh instanceof T.InstancedMesh) {
@@ -100,6 +101,10 @@ export class WorldVisibility {
     })
   }
 
+  select(volume: T.Frustum) {
+    for (const select of this.selections) select(volume)
+  }
+
   update(camera: T.Camera) {
     camera.updateMatrixWorld()
     const lens=camera.projectionMatrix.elements
@@ -110,7 +115,7 @@ export class WorldVisibility {
     this.lastRotation.copy(camera.quaternion)
     this.lastLens.set(lens[0],lens[5])
     this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    for(const select of this.selections)select(this.frustum)
+    this.select(this.frustum)
   }
 }
 

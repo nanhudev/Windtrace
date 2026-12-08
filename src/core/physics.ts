@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
-import { boundaryNormal, boundaryWind, groundGrid, height, meadowSpawn } from '../world/terrain'
+import { boundaryNormal, boundaryWind, groundGrid, groundSurface } from '../world/terrain'
+import { spawnSite } from '../world/chapter'
 import { TUNE, clamp, approach, deltaAngle } from './config'
 import type { MotionInput, Traversal } from '../maps/types'
 export async function initPhysics() {
@@ -25,7 +26,7 @@ export class Physics {
   readonly world: RAPIER.World
   private readonly character: RAPIER.KinematicCharacterController
   readonly extent: number
-  readonly height: typeof height
+  readonly height: typeof groundSurface
   private readonly rimWind: typeof boundaryWind
   private readonly sampleTraversal?: TerrainSource['movement']
   private readonly wish = new Vector3()
@@ -54,7 +55,7 @@ export class Physics {
     this.world = source?.world ?? new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
     this.character = this.world.createCharacterController(0.018)
     this.extent = source ? source.size / 2 : TUNE.map.extent
-    this.height = source?.height ?? height
+    this.height = source?.height ?? groundSurface
     this.sampleTraversal = source?.movement
     this.rimWind = source ? (x, z) => Math.max(
       clamp((Math.abs(x) - source.size / 2 + 8) / 6, 0, 1),
@@ -79,7 +80,7 @@ export class Physics {
     this.character.setMaxSlopeClimbAngle(0.85)
     this.character.setMinSlopeSlideAngle(0.98)
     if (source) this.reset(source.spawn[0], source.spawn[2], source.spawn[1])
-    else this.reset(meadowSpawn.x, meadowSpawn.z)
+    else this.reset(spawnSite.x, spawnSite.z)
   }
   reset(x: number, z: number, hint?: number) {
     let y = this.height(x, z)
@@ -218,10 +219,9 @@ export class Physics {
     }
     const rimWind = this.rimWind(this.pos.x, this.pos.z)
     if (rimWind > 0) {
-      const radius = Math.hypot(this.pos.x,this.pos.z)
-      if (this.rimWind === boundaryWind) boundaryNormal(this.pos.x, this.pos.z, this.wish)
-      else this.wish.set(this.pos.x/radius, 0, this.pos.z/radius)
-      const {x, z} = this.wish
+      if (this.terrain) boundaryNormal(this.pos.x, this.pos.z, this.wish)
+      else this.wish.set(this.pos.x, 0, this.pos.z).normalize()
+      const { x, z } = this.wish
       const away = Math.max(0,mx*x+mz*z)
       const returnStep = rimWind * (away + 2.75*dt*rimWind)
       mx -= x*returnStep

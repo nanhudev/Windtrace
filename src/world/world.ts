@@ -8,22 +8,10 @@ import {
   resetCanopies,
 } from '../render/daylight'
 import { Air } from './air'
-import { meadowClock, moveClouds } from './clouds'
+import { moveClouds } from './clouds'
 import { landscapeShadowLayer, WorldVisibility } from './visibility'
+import { FollowingSunShadow } from './sun-shadow'
 import { Physics } from '../core/physics'
-const shadowHalfSpan = 53
-const sunRight = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), sunDirection).normalize()
-const sunUp = new T.Vector3().crossVectors(sunDirection, sunRight)
-
-// Snap in the light's image plane, including when the player ascends the northern terrace.
-export function snapSunTarget(out: T.Vector3, focus: T.Vector3, resolution: number) {
-  const texel = (2 * shadowHalfSpan) / resolution
-  const x = focus.dot(sunRight), y = focus.dot(sunUp)
-  return out.copy(focus)
-    .addScaledVector(sunRight, Math.round(x / texel) * texel - x)
-    .addScaledVector(sunUp, Math.round(y / texel) * texel - y)
-}
-
 export class World {
   scenery: Sculpt
   grass: Meadow
@@ -31,8 +19,8 @@ export class World {
   sun = new T.DirectionalLight(0xffdfb1, 3.37)
   private env: T.WebGLRenderTarget
   private readonly visible = new WorldVisibility()
-  private shadowQuality = 1
-  private readonly shadowAnchor = new T.Vector3(Infinity, 0, 0)
+  private readonly occluders = new WorldVisibility()
+  private readonly shadows = new FollowingSunShadow(this.sun, sunDirection)
   constructor(
     public scene: T.Scene,
     renderer: T.WebGLRenderer,
@@ -78,27 +66,11 @@ export class World {
     scene.environmentIntensity = .64
     t.dispose()
     gen.dispose()
-    const sun = this.sun
-    sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    // Actors already have moving contact shadows; only landscape casters enter this cached sun atlas.
-    sun.shadow.camera.layers.set(landscapeShadowLayer)
-    sun.shadow.camera.left = sun.shadow.camera.bottom = -shadowHalfSpan
-    sun.shadow.camera.right = sun.shadow.camera.top = shadowHalfSpan
-    sun.shadow.camera.near = 0.5
-    sun.shadow.camera.far = 252
-    sun.shadow.camera.updateProjectionMatrix()
-    sun.shadow.bias = -0.00011
-    sun.shadow.normalBias = 0.021
-    sun.shadow.radius = 2.2
-    sun.shadow.autoUpdate = false
-    sun.shadow.needsUpdate = true
-    scene.add(sun, sun.target)
+    scene.add(this.sun, this.sun.target)
     scene.add(new T.HemisphereLight(0xb4daff, 0x9eaa8d, .67))
     resetCanopies()
     this.scenery = new Sculpt(scene, physics)
     this.scenery.build()
-    scene.getObjectByName('Windbanners')?.layers.enable(landscapeShadowLayer)
     scene.add(painterlyGround(this.scenery.contacts, this.scenery.solids))
     this.grass = new Meadow(scene, this.scenery.contacts)
     this.air = new Air(scene, this.grass.sources)
@@ -110,33 +82,24 @@ export class World {
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
           daylight(mat, style)
     })
+    scene.traverse(o => {
+      if (o instanceof T.Mesh && o.castShadow && o.layers.isEnabled(landscapeShadowLayer))
+        this.occluders.add(o, 16)
+    })
+    // The moving cloth uses its current geometry whenever the light plate refreshes.
+    scene.getObjectByName('Windbanners')?.layers.enable(landscapeShadowLayer)
     for(const name of ['PaintedGround','AncientCanopies']) {
       const mesh=scene.getObjectByName(name)
-      if(mesh instanceof T.Mesh)this.visible.add(mesh,name==='PaintedGround'?19:12)
+      if(mesh instanceof T.Mesh)this.visible.add(mesh,name==='PaintedGround'?19:12, this.occluders)
     }
   }
   setShadowQuality(quality: number) {
-    if (quality === this.shadowQuality) return
-    this.shadowQuality = quality
-    const shadow = this.sun.shadow
-    const size = [1024, 2048, 3072][quality]
-    shadow.map?.dispose()
-    shadow.map = null
-    shadow.mapSize.set(size, size)
-    this.shadowAnchor.x = Infinity
-    shadow.needsUpdate = true
+    this.shadows.setQuality(quality)
   }
 
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false, gust = 0) {
-    // Reuse the atlas during small movements. A refresh shifts by whole shadow texels.
-    if (this.shadowAnchor.distanceToSquared(p) >= 2.5 ** 2) {
-      this.shadowAnchor.copy(p)
-      snapSunTarget(this.sun.target.position, p, this.sun.shadow.mapSize.x)
-      this.sun.position.copy(this.sun.target.position).addScaledVector(sunDirection, 138)
-      this.sun.shadow.needsUpdate = true
-    }
-    meadowClock.value = t + gust * .28
     this.visible.update(cam)
+    if (this.shadows.update(p, cam)) this.occluders.select(this.sun.shadow.getFrustum())
     moveClouds(t)
     this.grass.update(t + gust * 0.28, p, speed, cam, windStep)
     this.scenery.update(t + gust * 0.36)

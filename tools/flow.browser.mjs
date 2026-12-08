@@ -74,8 +74,8 @@ try {
   assert.equal(await hud.isVisible(), false)
   assert.equal(await profile(), null)
   const started = Date.now()
-  for (const shot of [1, 2, 3])
-    await page.locator('.cinematic[data-shot="' + shot + '"] .cinematic-caption')
+  for (const line of ['故乡从地图上消失之后', '碑上无名', '旧道尽头', '第一章 · 风息草原'])
+    await cinematic.locator('.cinematic-caption').filter({ hasText: line })
       .waitFor({ state: 'visible', timeout: 15000 })
   await cinematic.waitFor({ state: 'detached', timeout: 12000 })
   await hud.waitFor({ state: 'visible' })
@@ -83,8 +83,7 @@ try {
   assert.ok(duration >= 12 && duration < 22, 'Opening duration ' + duration)
   assert.equal(await page.evaluate(() => localStorage.getItem('windtrace.introSeen.v1')), '1')
   const start = (await profile()).checkpoint
-  const spawn = await page.evaluate(async () => (await import('/src/world/terrain.ts')).meadowSpawn)
-  assert.ok(Math.hypot(start.position[0] - spawn.x, start.position[1] - spawn.z) < 0.2)
+  assert.ok(Math.hypot(start.position[0], start.position[1] - 72) < 0.2)
   await page.keyboard.down('w')
   await page.waitForTimeout(570)
   await page.keyboard.up('w')
@@ -203,7 +202,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({
-    duration, shots: 3, savedPosition: saved.position, restoredPosition: restored.position,
+    duration, shots: 4, savedPosition: saved.position, restoredPosition: restored.position,
     skipKeys: ['Space', 'Escape'], settingsReturned: true, practiceKeptSave: true,
     cancelRestored: true, tabDefaults: true, f3Avoidance: true, confirmedClear: true,
     queuedChoices: [first, second],

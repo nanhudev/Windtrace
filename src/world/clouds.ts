@@ -2,10 +2,10 @@ import { DataTexture, LinearFilter, RedFormat, RepeatWrapping, Vector2 } from 't
 import { clamp } from '../core/config'
 
 const size = 128
-const span = 246
-const speed = 1.24
+const span = 275
+const speed = 1.57
 const shadeLoss = .28
-export const meadowWind = new Vector2(.24, -.97).normalize()
+export const meadowWind = new Vector2(.35, -.94).normalize()
 const data = new Uint8Array(size * size)
 
 const smooth = (u: number) => u * u * (3 - 2 * u)
@@ -57,18 +57,6 @@ export function cloudSun(x: number, z: number) {
     mix(at(i, j + 1), at(i + 1, j + 1), fract(u)), fract(v))
   return 1 - shadeLoss * smooth(clamp((cover - .39) / .30, 0, 1))
 }
-
-// Both the distant painted meadow and the near blade tips lean into the same travelling front.
-export const meadowClock = { value: 0 }
-export const windCrestGLSL = `
-uniform float meadowTime;
-uniform vec2 meadowAxis;
-float meadowCrest(vec2 p) {
-  float wave = dot(p, meadowAxis) * .162 - meadowTime * 1.07;
-  float across = dot(p, vec2(-meadowAxis.y, meadowAxis.x));
-  return pow(.5 + .5 * cos(wave + .83 * sin(across * .072)), 2.65);
-}
-`
 
 export const cloudShader = `
 uniform sampler2D cloudMask;

@@ -1,7 +1,8 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, fixedPosts, totalFoes } from '../game/field'
-import { meadowSpawn } from '../world/terrain'
-import { meadowArea } from '../game/inscriptions'
+import { campSites, overlookSite, spawnSite, towerSite, type Site } from '../world/chapter'
+import { roadCenter } from '../world/terrain'
+import { chapterArea, inscriptions } from '../game/chapter-story'
+import { bossId, fixedPosts, totalFoes } from '../game/field'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
 
@@ -24,6 +25,7 @@ export type JourneySave = {
   tutorialReleased: boolean
   defeated: number[]
 
+  inscriptions?: string[]
   foes: number[]
   completed: boolean
 }
@@ -31,7 +33,7 @@ export type JourneySave = {
 export function summarizeJourney(save: JourneySave | null) {
   if (!save) return null
   return { kills: save.defeated.length, total: totalFoes,
-    region: meadowArea(...save.position), completed: save.completed }
+    region: chapterArea(...save.position).name, completed: save.completed }
 }
 
 export type JourneyResult = {
@@ -52,9 +54,52 @@ function whole(value: unknown, high = Number.MAX_SAFE_INTEGER): value is number 
   return numberIn(value, 0, high) && Number.isInteger(value)
 }
 
-export function decodeJourney(value: unknown, legacy = false, limit = TUNE.map.extent - 1): JourneySave | null {
+// Positions in version 1 belonged to a different landscape. Keep the player at
+// the equivalent landmark, on its clear approach, with foes and stats intact.
+const oldSites = [[0, 5], [0, -13], [-15, -14], [16, -12], [4.5, -27], [-27, -26], [26, -42]]
+function relocate(x: number, z: number): [number, number] {
+  let nearest = 0
+  for (let i = 1; i < oldSites.length; i++) {
+    const [cx, cz] = oldSites[i], [nx, nz] = oldSites[nearest]
+    if ((x-cx)**2 + (z-cz)**2 < (x-nx)**2 + (z-nz)**2) nearest = i
+  }
+  if (nearest === 0) return [spawnSite.x, spawnSite.z]
+  const site = campSites[nearest-1]
+  return [site.x, site.z + 8]
+}
+
+// Two shipped producers used envelope version 2. Only the reviewed prairie
+// writes checkpoint.inscriptions (including [] on a fresh journey). Across
+// these layouts enemy slots are identical; just translate local landmarks.
+const currentLayout = 'four-act-prairie'
+const publishedStations = [[-6,18], [-53,-31], [51,-43], [3,-51], [-64,-67], [12,-114]]
+type MigrationAnchor = readonly [x: number, z: number, target: Site]
+const publishedAnchors: readonly MigrationAnchor[] = [
+  ...publishedStations.map(([x,z], i): MigrationAnchor => [x, z, campSites[i]]),
+  [0, 72, spawnSite], [23, -122, towerSite], [12, -129, overlookSite],
+  ...[[5,38], [-15,0], [-12,-20], [16,-89]].map(([x,z]): MigrationAnchor => [x, z, { x: roadCenter(z), z }]),
+]
+function relocatePublished(save: JourneySave) {
+  const [x,z] = save.position
+  let nearest: MigrationAnchor | undefined
+  let distance = 32
+  for (const anchor of publishedAnchors) {
+    const d = Math.hypot(x - anchor[0], z - anchor[1])
+    if (d < distance) { nearest = anchor; distance = d }
+  }
+  if (!nearest) return
+  const [oldX, oldZ, target] = nearest
+  // Preserve the local offset within a court. In the open field, let the
+  // adjustment fade instead of pulling an explorer all the way back to camp.
+  const t = Math.max(0, (distance - 14) / 18)
+  const weight = 1 - t * t * (3 - 2 * t)
+  save.position = [x + (target.x - oldX) * weight, z + (target.z - oldZ) * weight]
+}
+
+export function decodeJourney(value: unknown, legacy = false, oldLayout = false): JourneySave | null {
   const s = record(value)
   const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, parries, counters, tutorialReleased, foes } = s
+  const limit = oldLayout ? 89 : TUNE.map.extent - 1
   if (
     !whole(seed, 0xffffffff) ||
     !Array.isArray(position) || position.length !== 2 ||
@@ -83,28 +128,13 @@ export function decodeJourney(value: unknown, legacy = false, limit = TUNE.map.e
       (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed))) return null
 
   return {
-    seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
+    seed, position: oldLayout ? relocate(position[0], position[1]) : [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
+    ...(Array.isArray(s.inscriptions) ? { inscriptions: inscriptions.filter(mark => (s.inscriptions as unknown[]).includes(mark.id)).map(mark => mark.id) } : {}),
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     parries, counters,
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
 
   }
-}
-
-// Version one stored world metres in the compact meadow. Keep the local
-// offset from its nearest recognisable landmark, including the old trailhead.
-function relocateFirstMeadow(save: JourneySave): JourneySave {
-  const oldAnchors = [[0, 5], [0, -13], [-15, -14], [16, -12], [4.5, -27], [-27, -26], [26, -42]]
-  const [x, z] = save.position
-  let index = 0, distance = Infinity
-  oldAnchors.forEach(([ax, az], i) => {
-    const d = Math.hypot(x - ax, z - az)
-    if (d < distance) { distance = d; index = i }
-  })
-  const [ax, az] = oldAnchors[index]
-  const [bx, bz] = index ? camps[index - 1].center : [meadowSpawn.x, meadowSpawn.z]
-  const scale = Math.min(1, 8 / Math.max(distance, 1))
-  return { ...save, position: [bx + (x - ax) * scale, bz + (z - az) * scale] }
 }
 
 function decodeResult(value: unknown): JourneyResult | null {
@@ -145,10 +175,14 @@ export class JourneyStore {
     this.raw = current.raw
     this.legacy = current.legacy
     const data = parse(current.raw)
-    const known = data.version === 1 || data.version === 2
-    const save = known ? decodeJourney(data.checkpoint, current.legacy, data.version === 1 ? 89 : TUNE.map.extent - 1) : null
-    this.checkpoint = data.version === 1 && save ? relocateFirstMeadow(save) : save
-    this.result = known ? decodeResult(data.result) : null
+    const supported = data.version === 1 || data.version === 2 ||
+      (data.version === 3 && data.layout === currentLayout)
+    this.checkpoint = supported ? decodeJourney(data.checkpoint, current.legacy, data.version === 1) : null
+    if (this.checkpoint && data.version === 2 && !Array.isArray(record(data.checkpoint).inscriptions) &&
+        this.checkpoint.position.every(v => Math.abs(v) <= 139)) {
+      relocatePublished(this.checkpoint)
+    }
+    this.result = supported ? decodeResult(data.result) : null
     if (this.storage) this.status = 'saved'
   }
 
@@ -204,7 +238,7 @@ export class JourneyStore {
         return false
       }
     }
-    const encoded = JSON.stringify({ version: 2, checkpoint, result })
+    const encoded = JSON.stringify({ version: 3, layout: currentLayout, checkpoint, result })
     const written = write(this.storage, saveKey, encoded)
     this.checkpoint = checkpoint
     this.result = result

@@ -187,7 +187,8 @@ test('the old storage key migrates while ignoring removed combat progression', (
   assert.equal(store.seenOpening, true)
   assert.ok(store.save(store.checkpoint!))
   const written = JSON.parse(storage.getItem(saveKey)!)
-  assert.equal(written.version, 2)
+  assert.equal(written.version, 3)
+  assert.equal(written.layout, 'four-act-prairie')
   assert.deepEqual(Object.keys(written.checkpoint).sort(), Object.keys(checkpoint).sort())
   storage.setItem(saveKey, '{"version":99}')
   assert.equal(new JourneyStore(storage).checkpoint, null)
@@ -246,16 +247,47 @@ test('blocked browser storage leaves a usable in-memory checkpoint', () => {
   assert.deepEqual(store.checkpoint, checkpoint)
 })
 
-test('old tower saves move once to the new altar and northern saves round-trip in metres', () => {
+test('old compact-map checkpoints resume beside the corresponding enlarged-map landmark only once', () => {
   const storage = memoryStorage()
-  const old = { ...checkpoint, position: [26, -42] }
-  storage.setItem(saveKey, JSON.stringify({ version: 1, checkpoint: old }))
+  storage.setItem(saveKey, JSON.stringify({ version: 1, checkpoint: { ...checkpoint, position: [26, -42] } }))
   const store = new JourneyStore(storage)
-  assert.deepEqual(store.checkpoint, { ...old, position: [12, -114] })
-  assert.ok(store.save(store.checkpoint!))
-  const reopened = new JourneyStore(storage)
-  assert.deepEqual(reopened.checkpoint?.position, [12, -114])
-  assert.ok(reopened.save({ ...checkpoint, position: [12, -129] }))
-  assert.deepEqual(new JourneyStore(storage).checkpoint?.position, [12, -129])
-  assert.equal(decodeJourney({ ...checkpoint, position: [0, -240] }), null)
+  assert.deepEqual(store.checkpoint?.position, [12, -100])
+  assert.deepEqual(store.checkpoint?.foes, checkpoint.foes)
+  assert.ok(store.save({ ...store.checkpoint!, position: [12, -130], inscriptions: ['grove', 'bearings'] }))
+  const after = new JourneyStore(storage).checkpoint!
+  assert.deepEqual(after.position, [12, -130])
+  assert.deepEqual(after.inscriptions, ['grove', 'bearings'])
+})
+
+test('the published four-act checkpoints preserve local camp offsets, wounded slots, victory and result', () => {
+  const storage = memoryStorage()
+  const foes = [...checkpoint.foes]
+  foes[8] = 11
+  foes[11] = 3
+  foes[bossId - 1] = 0
+  const won = { ...checkpoint, foes, defeated: [1, bossId], completed: true }
+  const result = { outcome: 'won', elapsed: 340, kills: 2, parries: 6 }
+  const camps = [
+    [[-6, 18], [2, 20]], [[-53, -31], [-40, -29]], [[51, -43], [43, -32]],
+    [[3, -51], [4, -55]], [[-64, -67], [-62, -64]], [[12, -114], [12, -108]],
+    [[12, -129], [12, -130]], [[0, 72], [0, 72]], [[122, 100], [122, 100]],
+  ]
+  for (const [[x,z],[newX,newZ]] of camps) {
+    storage.setItem(saveKey, JSON.stringify({ version: 2, checkpoint: { ...won, position: [x + 1, z + 2] }, result }))
+    const store = new JourneyStore(storage)
+    const expected = { ...won, position: [newX + 1, newZ + 2] }
+    assert.deepEqual(store.checkpoint, expected)
+    assert.deepEqual(store.result, result)
+    assert.ok(store.save(store.checkpoint!))
+    assert.deepEqual(new JourneyStore(storage).checkpoint, expected)
+  }
+})
+
+test('echoes of the reviewed version-two prairie identify its coordinates even before the first inscription', () => {
+  const storage = memoryStorage()
+  for (const marks of [[], ['pass', 'grove']]) {
+    const raw = { ...checkpoint, position: [-53, -31], inscriptions: marks }
+    storage.setItem(saveKey, JSON.stringify({ version: 2, checkpoint: raw }))
+    assert.deepEqual(new JourneyStore(storage).checkpoint, raw)
+  }
 })
