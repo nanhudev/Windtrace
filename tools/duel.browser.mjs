@@ -19,13 +19,16 @@ export async function verifyDuel(page, url) {
       attacked ||= foe.attackLive
     }
     render()
-    const stats = document.querySelector('.trial-stats')
-    return { ...init, attacked, elapsed: g.elapsed, wrap: getComputedStyle(stats).whiteSpace }
+    const stats = document.querySelector('.locale [data-count]')
+    const progress = document.createRange()
+    progress.selectNodeContents(stats)
+    return { ...init, attacked, elapsed: g.elapsed, progress: stats.textContent, lines: progress.getClientRects().length }
   })
   assert.equal(start.distance, 7.5)
   assert.equal(start.carry, 'drawn')
   assert.equal(start.attacked, false)
-  assert.equal(start.wrap, 'nowrap')
+  assert.equal(start.progress, '0 / 3')
+  assert.equal(start.lines, 1)
   console.log('Trial entry', JSON.stringify(start))
 
   const trial = await page.evaluate(() => {
@@ -120,8 +123,22 @@ export async function verifyDuel(page, url) {
     const { g, step, render } = window.travelerReview
     step(2)
     render()
-    const mark = document.querySelector('.enemy-meter.locked:not([hidden])')
-    return { id: g.lock.target?.id, marker: !!mark }
+    const target = g.lock.target
+    if (!target) return { id: null, marker: false }
+    const meters = [...document.querySelectorAll('.enemy-meter:not([hidden])')]
+    const root = target.rig.root, visible = root.visible
+    // The minimal HUD uses the target's own health line as the lock marker.
+    // Identify that exact line by its reaction when its actor leaves the view.
+    let hidden
+    try {
+      root.visible = false
+      render()
+      hidden = meters.filter(meter => meter.hidden)
+    } finally {
+      root.visible = visible
+      render()
+    }
+    return { id: target.id, marker: hidden.length === 1 && !hidden[0].hidden }
   })
   assert.equal(primary.id, 14)
   assert.equal(primary.marker, true)
