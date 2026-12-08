@@ -8,10 +8,10 @@ type Part = {
   count: number
 }
 type Parts = { parts: Part[]; painted: boolean }
-type Packet = Parts & { mesh: T.SkinnedMesh; bones: T.Bone[] }
+type Packet = Parts & { mesh: T.SkinnedMesh; bones: T.Bone[]; layout: string }
 type Attribute = T.BufferAttribute | T.InterleavedBufferAttribute
 
-const meshLayouts = new Map<string, T.BufferGeometry>()
+const meshLayouts = new Map<string, { geometry: T.BufferGeometry; refs: number }>()
 const paintedMaterials = new WeakMap<T.MeshStandardMaterial, T.MeshStandardMaterial>()
 
 function materialOf({ object, slot }: Part) {
@@ -72,11 +72,17 @@ function batches(root: T.Object3D, transient: boolean) {
 // Pack the rigid nodes without replacing the source hierarchy used by the
 // first-person rig, the contact geometry, and Rapier.
 function joinedGeometry(parts: Part[], painted: boolean, transient: boolean) {
-  const key = transient ? '' : parts.map((part) =>
-    part.geometry.id + (painted ? '/' + materialOf(part).uuid : ''),
-  ).join(',')
+  const key = transient ? '' : parts.map((part) => {
+    const material = materialOf(part) as T.MeshStandardMaterial
+    const c = material.color
+    const finish = painted ? [c.r, c.g, c.b, material.roughness, material.metalness].join('/') : ''
+    return [part.geometry.id, part.start, part.count, finish].join('/')
+  }).join(',')
   const cached = key && meshLayouts.get(key)
-  if (cached) return cached
+  if (cached) {
+    cached.refs++
+    return { geometry: cached.geometry, key }
+  }
 
   const vertices = ({ count, geometry }: Part) => geometry.index
     ? geometry.getAttribute('position').count
@@ -135,8 +141,8 @@ function joinedGeometry(parts: Part[], painted: boolean, transient: boolean) {
   merged.setAttribute('skinIndex', new T.BufferAttribute(skinIndex, 4))
   merged.setAttribute('skinWeight', new T.BufferAttribute(skinWeight, 4))
   if (finish) merged.setAttribute('partFinish', new T.BufferAttribute(finish, 2))
-  if (key) meshLayouts.set(key, merged)
-  return merged
+  if (key) meshLayouts.set(key, { geometry: merged, refs: 1 })
+  return { geometry: merged, key }
 }
 
 function paintedVariant(original: T.MeshStandardMaterial) {
@@ -160,6 +166,10 @@ function paintedVariant(original: T.MeshStandardMaterial) {
     }
     mat.customProgramCacheKey = () => original.customProgramCacheKey() + '/posed-paint'
     paintedMaterials.set(original, mat)
+    original.addEventListener('dispose', () => {
+      paintedMaterials.get(original)?.dispose()
+      paintedMaterials.delete(original)
+    })
   }
   return mat
 }
@@ -174,7 +184,8 @@ export class ActorBatch {
     this.display.name = transient ? 'CutBodyDrawPackets' : 'ActorDrawPackets'
     this.display.matrixAutoUpdate = false
     this.packets = batches(model, transient).map(({ parts, painted }) => {
-      const mesh = new T.SkinnedMesh(joinedGeometry(parts, painted, transient), materialOf(parts[0]))
+      const { geometry, key } = joinedGeometry(parts, painted, transient)
+      const mesh = new T.SkinnedMesh(geometry, materialOf(parts[0]))
       const bones = parts.map(() => new T.Bone())
       const skeleton = new T.Skeleton(bones, bones.map(() => new T.Matrix4()))
       mesh.bindMode = T.DetachedBindMode
@@ -183,7 +194,7 @@ export class ActorBatch {
       mesh.receiveShadow = true
       this.display.add(mesh)
       for (const part of parts) part.object.layers.disable(0)
-      return { parts, painted, mesh, bones }
+      return { parts, painted, mesh, bones, layout: key }
     })
   }
 
@@ -222,9 +233,13 @@ export class ActorBatch {
 
   dispose() {
     this.display.removeFromParent()
-    for (const { mesh } of this.packets) {
+    for (const { mesh, layout } of this.packets) {
       mesh.skeleton.dispose()
-      if (this.transient) mesh.geometry.dispose()
+      const cached = meshLayouts.get(layout)
+      if (cached && --cached.refs > 0) continue
+      meshLayouts.delete(layout)
+      mesh.geometry.dispose()
     }
+    this.packets.length = 0
   }
 }

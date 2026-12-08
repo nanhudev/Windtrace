@@ -34,6 +34,7 @@ try {
   await page.locator('#loading').waitFor({ state: 'hidden', timeout: 35000 })
   assert.equal(await control('continue').count(), 0)
   await control('settings').click()
+  await page.getByRole('tab').first().waitFor()
   assert.equal(await page.getByRole('tab').count(), 4)
   await page.keyboard.press('ArrowRight')
   assert.equal(await tab('input').getAttribute('aria-selected'), 'true')

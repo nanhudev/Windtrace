@@ -314,10 +314,9 @@ export class Run {
     }
     this.enemies.length = 0
     this.fragments.clear()
-    this.effects.particles.length = 0
     this.effects.trails.clear()
     this.effects.resetField()
-    this.effects.hitboxes([])
+    this.effects.showHitboxes()
     this.hero.carry.reset()
     this.hero.resetAction()
     this.sword.reset()

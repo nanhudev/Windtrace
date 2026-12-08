@@ -275,6 +275,7 @@ export class Interface {
     this.camera.fov = o.fov
     this.film.vignette = o.vignette
     this.film.contactAO = o.contactAO
+    this.film.autoResolution = o.autoResolution
     this.film.setResolutionScale(o.resolutionScale)
     this.world.setShadowQuality(o.shadowQuality)
     cloudUniforms.cloudShadows.value = o.cloudShadows
@@ -317,6 +318,15 @@ export class Interface {
     this.debugBox.textContent = this.debugBox.hidden ? '' : this.fps.toFixed(0) + ' FPS'
   }
 
+  private frameDetails() {
+    const { renderer, gpu, resolutionFactor, cpuFrame, cpuSimulation } = this.film
+    const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize
+    return '纹理 ' + renderer.info.memory.textures + ' · 几何 ' + renderer.info.memory.geometries +
+      ' · Heap ' + (heap ? (heap / 1048576).toFixed(1) + ' MiB' : '—') +
+      ' · DRS ' + (100 * resolutionFactor).toFixed(0) + '%\nCPU ' + cpuFrame.toFixed(1) +
+      ' / 更新 ' + cpuSimulation.toFixed(1) + ' ms' +
+      (gpu.supported ? ' · GPU 场景 ' + gpu.ms[0].toFixed(1) + ' / 后处理 ' + gpu.ms[1].toFixed(1) + ' ms' : ' · GPU —')
+  }
   private reflectFullscreen() {
     const button = this.host.querySelector<HTMLButtonElement>('[data-action="fullscreen"]')
     if (!button) return
@@ -365,7 +375,7 @@ export class Interface {
         this.film.lastDraws +
         '　△ ' +
         Math.round(this.film.lastTriangles / 1000) +
-        'k\n动画 ' +
+        'k\n' + this.frameDetails() + '\n动画 ' +
         g.hero.lastPose +
         '　' +
         g.hero.carry.state +

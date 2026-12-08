@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { createEnemyModel } from '../procedural/enemies.mjs'
 import { Carry } from './carry'
 import { Scabbard } from './scabbard'
 import { buildTravelerWeapon } from './weapon-model'
@@ -25,20 +25,19 @@ export type Pose =
   | 'stagger'
   | 'broken'
   | 'dead'
-const library = new Map<Kind, GLTF>(),
-  loader = new GLTFLoader()
+type EnemyModelKind = Exclude<Kind, 'traveler'>
+type ActorModel = { scene: T.Object3D; animations: T.AnimationClip[] }
+export type ActorSource = (kind: EnemyModelKind) => ActorModel | Promise<ActorModel>
+const library = new Map<Kind, ActorModel>()
 let katana: T.Object3D
 let saya: T.Object3D
-export async function loadActors() {
-  const directory = import.meta.env.BASE_URL + 'assets/'
-  const stamp = '?v=' + import.meta.env.VITE_ACTOR_STAMP
-  const kinds: Kind[] = ['roamer', 'beast', 'guardian', 'duelist']
-  const weapon=buildTravelerWeapon(travelerBladeTip[2])
-  katana=weapon.katana
-  saya=weapon.saya
-  await Promise.all(kinds.map(async kind=>{
-    library.set(kind,await loader.loadAsync(directory+kind+'.glb'+stamp))
-  }))
+export async function loadActors(source: ActorSource = createEnemyModel) {
+  const kinds: EnemyModelKind[] = ['roamer', 'beast', 'guardian', 'duelist']
+  const models = await Promise.all(kinds.map(kind => source(kind)))
+  const weapon = buildTravelerWeapon(travelerBladeTip[2])
+  for (let i = 0; i < kinds.length; i++) library.set(kinds[i], models[i])
+  katana = weapon.katana
+  saya = weapon.saya
 }
 const V = () => new T.Vector3()
 const still = V()
@@ -81,6 +80,7 @@ export class Rig {
   root = new T.Group()
   carry = new Carry()
   scabbard?: Scabbard
+  private ownedMaterials = new Set<T.Material>()
   private bandages: number[][] = []
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
   get exposed() {
@@ -142,7 +142,7 @@ export class Rig {
   lastPose: Pose = 'idle'
   constructor(public kind: Kind) {
     const avatar=kind==='traveler'?buildTraveler():undefined
-    const f=avatar??library.get(kind)!
+    const f = avatar ?? library.get(kind as EnemyModelKind)!
     const materials = new Map<T.Material, T.Material>()
     this.model=avatar?avatar.scene:f.scene.clone(true)
     this.travelerLook=avatar
@@ -167,6 +167,7 @@ export class Rig {
           if (!mat) {
             mat = original.clone()
             materials.set(original, mat)
+            this.ownedMaterials.add(mat)
             daylight(mat, original.userData.moss ? 'enemy-stone' : 'enemy', this.enemyHit)
             if (kind === 'guardian' && original.emissiveIntensity > 0 && original.emissive.getHex() !== 0)
               this.runeLights.push({ material: mat as T.MeshStandardMaterial, base: original.emissiveIntensity })
@@ -335,6 +336,8 @@ export class Rig {
   dispose() {
     this.traveler?.fabric.dispose()
     this.batch.dispose()
+    for (const material of this.ownedMaterials) material.dispose()
+    this.ownedMaterials.clear()
     this.mixer.stopAllAction()
     this.mixer.uncacheRoot(this.model)
     this.root.removeFromParent()

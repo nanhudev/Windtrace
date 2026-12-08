@@ -9,7 +9,7 @@ const base = (process.env.WINDTRACE_URL || 'https://windtrace-preview.test').rep
 const output = process.env.WINDTRACE_MAP_FRAMES
 const errors = [], requests = new Set(), results = []
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
-  '.glb': 'model/gltf-binary', '.png': 'image/png', '.woff2': 'font/woff2' }
+  '.wasm': 'application/wasm', '.glb': 'model/gltf-binary', '.png': 'image/png', '.woff2': 'font/woff2' }
 
 if (fixture) {
   // Verify the exact packaged files in a real browser without depending on a listener or a proxy.

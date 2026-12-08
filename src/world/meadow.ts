@@ -174,6 +174,7 @@ export class Meadow {
   private readonly heading = new T.Vector3()
   private readonly lastHeading = new T.Vector3()
   private readonly frustum = new T.Frustum()
+  private readonly plantBounds = new T.Sphere(new T.Vector3(), 3.15)
   private readonly projection = new T.Matrix4()
   private readonly mesh: T.InstancedMesh
   private readonly kinds: T.InstancedBufferAttribute
@@ -331,7 +332,7 @@ export class Meadow {
     this.frustum.setFromProjectionMatrix(this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const mesh=this.mesh
     const matrices=mesh.instanceMatrix.array as Float32Array, colors=mesh.instanceColor!.array as Float32Array
-    const plant=new T.Sphere(new T.Vector3(),3.15)
+    const plant=this.plantBounds
     let count=0
     for(const {kind,limit,inner,matrix,pigment,plots} of this.batches) {
       for(const {bounds,start,end} of plots) {

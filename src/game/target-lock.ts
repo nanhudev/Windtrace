@@ -64,7 +64,7 @@ export class TargetLock {
       const range = e.pos.distanceToSquared(p)
       if (range > acquireRange ** 2) continue
       const angle = deltaAngle(origin, this.heading(e, p))
-      const side = cycle ? (Math.sign(cycle) * angle + circle) % circle : Math.abs(angle)
+      const side = cycle ? (-Math.sign(cycle) * angle + circle) % circle : Math.abs(angle)
       if (!cycle && side > Math.PI * 0.60) continue
       const threat = e.secondsToImpact < 0.8 ? 0.40 : e.alert ? 0.18 : 0
       const rank = cycle ? side + range * 0.0005 : side * 1.85 + range * 0.004 - threat
