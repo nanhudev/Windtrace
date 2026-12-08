@@ -416,6 +416,10 @@ export class TravelerFabric {
     shoulders.present(this.nodes,alpha,this.settling)
     this.clearance.updateSurface()
     scarf.present(this.nodes,alpha,this.settling)
+    // The knot caps the ribbon where its sewn edge clears the moving mantle.
+    const edge = (this.nodes.ScarfSilk as Mesh).geometry.attributes.position
+    this.nodes.ScarfKnot.position.fromBufferAttribute(edge, travelerPanels.scarf[0] / 2)
+    this.nodes.ScarfKnot.position.z -= .012
   }
 
   reset() {

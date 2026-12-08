@@ -274,15 +274,6 @@ export function buildTraveler() {
       .044-.051*v+cross+.010*side,
       (.161+.011*oval+fold+overlap)*cs-.003]
   },false,side===-1?'NeckFoldLower':'NeckFoldUpper',true)
-  const knot=joint(chest,'ScarfKnot',[.067,.310,-.184])
-  for (const side of [-1,1]) patch(knot,silk,'scarf',12,6,(u,v)=>{
-    const a=tau*u, r=Math.sin(Math.PI*v)**.68
-    const tuck=.007*Math.cos(2*a+4*v)*r
-    return [side*(.006+.051*v)+(.013+tuck)*r*Math.sin(a),
-      .019*side*v+(.023+tuck)*r*Math.cos(a),
-      -.023*Math.sin(v*Math.PI)-.010*side*v-.018*r*Math.sin(a+.53)]
-  },side<0,'ScarfTuck'+side,true)
-
   const cape=joint(chest,'Cape',[0,.354,-.004])
   const mantle=(u:number,v:number,inside:boolean):Point=>{
     if(inside){
@@ -318,13 +309,22 @@ export function buildTraveler() {
       .044+.100*broad*Math.sin(v*Math.PI*.96)-(.132+.061*broad+.030*(1-c))*v+.009*Math.sin(5*a)*v,
       (.131+.111*stretch-.012*broad)*c-.028*v]
   },false,'ShoulderMantle')
-  const scarf=joint(chest,'Scarf',[.061,.334,-.158])
+  const scarf=joint(chest,'Scarf',[.061,.334,-.223])
   patch(scarf,silk,'scarf',...travelerPanels.scarf,(u,v)=>{
     const width=(.053+.019*Math.sin(Math.PI*v))*(1-.64*v**4)
     const fray=(.006*Math.sin(27*u)+.014*Math.sin(17*u+.7)+.004*Math.sin(61*u))*v**12
     return [(u-.5)*2*width+.126*Math.sin(v*2.1),-.027-.49*v+.032*Math.sin(6.1*v)+.018*(u-.5)+fray,
       -.030-.723*v+.019*Math.sin(7*v)*(2*u-1)+fray*.50]
   },true,'ScarfSilk')
+  const knot=joint(scarf,'ScarfKnot',[0,-.027,-.038])
+  for (const side of [-1,1]) patch(knot,silk,'scarf',12,6,(u,v)=>{
+    const a=tau*u, r=Math.sin(Math.PI*v)**.68
+    const tuck=.007*Math.cos(2*a+4*v)*r
+    return [side*(.008+.052*v)+(.013+tuck)*r*Math.sin(a),
+      .020*side*v+(.026+tuck)*r*Math.cos(a),
+      -.023*Math.sin(v*Math.PI)-.010*side*v-.018*r*Math.sin(a+.53)]
+  },side<0,'ScarfTuck'+side,true)
+
   joint(scarf,'ScarfTip',[.10,-.52,-.739])
 
   const sheath=joint(p,'Sheath',[.246,.082,.012])

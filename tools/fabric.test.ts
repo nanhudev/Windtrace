@@ -120,6 +120,9 @@ test('moving cape and lining stay outside the actual saya envelope throughout co
     if (i>=0) fabric.update(1/60,run*9.4,swing,lift?2.5:0,t>1.26&&t<1.42?.12:0,swing,n.Root.rotation.y,
       n.Root.position.x,n.Root.position.z,death)
     fabric.present()
+    const seam = (n.ScarfSilk as Mesh).geometry.attributes.position
+    const knot = nearest.fromBufferAttribute(seam, travelerPanels.scarf[0] / 2)
+    assert.ok(knot.distanceTo(n.ScarfKnot.position)<.013,'the knot caps the start of the scarf')
     if(i%4===0) {
       const intoCape=n.Cape.matrixWorld.clone().invert().multiply(scarf.matrixWorld)
       for(const [k,p] of scarfSamples.entries()) p.fromBufferAttribute(scarfPosition,k).applyMatrix4(intoCape)
