@@ -17,6 +17,7 @@ export const duelRules = {
   windPerDodge: 38,
   windPerFinisher: 52,
   finisherHeal: 24,
+  finisherArtWind: 15,
   groveHeal: 26,
 } as const
 

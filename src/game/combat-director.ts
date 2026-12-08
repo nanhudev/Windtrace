@@ -50,12 +50,13 @@ export class CombatDirector {
 
     for (const e of enemies) {
       const current = this.laneFor(e)
-      if (e.attackLive) {
+      const distance = e.pos.distanceToSquared(player)
+      if (e.attackLive && e.alert && distance <= 26 ** 2) {
         if (e.ranged) this.activeRanged++
         else this.activeMelee++
         current.active ??= e
       }
-      if (!e.alert || e.pos.distanceToSquared(player) > 23 ** 2) continue
+      if (!e.alert || distance > 23 ** 2) continue
       if (e.state === 'chase' || e.state === 'intro') {
         if (!current.candidate || this.priority(e, current, player) < this.priority(current.candidate, current, player))
           current.candidate = e
@@ -82,7 +83,8 @@ export class CombatDirector {
     if (e && (!e.attackLive || e.hp <= 0 || e.pos.distanceToSquared(player) > 26 ** 2)) {
       current.active = null
       current.last = e
-      current.readyAt = this.now + 0.6 + ((e.id * 3 + e.serial * 5) % 7) * 0.1
+      const interrupted = e.hp <= 0 || e.state === 'broken'
+      current.readyAt = this.now + 0.60 + (interrupted ? 0 : ((e.id * 3 + e.serial * 5) % 5) * 0.10)
       current.firstImpact = -Infinity
     }
     current.candidate = null

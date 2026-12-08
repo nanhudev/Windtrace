@@ -4,6 +4,7 @@ import {
 } from 'three'
 import { TUNE, clamp } from '../core/config'
 import type { Enemy } from '../actors/enemy'
+import { impactProfiles, type ImpactKind } from '../game/impact'
 
 const warm = new Color().setRGB(1.58, 0.51, 0.15)
 const pearl = new Color().setRGB(1.52, 1.52, 1.52)
@@ -16,6 +17,15 @@ const arrow = new Color().setRGB(0.50, 1.35, 1.14)
 const violet = new Color().setRGB(1.04, 0.55, 1.53)
 const palette = [paleGold, cyan, ember, steel, new Color().setRGB(1.32, 1.18, 0.87)]
 const empty = new Vector3()
+const impactColors = {
+  light: new Color().setRGB(1.66, 1.26, .76),
+  kill: paleGold,
+  heavy: new Color().setRGB(2.05, .92, .34),
+  iai: new Color().setRGB(2.66, 1.24, .44),
+  break: ember,
+  parry: new Color().setRGB(3.2, 2.55, 1.54),
+  execute: new Color().setRGB(2.9, .73, .18),
+} as const
 
 const vertex = `
 varying vec2 p;
@@ -287,16 +297,28 @@ export class CombatSignals {
   impact(at: Vector3, forward: Vector3, kind: 0 | 1 | 2 | 3 | 4) {
     const color = palette[kind]
     if (kind < 3) this.shock(at, kind === 0 ? 1.83 : kind === 1 ? 1.65 : 1.03, color)
+    this.spray(at, forward, color, kind >= 3 ? 8 : 16, .83, 4.6, kind < 3)
+  }
+
+  weaponImpact(at: Vector3, forward: Vector3, kind: ImpactKind) {
+    const profile = impactProfiles[kind], color = impactColors[kind]
+    if (profile.ring > 0) this.shock(at, profile.ring, color)
+    this.spray(at, forward, color, profile.sparks, profile.spread, profile.speed, kind === 'parry' || kind === 'break')
+  }
+
+  private spray(at: Vector3, forward: Vector3, color: Color, amount: number, spread: number, speed: number, clash: boolean) {
     const heading = Math.atan2(forward.x, forward.z)
-    const count = this.reduced || kind >= 3 ? 8 : 16
+    const count = this.reduced ? Math.min(8, amount) : amount
+    const brightness = this.reduced ? .56 : 1
     for (let j = 0; j < count; j++) {
       const index = this.sparkCursor++ % 108
-      const angle = heading + (j % 2 ? 1.54 : -1.54) + Math.sin(j * 3.19) * 0.62
-      const speed = 2.8 + (j % 5) * 0.72
-      const life = 0.22 + (j % 6) * 0.029
+      const angle = heading + Math.sin(j * 2.4) * spread + (clash && j % 2 ? 2.35 : 0)
+      const velocity = speed * (.61 + (j % 7) * .115)
+      const life = .15 + (j % 6) * .025 + (clash ? .06 : 0)
       this.sparkSources.setXYZ(index, at.x, at.y, at.z)
-      this.sparkDirections.setXYZ(index, Math.sin(angle)*speed, 0.36 + (j % 7)*.34, Math.cos(angle)*speed)
-      this.sparkColors.setXYZ(index, color.r, color.g, color.b)
+      this.sparkDirections.setXYZ(index, Math.sin(angle) * velocity,
+        .33 + (j % 7) * .38 + forward.y * velocity * .20, Math.cos(angle) * velocity)
+      this.sparkColors.setXYZ(index, color.r * brightness, color.g * brightness, color.b * brightness)
       this.sparkTimes.setXY(index, this.time, life)
       this.sparkEnd = Math.max(this.sparkEnd, this.time + life)
     }

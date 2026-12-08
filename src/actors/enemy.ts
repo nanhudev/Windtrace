@@ -241,9 +241,9 @@ export class Enemy {
   deflect(direction: Vector3) {
     this.landed = true
     this.air = 0
-    this.knock.copy(direction).multiplyScalar(this.kind === 'guardian' ? 1.9 : 3.3)
+    this.knock.copy(direction).multiplyScalar(this.kind === 'guardian' ? 2.45 : this.kind === 'duelist' ? 3.55 : 4.8)
     this.hitDirection.copy(direction)
-    this.hitPower = 0.85
+    this.hitPower = 1.13
     if (this.state === 'swing')
       this.enter('recover', Math.max(0.20, this.beat.swing - this.timer + this.beat.recovery))
   }
