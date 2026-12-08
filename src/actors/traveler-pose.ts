@@ -78,6 +78,7 @@ export class TravelerPose {
     m.step(attacking?stage:-1,phase,speed,this.balance,land,dt)
     const load=m.compression.value, lean=m.lean.value, hip=m.hip.value,shoulder=m.shoulder.value
     const guardWeight=guard?1:0, hurt=pose==='stagger'?1:0
+    const guiding=c.state==='sheathing' ? Math.sin(Math.PI*c.phase)**2 : c.state==='drawing'? .75*Math.sin(Math.PI*c.phase) : 0
     const accel=clamp((speed-this.speedBefore)/Math.max(dt,.001),-62,62)
     this.speedBefore=speed
     const breath=Math.sin(this.time*2.35)
@@ -86,7 +87,7 @@ export class TravelerPose {
     n.Pelvis.position.set(.032*stride*gait+.048*hip,this.height,0)
     this.add('Pelvis',.055*run+.0018*accel-.12*landPulse,hip-.15*stance,-.10*this.balance*run)
     this.add('Spine',.07*run+lean+.11*guardWeight+.32*death,.45*shoulder+.07*stance,-.09*this.balance*run)
-    this.add('Chest',.06*stance+.10*load+.49*death-.23*hurt+pitchKick,.55*shoulder+.16*stance,.11*shoulder+rollKick)
+    this.add('Chest',.06*stance+.10*load+.49*death-.23*hurt+pitchKick,.55*shoulder+.16*stance+.52*guiding,.11*shoulder+rollKick)
     this.add('Head',-.065*run-.08*load+.28*death,-.38*(hip+shoulder),.05*this.balance-.26*rollKick)
     this.add('ClavR',0,-.15*shoulder,-.09*load)
     this.add('ClavL',0,.13*shoulder,.08*load)

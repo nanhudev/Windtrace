@@ -1,4 +1,4 @@
-import { Object3D, Quaternion, Vector3 } from 'three'
+import { Matrix4, Object3D, Quaternion, Vector3 } from 'three'
 import { clamp, deltaAngle } from '../core/config'
 import { Carry } from './carry'
 import { solveLimb } from './limbs'
@@ -58,6 +58,39 @@ export class Scabbard {
   private pull = 0
   private axial = false
   private lastPhase = 0
+  private chestSpace=new Matrix4()
+  private chestRotation=q()
+  private torsoRay=v()
+  private keepOutside(p:Vector3,o:Quaternion) {
+    if(!this.n.TsukaRear) return
+    const chest=this.n.Chest
+    chest.updateWorldMatrix(true,false)
+    this.chestSpace.copy(chest.matrixWorld).invert().multiply(this.root.matrixWorld)
+    const origin=E.copy(p).applyMatrix4(this.chestSpace)
+    const dir=this.torsoRay.copy(forward).applyQuaternion(o).transformDirection(this.chestSpace)
+    let shift=0
+    for(let k=0;k<=30;k++) {
+      const t=.129+(this.length-.129)*k/30
+      const x=origin.x+t*dir.x,y=origin.y+t*dir.y,z=origin.z+t*dir.z
+      if(y<-.14 || y>.33 || Math.abs(x)>=.195)continue
+      const edge=.153*Math.sqrt(Math.max(0,1-(x/.195)**2))
+      if(z>=-edge-.015 && z<edge) shift=Math.max(shift,edge-z+.008)
+    }
+    if(shift>0) {
+      this.root.getWorldQuaternion(inverse).invert()
+      chest.getWorldQuaternion(this.chestRotation).premultiply(inverse)
+      p.addScaledVector(N.copy(forward).applyQuaternion(this.chestRotation),shift)
+    }
+  }
+  private bladeTurn(from:Quaternion,to:Quaternion,u:number) {
+    D.copy(forward).applyQuaternion(from);N.copy(forward).applyQuaternion(to)
+    const a=Math.atan2(D.x,D.z), b=Math.atan2(N.x,N.z)
+    const yaw=a+(b-a)*u
+    const pitch=Math.asin(clamp(D.y,-1,1))*(1-u)+Math.asin(clamp(N.y,-1,1))*u
+    P.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+    D.copy(forward).applyQuaternion(this.outRot)
+    this.outRot.premultiply(rotation.setFromUnitVectors(D,P))
+  }
   private reachWeight = 0
   constructor(
     private root: Object3D,
@@ -79,14 +112,14 @@ export class Scabbard {
     this.pull = value
     const sheath = this.n.Sheath
     sheath.position.set(
-      0.246 + 0.339 * value,
-      0.082 + 0.172 * value,
-      0.012 - 0.457 * value,
+      0.246 + 0.264 * value,
+      0.082 + 0.085 * value,
+      0.012 - 0.625 * value,
     )
     R.set(
-      -0.13 - 0.645 * value,
-      0.48 - 0.34 * value,
-      0.87 - 0.255 * value,
+      -0.13 - 0.224 * value,
+      0.48 - 0.272 * value,
+      0.87 + 0.042 * value,
     ).normalize()
     sheath.quaternion.setFromUnitVectors(axisY, R)
     sheath.updateWorldMatrix(true, false)
@@ -117,6 +150,7 @@ export class Scabbard {
   private free(p: Vector3, o: Quaternion) {
     const w = this.n.Weapon
     if (w.parent !== this.root) this.root.add(w)
+    this.keepOutside(p,o)
     w.position.copy(p)
     w.quaternion.copy(o)
   }
@@ -179,22 +213,7 @@ export class Scabbard {
         )
         // Separate blade direction from grip roll. A shortest quaternion between
         // two rolled wrists can flip the point over the hood during an iai draw.
-        if (this.axial) {
-          D.copy(forward).applyQuaternion(this.alignedRot)
-          N.copy(forward).applyQuaternion(this.heldRot)
-          const start = Math.atan2(D.x, D.z)
-          const yaw = start + deltaAngle(start, Math.atan2(N.x, N.z)) * u
-          const pitch =
-            Math.asin(clamp(D.y, -1, 1)) * (1 - u) +
-            Math.asin(clamp(N.y, -1, 1)) * u
-          P.set(
-            Math.sin(yaw) * Math.cos(pitch),
-            Math.sin(pitch),
-            Math.cos(yaw) * Math.cos(pitch),
-          )
-          D.copy(forward).applyQuaternion(this.outRot)
-          this.outRot.premultiply(rotation.setFromUnitVectors(D, P))
-        }
+        this.bladeTurn(this.axial ? this.alignedRot : this.fromRot,this.heldRot,u)
         this.free(this.outPos, this.outRot)
         this.sliding = 1
       }
@@ -209,6 +228,7 @@ export class Scabbard {
         this.outPos.x -= 0.34 * Math.sin(Math.PI * u)
         this.outPos.z += 0.54 * Math.sin(Math.PI * u)
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
+        this.bladeTurn(this.fromRot,this.alignedRot,u)
         if (phase < seek) {
           const snap = Math.sin(Math.PI * ease(phase / seek))
           this.outPos.y -= 0.12 * snap

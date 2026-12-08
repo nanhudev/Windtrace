@@ -34,6 +34,26 @@ const A = new T.Vector3(),
   B = new T.Vector3(),
   C = new T.Vector3(),
   N = new T.Vector3()
+// Keep the silhouettes and facet colours, but round the light across adjoining bark,
+// foliage and chipped stone. Sharp masonry edges have distinct smoothing groups.
+function softenSurface(g:T.BufferGeometry,kind:string){
+  if(kind!=='stone'&&kind!=='bark'&&kind!=='leaves')return
+  const normal=g.getAttribute('normal') as T.BufferAttribute,pos=g.getAttribute('position')
+  const source=Float32Array.from(normal.array),groups=new Map<string,number[]>()
+  for(let i=0;i<pos.count;i++){
+    const key=Math.round(pos.getX(i)*1000)+','+Math.round(pos.getY(i)*1000)+','+Math.round(pos.getZ(i)*1000)
+    const indices=groups.get(key)
+    if(indices)indices.push(i);else groups.set(key,[i])
+  }
+  const crease=kind==='bark'?.28:kind==='leaves'?.32:.64
+  const amount=kind==='bark'?.76:kind==='leaves'?.48:.42
+  for(const indices of groups.values())for(const i of indices){
+    A.fromArray(source,i*3);B.set(0,0,0)
+    for(const j of indices){C.fromArray(source,j*3);if(A.dot(C)>crease)B.add(C)}
+    A.lerp(B.normalize(),amount).normalize()
+    normal.setXYZ(i,A.x,A.y,A.z)
+  }
+}
 export class Sculpt {
   b = new Map<string, Batch>()
   rand = rng(5160031)
@@ -88,6 +108,7 @@ export class Sculpt {
       g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
       g.setAttribute('color', new T.Float32BufferAttribute(b.col, 3))
       g.computeVertexNormals()
+      softenSurface(g,k)
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, this.mats[k])
       mesh.name = k

@@ -35,7 +35,8 @@ jobs:
           path: public/assets/*.glb
           retention-days: 7
       - run: npm test
-      - run: npm run build
+      - id: compile
+        run: npm run build
       - name: Start game for browser checks
         run: |
           npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
@@ -43,6 +44,7 @@ jobs:
       - name: Test player inputs, poses and blade sockets in Chromium
         run: node tools/traveler.browser.mjs
       - name: Test the field and the parry loop
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: npm run test:browser
       - name: Keep in-game captures and test measurements
         if: always()

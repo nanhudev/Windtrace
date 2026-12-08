@@ -64,7 +64,7 @@ try{
   check('Automatic sheath starts exactly on the seven-second boundary',timer.state==='sheathing'&&Math.abs(timer.quiet-7)<1e-6,timer)
   log.sheath=await evaluate(()=>{
     const {g,step}=travelerReview,n=g.hero.nodes
-    let minBody=Infinity,axisError=0,dockLength=0,clearance=Infinity
+    let minBody=Infinity,axisError=0,dockLength=0,clearance=Infinity,worst=null
     const p=g.hero.base.clone(),local=p.clone()
     const samples=[]
     for(let i=0;i<104;i++){
@@ -73,7 +73,7 @@ try{
         for(let t=0;t<=1;t+=.04){
           p.lerpVectors(g.hero.base,g.hero.tip,t)
           n.Chest.worldToLocal(local.copy(p))
-          if(local.y>-.12 && local.y<.31)minBody=Math.min(minBody,Math.hypot(local.x/.165,local.z/.112))
+          if(local.y>-.12 && local.y<.31){const d=Math.hypot(local.x/.165,local.z/.112);if(d<minBody){minBody=d;worst={phase:c.phase,t,p:local.toArray()}}}
         }
         if(c.phase>.52&&c.phase<.86){
           axisError=Math.max(axisError,Math.hypot(n.Weapon.position.x,n.Weapon.position.z))
@@ -85,7 +85,7 @@ try{
       }
       step(1)
     }
-    return {minBody,axisError,dockLength,clearance,samples,events:g.events.slice(-5),seated:g.hero.carry.state}
+    return {minBody,worst,axisError,dockLength,clearance,samples,events:g.events.slice(-5),seated:g.hero.carry.state}
   })
   check('Body clearance, single-axis insertion and seated guard',log.sheath.minBody>.99&&log.sheath.axisError<.0001&&log.sheath.dockLength>=28&&log.sheath.clearance>=0&&log.sheath.seated==='sheathed',log.sheath)
   const cancels=[]
