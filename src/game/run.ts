@@ -438,7 +438,7 @@ export class Run {
   private guardDelay() {
     let remaining = Infinity
     for (const e of this.enemies) {
-      if (!e.warned || e.landed) continue
+      if (!e.cueShown || e.landed) continue
       if (e.beat.style === 'crescent') remaining = Math.min(remaining, this.crescentImpact(e))
       else if (e.pos.distanceToSquared(this.physics.pos) <= Math.max(3, e.beat.reach + 0.8) ** 2)
         remaining = Math.min(remaining, e.secondsToImpact)
@@ -466,7 +466,6 @@ export class Run {
     p.vel.x = this.dodgeDirection.x * launch
     p.vel.z = this.dodgeDirection.z * launch
     this.sword.windStep()
-    if (this.hero.carry.state === 'sheathing') this.hero.carry.draw('manual')
     this.sound.windStep()
     this.effects.windStep(p.pos, this.dodgeDirection)
     this.emit('wind-step')
@@ -732,7 +731,7 @@ export class Run {
     }
     if (this.hurt > 0 || this.hitProtection > 0) return
     const incoming = projectile ? Math.atan2(-projectile.dir.x, -projectile.dir.z) : this.angleTo(e)
-    const front = Math.abs(deltaAngle(p.facing, incoming)) <= TUNE.combat.blockHalfAngle
+    const front = Math.abs(deltaAngle(this.physics.facing, incoming)) <= TUNE.combat.blockHalfAngle
     const blocked = this.input.guardHeld && this.sword.guarding && front
     const damage = Math.round(e.spec.damage * (projectile ? 1.18 : e.beat.weight) * (blocked ? TUNE.combat.blockDamage : 1))
     this.hp = Math.max(0, this.hp - damage)
@@ -818,7 +817,7 @@ export class Run {
     const mesh = this.effects.crescent()
     mesh.position.copy(pos)
     mesh.rotation.y = e.face
-    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: 1.45, reflected: false, warned: e.warned })
+    this.crescents.push({ owner: e, mesh, pos, dir, tail: pos.clone(), life: 1.45, reflected: false, warned: e.cueShown })
     this.sound.windSlash()
     this.emit('crescent', e.id)
   }
@@ -924,7 +923,11 @@ export class Run {
       oldStage = s.stage
     const [mx, mz] = i.direction()
     const carrying = this.hero.carry
-    if (i.dodge > 0) this.dodgeBuffer = TUNE.combat.inputBuffer
+    const pressedStep = i.dodge > 0
+    if (pressedStep) {
+      this.dodgeBuffer = TUNE.combat.inputBuffer
+      if (carrying.state === 'sheathing') carrying.draw('manual')
+    }
     if (this.dodgeBuffer > 0 && this.dodgeCooldown === 0 && this.dodgeTime === 0 && s.canStep)
       this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
@@ -944,7 +947,7 @@ export class Run {
       !dodging && (pressedCut || s.started),
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
-      s.stage >= 0 || s.guarding || s.stun > 0 || dodging,
+      s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
     )
     i.sheath = 0
     i.strike = i.guard = i.windSlash = i.dodge = 0
@@ -1139,14 +1142,13 @@ export class Run {
       let cue = e.secondsToCue
       if (e.beat.style === 'crescent' && Number.isFinite(cue)) {
         const approach = this.crescentImpact(e) - TUNE.combat.whiteLead
-        if (!e.warned && approach <= 0) {
-          e.warned = true
+        if (approach <= 0 && e.announceCue()) {
           this.sound.cue(e.kind, pan, true)
           this.emit('crescent-cue', e.id)
         }
-        cue = e.warned ? approach : Math.max(TUNE.step, Math.min(cue, approach))
+        cue = e.cueShown ? approach : Math.max(TUNE.step, Math.min(cue, approach))
       }
-      this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.warned, e.beat.red)
+      this.effects.warn(e.id, e.rig.base, e.rig.tip, cue, e.cueShown, e.beat.red)
       if (this.mode !== 'play') break
     }
     this.advanceCrescents(world)
