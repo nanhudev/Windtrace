@@ -1,13 +1,22 @@
 import * as T from 'three'
-import { rng } from '../core/config'
+import { clamp, rng } from '../core/config'
+import { groundSun } from '../render/daylight'
+import type { FloraSource } from './meadow'
 import { height } from './terrain'
+
+const windborneLimit = 64
+
 // Local shafts under the two old trees. Their feathered cross sections fade at either end.
 export class Air {
   private pollen: T.Points
+  private pollenLight: Float32Array
   private shafts: T.ShaderMaterial
   private pos: Float32Array
   private seed: Float32Array
-  constructor(scene: T.Scene) {
+  private drifting: T.InstancedMesh
+  private flight: { source: FloraSource; phase: number; period: number; drift: number; color: T.Color }[]
+  private particle = new T.Object3D()
+  constructor(scene: T.Scene, sources: FloraSource[]) {
     const random = rng(809),
       shaftGeo = new T.BufferGeometry(),
       p: number[] = [],
@@ -55,32 +64,60 @@ export class Air {
       vertexShader:
         'varying vec2 u;varying vec3 w;void main(){u=uv;w=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader:
-        'uniform float time;varying vec2 u;varying vec3 w;void main(){float fade=sin(3.14159*u.y)*(.7+.3*sin(w.x*1.7+time*.41));gl_FragColor=vec4(.98,.77,.39,fade*.038);}',
+        'uniform float time;varying vec2 u;varying vec3 w;void main(){float fade=sin(3.14159*u.y)*(.7+.3*sin(w.x*1.7+time*.41));gl_FragColor=vec4(.98,.77,.39,fade*.027);}',
     })
     const shafts = new T.Mesh(shaftGeo, this.shafts)
     shafts.renderOrder = 1
     scene.add(shafts)
-    this.seed = new Float32Array(160 * 3)
+    this.seed = new Float32Array(112 * 3)
     for (let i = 0; i < this.seed.length; i++) this.seed[i] = random()
     this.pos = new Float32Array(this.seed.length)
+    this.pollenLight = new Float32Array(this.seed.length / 3)
     const geo = new T.BufferGeometry()
     geo.setAttribute(
       'position',
       new T.BufferAttribute(this.pos, 3).setUsage(T.DynamicDrawUsage),
     )
+    geo.setAttribute('sunlight', new T.BufferAttribute(this.pollenLight, 1).setUsage(T.DynamicDrawUsage))
     const mat = new T.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      blending: T.AdditiveBlending,
       vertexShader:
-        'void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(16./max(1.,-mv.z),1.,3.3);}',
+        `attribute float sunlight;varying float light;varying float fade;
+        void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;
+        gl_PointSize=clamp(12./max(1.,-mv.z),1.,3.);light=sunlight;fade=1.-smoothstep(6.,19.,-mv.z);}`,
       fragmentShader:
-        'void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(1.0,.91,.58,(1.-smoothstep(.10,.5,d))*.53);}',
+        `varying float light;varying float fade;
+        void main(){float d=length(gl_PointCoord-.5);float alpha=(1.-smoothstep(.12,.5,d))*fade*light;
+        gl_FragColor=vec4(mix(vec3(.35,.31,.19),vec3(.86,.68,.38),light),alpha*.58);}`,
     })
     this.pollen = new T.Points(geo, mat)
     this.pollen.frustumCulled = false
     this.pollen.renderOrder = 2
     scene.add(this.pollen)
+
+    const petal = new T.BufferGeometry()
+    petal.setAttribute('position', new T.Float32BufferAttribute([
+      0, -0.5, 0, -0.46, 0.08, 0.05, 0, 0.64, 0.17,
+      0, -0.5, 0, 0, 0.64, 0.17, 0.4, 0.13, -0.12,
+    ], 3))
+    petal.computeVertexNormals()
+    this.drifting = new T.InstancedMesh(petal, new T.MeshStandardMaterial({ roughness: 0.86, side: T.DoubleSide }), windborneLimit)
+    this.drifting.name = 'WindbornePetalsAndSeeds'
+    this.drifting.receiveShadow = true
+    this.drifting.frustumCulled = false
+    this.drifting.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    this.drifting.count = 0
+    scene.add(this.drifting)
+    const colors = ['#dc805a', '#dbb477', '#bb9470'].map(hex => new T.Color(hex))
+    const straw = new T.Color('#c6b67c')
+    this.flight = sources.flatMap(source => Array.from({ length: source.petal ? 2 : 1 }, () => ({
+      source,
+      phase: random() * 7,
+      period: 2.3 + random() * 3.4,
+      drift: 0.75 + random() * 0.64,
+      color: source.petal ? colors[Math.floor(random() * colors.length)] : straw,
+    })))
   }
   update(t: number, player: T.Vector3) {
     this.shafts.uniforms.time.value = t
@@ -94,7 +131,33 @@ export class Air {
         0.35 +
         this.seed[i + 1] * 3.5 +
         0.25 * Math.sin(t * 0.9 + i)
+      this.pollenLight[i / 3] = groundSun(this.pos[i], this.pos[i + 2])
     }
     this.pollen.geometry.attributes.position.needsUpdate = true
+    this.pollen.geometry.attributes.sunlight.needsUpdate = true
+
+    let count = 0
+    for (const flake of this.flight) {
+      const [anchorX, anchorY, anchorZ] = flake.source.position
+      const distance = Math.hypot(anchorX - player.x, anchorZ - player.z)
+      if (distance > 21 || count >= windborneLimit) continue
+      const age = ((t + flake.phase) % flake.period) / flake.period
+      const wobble = Math.sin(age * 14 + flake.phase)
+      const x = anchorX + age * flake.drift * 2.6 + age * wobble * 0.23
+      const z = anchorZ + age * flake.drift * 0.82 + age * Math.cos(t * 1.8 + flake.phase) * 0.33
+      const y = anchorY + Math.sin(Math.PI * age) * flake.drift * 0.53 - age * age * 0.4
+      const fade = Math.sin(Math.PI * age) * clamp((21 - distance) / 6, 0, 1)
+      const size = (flake.source.petal ? 0.062 : 0.042) * fade
+      this.particle.position.set(x, Math.max(height(x, z) + 0.025, y), z)
+      this.particle.rotation.set(age * 6.8 + wobble * 0.33, flake.phase + age * 9, wobble * 1.2)
+      this.particle.scale.set(size * (flake.source.petal ? 1 : 0.41), size, size)
+      this.particle.updateMatrix()
+      this.drifting.setMatrixAt(count, this.particle.matrix)
+      this.drifting.setColorAt(count, flake.color)
+      count++
+    }
+    this.drifting.count = count
+    this.drifting.instanceMatrix.needsUpdate = true
+    if (this.drifting.instanceColor) this.drifting.instanceColor.needsUpdate = true
   }
 }

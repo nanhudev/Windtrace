@@ -4,13 +4,16 @@ import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
 import { height } from './terrain'
 type P = [number, number, number]
+type UV = [number, number]
 type Batch = { p: number[]; uv: number[]; col: number[] }
 export function surface(kind: string, roughness: number, metalness = 0) {
   const load = (s: string) => {
       const t = new T.TextureLoader().load(
         import.meta.env.BASE_URL + 'assets/' + kind + '-' + s + '.png',
       )
-      t.wrapS = t.wrapT = T.RepeatWrapping
+      t.wrapS = t.wrapT = kind === 'meadow-blade' || kind === 'meadow-petal'
+        ? T.ClampToEdgeWrapping
+        : T.RepeatWrapping
       t.anisotropy = 4
       return t
     },
@@ -44,10 +47,14 @@ export class Sculpt {
     public scene: T.Scene,
     public physics: Physics,
   ) {
+    const bark = surface('meadow-bark', 0.99)
+    bark.normalScale.set(0.76, 0.76)
+    const leaves = surface('meadow-leaf', 0.97)
+    leaves.normalScale.set(0.32, 0.32)
     this.mats = {
       stone: surface('stone', 0.92),
-      bark: surface('bark', 0.96),
-      leaves: surface('grass', 0.93),
+      bark,
+      leaves,
       distant: new T.MeshLambertMaterial({
         vertexColors: true,
         side: T.DoubleSide,
@@ -55,21 +62,26 @@ export class Sculpt {
       metal: surface('iron', 0.51, 0.55),
     }
   }
-  tri(k: string, a: P, b: P, c: P, hex: string | T.Color, shade = 1) {
+  tri(k: string, a: P, b: P, c: P, hex: string | T.Color, shade = 1, uv?: [UV, UV, UV]) {
     let q = this.b.get(k)
     if (!q) {
       q = { p: [], uv: [], col: [] }
       this.b.set(k, q)
     }
     const color = typeof hex === 'string' ? new T.Color(hex) : hex
-    A.fromArray(a)
-    B.fromArray(b)
-    C.fromArray(c)
-    N.subVectors(B, A).cross(C.sub(A)).normalize()
-    for (const v of [a, b, c]) {
+    if (!uv) {
+      A.fromArray(a)
+      B.fromArray(b)
+      C.fromArray(c)
+      N.subVectors(B, A).cross(C.sub(A)).normalize()
+    }
+    const points = [a, b, c]
+    for (let i = 0; i < points.length; i++) {
+      const v = points[i]
       q.p.push(...v)
       q.col.push(color.r * shade, color.g * shade, color.b * shade)
-      if (Math.abs(N.y) > 0.65) q.uv.push(v[0] * 0.48, v[2] * 0.48)
+      if (uv) q.uv.push(...uv[i])
+      else if (Math.abs(N.y) > 0.65) q.uv.push(v[0] * 0.48, v[2] * 0.48)
       else
         q.uv.push(
           (Math.abs(N.x) > Math.abs(N.z) ? v[2] : v[0]) * 0.62,
@@ -77,9 +89,9 @@ export class Sculpt {
         )
     }
   }
-  quad(k: string, a: P, b: P, c: P, d: P, col: string | T.Color, v = 1) {
-    this.tri(k, a, b, c, col, v)
-    this.tri(k, a, c, d, col, v)
+  quad(k: string, a: P, b: P, c: P, d: P, col: string | T.Color, v = 1, uv?: [UV, UV, UV, UV]) {
+    this.tri(k, a, b, c, col, v, uv && [uv[0], uv[1], uv[2]])
+    this.tri(k, a, c, d, col, v, uv && [uv[0], uv[2], uv[3]])
   }
   flush() {
     for (const [k, b] of this.b) {
@@ -100,6 +112,8 @@ export class Sculpt {
   // Variable-radius, crooked polygonal branches. The ring orientation tracks the local branch tangent.
   branch(points: P[], radii: number[], col: string, mat = 'bark', n = 7) {
     let last: P[] = []
+    let distance = 0
+    const repeats = Math.max(1, Math.round(radii[0] * 3.7))
     const rand = this.rand
     for (let j = 0; j < points.length; j++) {
       const p = points[j],
@@ -126,8 +140,15 @@ export class Sculpt {
           p[2] + r * (u.z * Math.cos(a) + v.z * Math.sin(a)),
         ])
       }
-      if (j)
-        for (let i = 0; i < n; i++)
+      if (j) {
+        const previousV = distance * 0.57
+        A.fromArray(p)
+        B.fromArray(points[j - 1])
+        distance += A.distanceTo(B)
+        const v = distance * 0.57
+        for (let i = 0; i < n; i++) {
+          const u = i * repeats / n
+          const nextU = (i + 1) * repeats / n
           this.quad(
             mat,
             last[i],
@@ -136,7 +157,10 @@ export class Sculpt {
             ring[i],
             col,
             0.83 + rand() * 0.2,
+            mat === 'bark' ? [[u, previousV], [nextU, previousV], [nextU, v], [u, v]] : undefined,
           )
+        }
+      }
       last = ring
     }
     for (let i = 1; i < n - 1; i++)
@@ -297,7 +321,7 @@ export class Sculpt {
         y + s * b,
         z + s * c,
       ],
-      wood = ancient ? '#675d46' : '#615842',
+      wood = ancient ? '#79664a' : '#735f46',
       rr = this.rand
     this.branch(
       [
