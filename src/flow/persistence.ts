@@ -1,5 +1,7 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, closestCamp, fixedPosts, totalFoes } from '../game/field'
+import { bossId, camps, fixedPosts, totalFoes } from '../game/field'
+import { meadowSpawn } from '../world/terrain'
+import { meadowArea } from '../game/inscriptions'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
 
@@ -29,7 +31,7 @@ export type JourneySave = {
 export function summarizeJourney(save: JourneySave | null) {
   if (!save) return null
   return { kills: save.defeated.length, total: totalFoes,
-    region: camps[closestCamp(...save.position)].name, completed: save.completed }
+    region: meadowArea(...save.position), completed: save.completed }
 }
 
 export type JourneyResult = {
@@ -50,13 +52,13 @@ function whole(value: unknown, high = Number.MAX_SAFE_INTEGER): value is number 
   return numberIn(value, 0, high) && Number.isInteger(value)
 }
 
-export function decodeJourney(value: unknown, legacy = false): JourneySave | null {
+export function decodeJourney(value: unknown, legacy = false, limit = TUNE.map.extent - 1): JourneySave | null {
   const s = record(value)
   const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, parries, counters, tutorialReleased, foes } = s
   if (
     !whole(seed, 0xffffffff) ||
     !Array.isArray(position) || position.length !== 2 ||
-    !numberIn(position[0], -89, 89) || !numberIn(position[1], -89, 89) ||
+    !numberIn(position[0], -limit, limit) || !numberIn(position[1], -limit, limit) ||
     !numberIn(yaw, -Math.PI, Math.PI) || !numberIn(pitch, -1.22, 1.22) ||
     (!legacy && !numberIn(facing, -Math.PI, Math.PI)) ||
     typeof firstPerson !== 'boolean' || !whole(hp, TUNE.health) || hp === 0 ||
@@ -87,6 +89,22 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
 
   }
+}
+
+// Version one stored world metres in the compact meadow. Keep the local
+// offset from its nearest recognisable landmark, including the old trailhead.
+function relocateFirstMeadow(save: JourneySave): JourneySave {
+  const oldAnchors = [[0, 5], [0, -13], [-15, -14], [16, -12], [4.5, -27], [-27, -26], [26, -42]]
+  const [x, z] = save.position
+  let index = 0, distance = Infinity
+  oldAnchors.forEach(([ax, az], i) => {
+    const d = Math.hypot(x - ax, z - az)
+    if (d < distance) { distance = d; index = i }
+  })
+  const [ax, az] = oldAnchors[index]
+  const [bx, bz] = index ? camps[index - 1].center : [meadowSpawn.x, meadowSpawn.z]
+  const scale = Math.min(1, 8 / Math.max(distance, 1))
+  return { ...save, position: [bx + (x - ax) * scale, bz + (z - az) * scale] }
 }
 
 function decodeResult(value: unknown): JourneyResult | null {
@@ -127,8 +145,10 @@ export class JourneyStore {
     this.raw = current.raw
     this.legacy = current.legacy
     const data = parse(current.raw)
-    this.checkpoint = data.version === 1 ? decodeJourney(data.checkpoint, current.legacy) : null
-    this.result = data.version === 1 ? decodeResult(data.result) : null
+    const known = data.version === 1 || data.version === 2
+    const save = known ? decodeJourney(data.checkpoint, current.legacy, data.version === 1 ? 89 : TUNE.map.extent - 1) : null
+    this.checkpoint = data.version === 1 && save ? relocateFirstMeadow(save) : save
+    this.result = known ? decodeResult(data.result) : null
     if (this.storage) this.status = 'saved'
   }
 
@@ -184,7 +204,7 @@ export class JourneyStore {
         return false
       }
     }
-    const encoded = JSON.stringify({ version: 1, checkpoint, result })
+    const encoded = JSON.stringify({ version: 2, checkpoint, result })
     const written = write(this.storage, saveKey, encoded)
     this.checkpoint = checkpoint
     this.result = result

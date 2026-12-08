@@ -6,12 +6,13 @@ import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
-import { track } from '../world/terrain'
+import { meadowSpawn, track } from '../world/terrain'
 import type { WorldMapModule } from '../maps/types'
 import { Sword, bladeClashPoint, swordContact } from './combat'
 import { ContactFeedback, impactProfiles, type ImpactKind } from './impact'
 import { camps, closestCamp, fixedPosts, totalFoes } from './field'
 import { DuelDefense, duelRules, SwordTrial, trialDistance } from './duel'
+import { meadowArea } from './inscriptions'
 import { TargetLock } from './target-lock'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
@@ -127,7 +128,7 @@ export class Run {
       : this.dodgeSlow > 0 ? duelRules.perfectDodgeRate : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
-    return this.map?.name ?? (this.practice ? '防反试炼' : camps[this.region].name)
+    return this.map?.name ?? (this.practice ? '防反试炼' : meadowArea(this.physics.pos.x, this.physics.pos.z))
   }
   get cameraTarget() {
     if (this.lock.target) return this.lock.target.pos
@@ -330,13 +331,13 @@ export class Run {
     this.deathTime = 0
     const spawn = this.map?.getSpawn()
     if (spawn) this.physics.reset(spawn.at[0], spawn.at[2], spawn.at[1])
-    else this.physics.reset(0, 5)
+    else this.physics.reset(meadowSpawn.x, meadowSpawn.z)
     if (saved) {
       const [x, z] = saved.position
-      for (let i = 0; i <= 24; i++) {
-        const radius = 0.24 * Math.sqrt(i)
-        const px = clamp(x + Math.cos(i * 2.39996) * radius, -88.7, 88.7)
-        const pz = clamp(z + Math.sin(i * 2.39996) * radius, -88.7, 88.7)
+      for (let i = 0; i <= 144; i++) {
+        const radius = 0.48 * Math.sqrt(i)
+        const px = clamp(x + Math.cos(i * 2.39996) * radius, 1 - TUNE.map.extent, TUNE.map.extent - 1)
+        const pz = clamp(z + Math.sin(i * 2.39996) * radius, 1 - TUNE.map.extent, TUNE.map.extent - 1)
         if (!this.physics.freeSpawn(px, pz)) continue
         this.physics.reset(px, pz)
         break
@@ -388,7 +389,7 @@ export class Run {
   }
   private rememberSafePosition() {
     const { pos, grounded } = this.physics
-    if (!grounded || Math.abs(pos.x) > 88.7 || Math.abs(pos.z) > 88.7 ||
+    if (!grounded || Math.max(Math.abs(pos.x), Math.abs(pos.z)) > TUNE.map.extent - 1 ||
         Math.abs(pos.y - this.physics.height(pos.x, pos.z)) > 0.16 ||
         !this.physics.freeSpawn(pos.x, pos.z) ||
         this.enemies.some((enemy) => enemy.hp > 0 && enemy.pos.distanceToSquared(pos) < (enemy.spec.r + 0.7) ** 2)) return
@@ -421,7 +422,7 @@ export class Run {
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
     const id = ++this.uid
-    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318)
+    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318, this.physics.height)
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)
@@ -442,11 +443,12 @@ export class Run {
       this.sword.counterLeft = 0
       this.director.clear()
     }
-    this.physics.reset(0, 5)
+    const [x, z] = camps[0].center
+    this.physics.reset(x, z)
     this.input.yaw = 0
     this.hero.carry.draw('manual')
     this.hero.carry.advance(TUNE.carry.alertDraw)
-    const e = this.spawn(this.trial.lesson.kind, 0, 5 - trialDistance)
+    const e = this.spawn(this.trial.lesson.kind, x, z - trialDistance)
     e.enterTrial(this.trial.tier)
     this.trialEnemy = e
 
@@ -474,7 +476,7 @@ export class Run {
     for (const e of this.enemies) {
       if (e.camp < 0 || e.state === 'dead') continue
       const c = camps[e.camp]
-      if (this.duelArena && e.camp !== bossCamp || Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 28) {
+      if (this.duelArena && e.camp !== bossCamp || Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > c.sight + 13) {
         if (e.alert) e.retreat()
         continue
       }

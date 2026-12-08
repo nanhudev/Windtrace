@@ -1,10 +1,13 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps, journeyOrder } from '../game/field'
+import { MeadowInscriptions } from '../game/inscriptions'
+import { northOverlook } from '../world/terrain'
 import type { Run } from '../game/run'
 import type { EnemyBars, Settings } from '../flow/settings'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
 
+const cliffWaypoint = { name: '风坛北崖', center: [northOverlook.x, northOverlook.z], sight: 6 } as const
 const clamp01 = (value: number) => clamp(value, 0, 1)
 const guardHints = {
   early: '格挡',
@@ -19,6 +22,7 @@ export class HUD {
   private lastTime = -1
   private lastZone = ''
   private nextZone = ''
+  private inscriptions = new MeadowInscriptions()
   private zoneWait = 0
   private zoneTime = 0
   private life: HTMLElement
@@ -103,6 +107,8 @@ export class HUD {
       this.lastRun = g.seed
       this.lastZone = this.nextZone = ''
       this.zoneWait = this.zoneTime = 0
+      this.inscriptions = new MeadowInscriptions()
+      this.zone.classList.toggle('inscribed', !g.map && !g.practice)
     }
     this.lastTime = g.elapsed
     this.root.style.setProperty('--reveal', clamp01((entry - .42) / .58).toFixed(3))
@@ -164,6 +170,16 @@ export class HUD {
   }
 
   private markZone(g: Run, dt: number, entry: number) {
+    if (!g.practice && !g.map) {
+      const { x, z } = g.physics.pos
+      const stone = this.inscriptions.update(x, z, g.completed, !this.locale.hidden && entry >= .92, dt)
+      this.zone.hidden = !stone
+      if (stone) {
+        if (this.zoneTitle.textContent !== stone.line) this.zoneTitle.textContent = stone.line
+        this.zone.style.opacity = this.inscriptions.opacity.toFixed(3)
+      }
+      return
+    }
     if (this.locale.hidden) this.zoneTime = 0
     if (entry < .92 || this.locale.hidden) {
       this.zone.hidden = true
@@ -190,16 +206,20 @@ export class HUD {
 
   private markWayfinding(g: Run, camera: PerspectiveCamera) {
     const pos = g.physics.pos
-    const next = journeyOrder.find(camp => g.enemies.some(e => e.camp === camp && e.hp > 0))
-    const destination = next === undefined ? undefined : camps[next].center
-    const label = next === undefined ? '' : camps[next].name
-    this.guidance.parentElement!.hidden = g.practice || !destination
-    if (g.practice || !destination) return
+    const guide = this.guidance.parentElement!
+    if (g.map || g.practice) { guide.hidden = true; return }
+    const atOverlook = g.completed && (pos.x - northOverlook.x) ** 2 + (pos.z - northOverlook.z) ** 2 <= cliffWaypoint.sight ** 2
+    if (atOverlook) { guide.hidden = true; return }
+    const next = journeyOrder.find(index => g.enemies.some(enemy => enemy.camp === index && enemy.hp > 0))
+    const target = g.completed && !this.inscriptions.reachedOverlook ? cliffWaypoint : next === undefined ? undefined : camps[next]
+    guide.hidden = !target
+    if (!target) return
 
-    const dx = destination[0] - pos.x, dz = destination[1] - pos.z
+    const dx = target.center[0] - pos.x, dz = target.center[1] - pos.z
+    const label = target.name
     const distance = Math.round(Math.hypot(dx, dz))
     const range = distance + ' m'
-    const caption = next === g.region ? range : label + ' · ' + range
+    const caption = g.area === label && distance < target.sight ? range : label + ' · ' + range
     if (this.guidance.textContent !== caption) this.guidance.textContent = caption
     const description = '前往' + label + '，' + distance + ' 米'
     if (this.guidance.getAttribute('aria-label') !== description) this.guidance.setAttribute('aria-label', description)

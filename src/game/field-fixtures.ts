@@ -3,7 +3,7 @@ import type { Run } from './run'
 import { IAI_STAGE, TUNE } from '../core/config'
 import { sheathPhases } from '../actors/scabbard'
 import { report } from '../core/capture'
-import { height } from '../world/terrain'
+import { height, meadowSpawn } from '../world/terrain'
 import { camps, totalFoes } from './field'
 
 export async function fieldChecks(g: Run) {
@@ -27,16 +27,20 @@ export async function fieldChecks(g: Run) {
     window.dispatchEvent(new PointerEvent('pointerup', { button }))
   }
   const start = () => g.start(20208)
+  const inFront = (distance: number) => {
+    const { x, z } = g.physics.pos
+    return new Vector3(x, height(x, z - distance), z - distance)
+  }
   start()
   const initial = g.enemies.map((e) => [e.id, e.kind, e.home.x, e.home.z])
   tick(240)
   expect(
-    '古道斥候距出生点 16–20 米，开局两秒安全',
+    '归风口到首营保留一段安全下坡，开局两秒安全',
     g.enemies.length === totalFoes &&
       !g.fighting && g.hp === TUNE.health &&
       g.enemies.filter(e => e.camp === 0).every(e => {
-        const distance = Math.hypot(e.home.x, e.home.z - 5)
-        return distance >= 16 && distance <= 20
+        const distance = Math.hypot(e.home.x - meadowSpawn.x, e.home.z - meadowSpawn.z)
+        return distance >= camps[0].sight + 25 && distance <= 65
       }) &&
       g.enemies.every((e) => g.physics.enemySpawn(e.home.x, e.home.z, e.spec.r)),
     initial,
@@ -79,7 +83,7 @@ export async function fieldChecks(g: Run) {
     },
   )
   start()
-  g.physics.reset(0, 31)
+  g.physics.reset(meadowSpawn.x, meadowSpawn.z)
   tick(3)
   const mouth = g.hero.nodes.Mouth,
     weapon = g.hero.nodes.Weapon,
@@ -195,7 +199,7 @@ export async function fieldChecks(g: Run) {
     cancels,
   )
   start()
-  g.physics.reset(0, 31)
+  g.physics.reset(meadowSpawn.x, meadowSpawn.z)
   key('KeyR')
   tick(Math.ceil(TUNE.carry.alertDraw / TUNE.step) + 1)
   const untilSheath = Math.ceil((TUNE.carry.idle - g.hero.carry.quiet) / TUNE.step - 1e-7)
@@ -210,7 +214,7 @@ export async function fieldChecks(g: Run) {
   })
   start()
   const enemy = g.enemies[0]
-  enemy.pos.set(0, height(0, 3.34), 3.34)
+  enemy.pos.copy(inFront(1.66))
   enemy.face = 0
   enemy.camp = -1
   enemy.wake()
@@ -269,7 +273,7 @@ export async function fieldChecks(g: Run) {
   )
   g.physics.reset(63, 49)
   tick(330)
-  g.physics.reset(-3.5, -7.6)
+  g.physics.reset(...camps[0].center)
   tick(12)
   expect(
     '重访驻点不刷新已击败的敌人',
@@ -284,7 +288,7 @@ export async function fieldChecks(g: Run) {
     const foe = g.enemies.find((e) => e.kind === kind)!
     foe.camp = -1
     foe.wake()
-    foe.pos.set(0, height(0, 3.48), 3.48)
+    foe.pos.copy(inFront(1.52))
     foe.previous.copy(foe.pos)
     foe.face = 0
     foe.hp = 1
@@ -321,7 +325,9 @@ export async function fieldChecks(g: Run) {
   g.hero.carry.draw('manual')
   g.hero.carry.advance(1)
   const ordinary = g.enemies[0]
-  ordinary.pos.set(0, height(0, 3.42), 3.42)
+  ordinary.wake()
+  ordinary.pos.copy(inFront(1.58))
+  ordinary.previous.copy(ordinary.pos)
   ordinary.hp = 1
   ordinary.camp = -1
   ordinary.enter('broken', 10)
@@ -341,7 +347,9 @@ export async function fieldChecks(g: Run) {
     g.hero.carry.draw('manual')
     g.hero.carry.advance(1)
     const foe = g.enemies[0]
-    foe.pos.set(0, height(0, 3.42), 3.42)
+    foe.wake()
+    foe.pos.copy(inFront(1.58))
+    foe.previous.copy(foe.pos)
     foe.hp = stage === 1 ? 24 : 51
     foe.camp = -1
     foe.enter('broken', 10)
@@ -360,9 +368,17 @@ export async function fieldChecks(g: Run) {
   )
   start()
   const boss = g.enemies.find((e) => e.kind === 'duelist')!
-  g.physics.reset(boss.home.x, boss.home.z + 1.52)
-  boss.hp = 1
-  boss.enter('broken', 12)
+  g.physics.reset(boss.home.x, boss.home.z + 6)
+  tick(210)
+  expect('守坛剑士离开驻点时仍在北端风坛内',
+    boss.alert && boss.pos.distanceTo(boss.home) < camps[5].sight && boss.pos.z < -100,
+    { home: boss.home.toArray(), at: boss.pos.toArray() })
+  start()
+  const altarGuard = g.enemies.find(e => e.kind === 'duelist')!
+  g.physics.reset(altarGuard.home.x, altarGuard.home.z + 1.52)
+  altarGuard.wake()
+  altarGuard.hp = 1
+  altarGuard.enter('broken', 12)
   tap(0)
   tick(350)
   expect(
@@ -405,4 +421,5 @@ export async function fieldChecks(g: Run) {
     total: cases.length,
     cases,
   })
+  return cases
 }

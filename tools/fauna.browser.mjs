@@ -68,6 +68,8 @@ try {
   assert.ok(posts.every(e=>e.valid),JSON.stringify(posts))
   const results=await page.evaluate(async ()=>{
     const {game:g,T,step,fauna}=window.faunaAudit
+    const {meadowHabitats} = await import('/src/game/field.ts')
+    const [roostX,roostZ] = meadowHabitats.flocks[0]
     const {decodeJourney}=await import('/src/flow/persistence.ts')
     const old=g.checkpoint()
     old.foes.push(0, 19)
@@ -85,7 +87,7 @@ try {
     fauna.update(1/60,new T.Vector3(60,0,60),false)
     flock.getMatrixAt(0,basis)
     const ground=a.setFromMatrixPosition(basis).y
-    for(let i=0;i<65;i++)fauna.update(1/60,new T.Vector3(-3,0,-3),true)
+    for(let i=0;i<65;i++)fauna.update(1/60,new T.Vector3(roostX,g.physics.height(roostX,roostZ),roostZ),true)
     flock.getMatrixAt(0,basis)
     const lift=a.setFromMatrixPosition(basis).y-ground
 
@@ -124,7 +126,10 @@ try {
   assert.ok(results.lift>1 && results.fauna,JSON.stringify(results))
   assert.ok(results.interrupt.interrupted && results.interrupt.flash>=.07 && results.interrupt.moved>.12,JSON.stringify(results))
   assert.deepEqual(results.arrow,{input:true,reflected:true,damage:27,hp:100})
-  const ecology=await page.evaluate(()=>{
+  const ecology=await page.evaluate(async ()=>{
+    const {meadowHabitats} = await import('/src/game/field.ts')
+    const [roostX,roostZ] = meadowHabitats.flocks[0]
+    const [bloomX,bloomZ] = meadowHabitats.blooms[0]
     const {game:g,fauna,T,step,film}=window.faunaAudit
     const press=code=>{
       for(const type of ['keydown','keyup'])
@@ -143,8 +148,8 @@ try {
       g.enemies.length=0
     }
     fresh()
-    g.physics.reset(-3.1,-1)
-    const foe=g.spawn('roamer',-3.1,-2.7)
+    g.physics.reset(roostX,roostZ+1.7)
+    const foe=g.spawn('roamer',roostX,roostZ)
     foe.pos.y=g.physics.height(foe.pos.x,foe.pos.z)
     foe.enter('broken',20)
     g.input.setControls('drag','both')
@@ -164,7 +169,7 @@ try {
     }
     fresh()
     g.input.yaw=0
-    g.physics.reset(-2.45,-2.65)
+    g.physics.reset(bloomX,bloomZ+1.85)
     const wild=newWild()
     wild.update(1/60,g.physics.pos,true)
     document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}))
@@ -181,11 +186,11 @@ try {
     // Render only one set of wildlife to count actual main-pass submissions.
     const scene=new T.Scene()
     const stand=new fauna.constructor(scene)
-    const player=new T.Vector3(-4,0,-8)
+    const player=new T.Vector3(roostX,g.physics.height(roostX,roostZ),roostZ)
     stand.update(1/60,player,false)
     const camera=new T.PerspectiveCamera(50,1,.1,120)
-    camera.position.set(0,6,10)
-    camera.lookAt(0,0,-14)
+    camera.position.copy(player).add(new T.Vector3(0,6,12))
+    camera.lookAt(player)
     const renderer=film.renderer
     const before=renderer.info.autoReset
     renderer.info.reset()

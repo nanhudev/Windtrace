@@ -2,8 +2,9 @@ import { Vector3 } from 'three'
 import { turnCamera } from './replay-input'
 import { Run } from './run'
 import { IAI_STAGE, TUNE } from '../core/config'
-import { height } from '../world/terrain'
+import { height, roadCenter } from '../world/terrain'
 import { report } from '../core/capture'
+import { camps } from './field'
 import { Sound } from './audio'
 import { anticipation, attacks, impactSpacing } from './enemy-attacks'
 type Case = { name: string; pass: boolean; detail: unknown }
@@ -19,11 +20,13 @@ export async function mechanics(g: Run) {
     }
     g.enemies.splice(0)
   }
-  const begin = () => {
+  const begin = (x = 0, z = 5) => {
     g.start(12013)
     g.input.clear()
     g.input.firstPerson = false
     clean()
+    g.physics.reset(x, z)
+    g.hero.update(0, g.physics.pos, g.physics.facing, 0, true, 0)
     g.hero.carry.draw('alert')
     g.hero.carry.advance(1)
     const sentinel = g.spawn('roamer', 22, 35)
@@ -241,8 +244,10 @@ export async function mechanics(g: Run) {
     ['duelist', 1.72, 1],
     ['duelist', 1.72, 2],
   ] as const) {
-    begin()
-    const enemy = g.spawn(kind, 0, 5 - distance)
+    // Keep 4.68 horizontal metres inside the 4.8 m spatial reach.
+    const [x, z] = camps[0].center
+    begin(x, z)
+    const enemy = g.spawn(kind, x, z - distance)
     const move = attacks[kind][variant]
     enemy.wind(move)
     let cue = 0, parry = 0, stop = 0, apexHold = 0
@@ -350,7 +355,7 @@ export async function mechanics(g: Run) {
     nearDodges === 1 && g.hp === TUNE.health, { nearDodges, hp: g.hp, dodgedAt, events: g.events })
   const archGroup = (count: number) => {
     begin()
-    const x0 = 4.5, z0 = -22.25
+    const [x0, z0] = camps[3].center
     g.physics.reset(x0, z0)
     return [[0, -1.55], [1.6, 0], [-1.55, 0], [0, 1.55]].slice(0, count).map(([x, z], index) => {
       const enemy = g.spawn('roamer', x0 + x, z0 + z)
@@ -417,10 +422,11 @@ export async function mechanics(g: Run) {
     Math.abs(aimChanges[0] - TUNE.combat.assistTurn * TUNE.step) < 0.0001 && Math.abs(aimChanges[1]) < 0.0001,
     { aimChanges },
   )
-  const cameraStart = new Vector3(-11, height(-11, -12) + 1.2, -8),
+  const columnZ = -44, columnX = roadCenter(columnZ) - 7.13
+  const cameraStart = new Vector3(columnX, height(columnX, columnZ) + 1.2, columnZ + 4.4),
     dir = new Vector3(0, 0, -1)
   const distance = g.physics.cameraDistance(cameraStart, dir, 8)
-  record('镜头球体在古树树干前收回', distance > 1.4 && distance < 4.5, {
+  record('镜头球体在南拱左柱前收回', distance > 1.4 && distance < 4.5, {
     sweptDistance: distance,
     requested: 8,
   })

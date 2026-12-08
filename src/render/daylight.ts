@@ -9,6 +9,9 @@ export const foregroundFade = {
   strength: { value: 0 },
 }
 const crowns: { x: number; z: number; rx: number; rz: number }[] = []
+export function resetCanopies() {
+  crowns.length = 0
+}
 export function canopy(x: number, z: number, scale: number) {
   crowns.push({
     x: x - (4.1 * scale * sunOffset.x) / sunOffset.y,
@@ -66,7 +69,7 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
 const skyGradient = `
 vec3 meadowSkyBase(vec3 direction, vec3 sun) {
   float altitude = pow(max(0., direction.y), .52);
-  vec3 sky = mix(vec3(.54,.70,.81), vec3(.079,.253,.485), altitude);
+  vec3 sky = mix(vec3(.56,.746,.85), vec3(.07,.275,.52), altitude);
   float facing = pow(max(0.,dot(direction,sun)), 22.);
   return sky + vec3(.23,.116,.047) * facing;
 }
@@ -201,7 +204,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       accent +
         conceal + `
       float distanceToEye = distance(cameraPosition,fieldPos);
-      float rayLength = max(0., distanceToEye - 43.) * smoothstep(43.,76.,distanceToEye);
+      float rayLength = max(0., distanceToEye - 48.) * smoothstep(48.,95.,distanceToEye);
       float eyeH = max(0.,cameraPosition.y - .8);
       float farH = max(0.,fieldPos.y - .8);
       float vertical = (farH-eyeH)*.11;
@@ -210,14 +213,14 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         : exp(-eyeH*.11);
       float basin = exp(-farH*.11) * smoothstep(36.,106.,rayLength);
       float lowAir = clamp(valley*.54 + basin*.55, 0., 1.);
-      float fogAmount = 1. - exp(-rayLength*(.0015 + .0037*lowAir));
+      float fogAmount = 1. - exp(-rayLength*(.00112 + .0027*lowAir));
       vec3 air = mix(vec3(.275,.458,.656), vec3(.55,.695,.80), lowAir);
       outgoingLight = mix(outgoingLight,air,fogAmount);
       ${style === 'terrain' ? `
         vec3 sight=normalize(fieldPos-cameraPosition);
         vec3 horizon=meadowSkyBase(sight,sunAxis);
-        float rimMist=smoothstep(121.,179.,length(fieldPos.xz))*
-          smoothstep(130.,255.,rayLength)*(1.-step(.5,terrainShape.z));
+        float rimMist=smoothstep(174.,260.,max(abs(fieldPos.x),abs(fieldPos.z)))*
+          smoothstep(178.,327.,rayLength)*(1.-step(.5,terrainShape.z));
         outgoingLight=mix(outgoingLight,horizon,rimMist);
       ` : ''}
       #include <opaque_fragment>`,

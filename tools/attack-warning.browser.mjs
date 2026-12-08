@@ -159,7 +159,7 @@ try {
   await page.waitForFunction(() => window.steelCheck.game?.practice)
   const initial = await page.evaluate(() => {
     const { game, step } = window.steelCheck
-    const distance = game.trialEnemy.pos.distanceTo(game.physics.pos)
+    const distance = Math.hypot(game.trialEnemy.pos.x - game.physics.pos.x, game.trialEnemy.pos.z - game.physics.pos.z)
     const carry = game.hero.carry.state
     step(1.16)
     return { distance, carry, hit: game.taken, windup: game.events.some(e => e.name === 'cue') }
@@ -225,14 +225,21 @@ try {
   await page.getByRole('button', { name: '回到标题' }).click()
   await page.getByRole('button', { name: '踏入草原' }).click()
   await page.waitForFunction(() => window.steelCheck.game?.mode === 'play' && !window.steelCheck.game.practice)
-  const field = await page.evaluate(() => {
+  const field = await page.evaluate(async () => {
     const { game, step } = window.steelCheck
-    const first = game.enemies[0]
-    const distance = first.pos.distanceTo(game.physics.pos)
+    const { camps, fixedPosts } = await import('/src/game/field.ts')
+    const { meadowSpawn } = await import('/src/world/terrain.ts')
+    const first = game.enemies[0], player = game.physics.pos
+    const [kind, x, z] = fixedPosts[first.id - 1].post
+    const distance = Math.hypot(first.pos.x - player.x, first.pos.z - player.z)
+    const spawnError = Math.hypot(player.x - meadowSpawn.x, player.z - meadowSpawn.z)
+    const postError = Math.hypot(first.pos.x - x, first.pos.z - z)
+    const patrol = first.kind === kind && first.camp === fixedPosts[first.id - 1].camp
     step(2)
-    return { distance, count: game.fieldCount, taken: game.taken, alert: first.alert }
+    return { distance, spawnError, postError, patrol, sight: camps[first.camp].sight,
+      count: game.fieldCount, taken: game.taken, alert: first.alert }
   })
-  assert.ok(field.distance >= 16 && field.distance <= 20, JSON.stringify(field))
+  assert.ok(field.spawnError < .02 && field.postError < 1 && field.patrol && field.distance > field.sight, JSON.stringify(field))
   assert.equal(field.count, 13)
   assert.equal(field.taken, 0)
   assert.equal(field.alert, false)
