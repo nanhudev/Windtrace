@@ -61,6 +61,19 @@ export class Run {
   get area() {
     return this.practice ? '防反试炼' : camps[this.region].name
   }
+  get cameraTarget() {
+    if (this.target?.alert && this.target.pos.distanceToSquared(this.physics.pos) < 9 ** 2)
+      return this.target.pos
+    let nearest: Enemy | null = null, distance = 9 ** 2
+    for (const e of this.enemies) {
+      const range = e.pos.distanceToSquared(this.physics.pos)
+      if (e.alert && range < distance) {
+        nearest = e
+        distance = range
+      }
+    }
+    return nearest?.pos ?? null
+  }
   hp: number = TUNE.health
   kills = 0
   parries = 0
@@ -206,6 +219,7 @@ export class Run {
     this.physics.reset(0, 5)
     this.input.yaw = 0
     this.input.pitch = TUNE.camera.pitch
+    this.input.firstPerson = false
     this.sound.init()
     if (practice) this.spawn('roamer', -0.45, 0.52)
     else
@@ -230,7 +244,7 @@ export class Run {
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)
-    if (camp >= 0) e.station(camp, patrol)
+    if (camp >= 0) e.station(camp, patrol, this.physics.pos)
     else e.rig.carry.draw('alert')
     return e
   }
@@ -480,6 +494,7 @@ export class Run {
       this.parries++
       this.stop = TUNE.combat.parryStop
       this.slow = TUNE.combat.slowDuration
+      this.film = Math.max(this.film, .92)
       this.pulse = 1
       this.guardFX = TUNE.combat.counterGrace
       mid.copy(contact)
@@ -707,7 +722,7 @@ export class Run {
     ) {
       this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move)
     }
-    if (s.active && !frozen && this.hero.exposed && windSlash) this.fireWindSlash()
+    if (windSlash && !frozen && this.hero.exposed && s.phase >= s.spec.open) this.fireWindSlash()
     if (s.active && !frozen && this.hero.exposed && !windSlash) {
       const sweep: Sweep = { a0: prevBase, b0: prevTip, a1: base, b1: tip }
       for (const e of this.enemies) {

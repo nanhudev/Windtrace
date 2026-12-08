@@ -3,11 +3,14 @@ import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
 
+type ShotIntent = { drawn: boolean; target: Vector3 | null }
+
 export class ChaseCamera {
   camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
   distance: number = TUNE.camera.distance
   fov: number = TUNE.camera.fov
   impact = 0
+  battle = 0
   private zoom = this.distance
   private compression = 0
   private yaw = 0
@@ -19,6 +22,8 @@ export class ChaseCamera {
   private follow = new Vector3()
   private lag = new Vector3()
   private boom = new Vector3()
+  private bank = 0
+  private framing = 0
   private ready = false
 
   get eyeView() {
@@ -32,6 +37,7 @@ export class ChaseCamera {
   reset() {
     this.ready = false
     this.impact = 0
+    this.battle = this.bank = this.framing = 0
     this.eyeRetreat = 0
   }
 
@@ -43,6 +49,7 @@ export class ChaseCamera {
     physics: Physics,
     cinema: number,
     hitDirection?: Vector3,
+    scene?: ShotIntent,
   ) {
     this.center.copy(position)
     this.center.y += 1.23
@@ -55,6 +62,10 @@ export class ChaseCamera {
     const eye = this.eyeBlend,
       chase = 1 - eye
     this.center.y += (TUNE.camera.firstPerson.eyeHeight - 1.23) * eye
+    this.battle = damp(this.battle, scene?.drawn ? 1 : 0, scene?.drawn ? 6.4 : 2.85, dt)
+    const close = this.battle * chase
+    this.center.y -= close * .14
+    const inputTurn = deltaAngle(this.yaw, input.yaw)
 
     if (starting) {
       this.follow.copy(this.center)
@@ -68,13 +79,18 @@ export class ChaseCamera {
       this.zoom = damp(this.zoom, this.distance, 12, dt)
 
       // Keep the rendered heading close to the input used by movement, even on flicks.
-      const turn = deltaAngle(this.yaw, input.yaw)
+      const turn = inputTurn
       this.yaw += turn - clamp(turn * Math.exp(-36 * dt), -0.13, 0.13)
       this.pitch =
         pitch - clamp((pitch - this.pitch) * Math.exp(-32 * dt), -0.09, 0.09)
     }
 
     this.impact *= Math.exp(-20 * dt)
+    this.bank = damp(this.bank, clamp(-inputTurn * .17, -.02094, .02094) *
+      clamp(speed / 7, 0, 1) * chase * (1 - close * .7), 9.2, dt)
+    const target = scene?.target
+    const aim = target ? deltaAngle(input.yaw, Math.atan2(position.x - target.x, position.z - target.z)) : 0
+    this.framing = damp(this.framing, Math.abs(aim) < 1.05 ? clamp(aim * .32, -.14, .14) * close : 0, 6.7, dt)
     this.lag.subVectors(this.follow, this.center)
     const vertical = clamp(this.lag.y, -0.31, 0.31)
     this.lag.y = 0
@@ -86,8 +102,8 @@ export class ChaseCamera {
       armPitch = this.pitch + TUNE.camera.framingTilt * chase,
       pitchCos = Math.cos(armPitch),
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
-      shoulder = 0.67 + cinema * TUNE.combat.cameraShoulder,
-      distance = this.zoom + 0.17 * sprint * chase - TUNE.combat.cameraPush * cinema
+      shoulder = 1.02 - close * .34 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
+      distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema
 
     // Move the eye backward a little when a nearby actor fills the lens.
     let retreat = 0
@@ -118,17 +134,21 @@ export class ChaseCamera {
       .add(this.lag)
     this.boom.x += yawSin * this.eyeRetreat * eye
     this.boom.z += yawCos * this.eyeRetreat * eye
-    if (hitDirection) this.boom.addScaledVector(hitDirection, this.impact * (0.046 - eye * 0.025))
+    if (hitDirection) this.boom.addScaledVector(hitDirection, this.impact * (.08 + cinema * .07) * (1 - .66 * eye))
+
+    this.boom.y -= cinema * chase * .067
 
     const targetFov = clamp(
-      this.fov + speed * (0.42 - eye * 0.24) +
-        sprint * (2.6 - 1.45 * eye) * (1 - cinema) - cinema * TUNE.combat.cameraFovPulse,
-      72,
+      this.fov + speed * (.43 - eye * .24) +
+        sprint * (2.88 - 1.45 * eye) * (1 - cinema) -
+        close * (4.1 + speed * .24) - cinema * TUNE.combat.cameraFovPulse,
+      65,
       90,
     )
     this.camera.fov = starting ? targetFov : damp(this.camera.fov, targetFov, 8, dt)
+    this.camera.near = .09 + .07 * eye
     this.camera.updateProjectionMatrix()
-    this.camera.rotation.set(-this.pitch, this.yaw, 0, 'YXZ')
+    this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025, this.yaw + this.framing, this.bank, 'YXZ')
 
     // The entire near plane needs clearance, including the corners in wide viewports.
     const halfHeight = Math.tan(this.camera.fov * Math.PI / 360),

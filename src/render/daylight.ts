@@ -4,6 +4,10 @@ import { clamp } from '../core/config'
 export const sunOffset = new T.Vector3(-36, 15.5, 19)
 export const sunDirection = sunOffset.clone().normalize()
 export const daylightTime = { value: 0 }
+export const foregroundFade = {
+  anchor: { value: new T.Vector3() },
+  strength: { value: 0 },
+}
 const crowns: { x: number; z: number; rx: number; rz: number }[] = []
 export function canopy(x: number, z: number, scale: number) {
   crowns.push({
@@ -19,13 +23,13 @@ const smooth = (lo: number, hi: number, value: number) => {
 }
 export function groundSun(x: number, z: number) {
   const t = daylightTime.value
-  const u = x * 0.063 + t * 0.067,
-    v = z * 0.083 + t * 0.033
+  const u = x * 0.063 - t * 0.072,
+    v = z * 0.083 - t * 0.041
   const field =
     Math.sin(u + 0.69 * Math.sin(v * 0.83)) +
     0.58 * Math.sin(v + 0.7 * u) +
     0.24 * Math.sin(2.29 * u - 0.73 * v)
-  let sun = 0.62 + 0.38 * smooth(-0.47, 0.68, field)
+  let sun = 0.47 + 0.53 * smooth(-0.58, 0.63, field)
   for (const crown of crowns) {
     const d = ((x - crown.x) / crown.rx) ** 2 + ((z - crown.z) / crown.rz) ** 2
     if (d < 1.4) sun *= 0.34 + 0.66 * smooth(0.45, 1.4, d)
@@ -51,7 +55,7 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
 )
 
-type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'stone'
+type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'stone'
 const injected = new WeakSet<T.Material>()
 export function daylight(mat: T.Material, style: Style = 'surface') {
   if (injected.has(mat)) return
@@ -62,6 +66,11 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
     previous(s, renderer)
     s.uniforms.skyClock = daylightTime
     s.uniforms.sunAxis = { value: sunDirection }
+    const takesVeil = style === 'stone' || style === 'scenery'
+    if (takesVeil) {
+      s.uniforms.fadeAnchor = foregroundFade.anchor
+      s.uniforms.fadeAmount = foregroundFade.strength
+    }
     s.vertexShader =
       'varying vec3 fieldPos;\n' +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
@@ -81,11 +90,12 @@ export function daylight(mat: T.Material, style: Style = 'surface') {
 uniform float skyClock;
 uniform vec3 sunAxis;
 float cloudLight(vec2 p) {
-  vec2 q=p*vec2(.063,.083)+skyClock*vec2(.067,.033);
+  vec2 q=p*vec2(.063,.083)-skyClock*vec2(.072,.041);
   float n=sin(q.x+.69*sin(q.y*.83))+.58*sin(q.y+.7*q.x)+.24*sin(2.29*q.x-.73*q.y);
-  return mix(.62,1.,smoothstep(-.47,.68,n));
+  return mix(.47,1.,smoothstep(-.58,.63,n));
 }
 ` +
+      (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       s.fragmentShader
     if (style === 'grass') {
@@ -118,6 +128,18 @@ float cloudLight(vec2 p) {
         'float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);\n' + directSun,
       )
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + steelReflection)
+    const conceal = takesVeil ? `
+      if (fadeAmount>.005) {
+        vec3 relay=fadeAnchor-cameraPosition;
+        vec3 ray=fieldPos-cameraPosition;
+        float along=dot(ray,relay)/max(.01,dot(relay,relay));
+        float distanceToRay=length(ray-relay*along);
+        float curtain=(1.-smoothstep(.31,.91,distanceToRay)) *
+            smoothstep(.04,.28,along)*(1.-smoothstep(.86,.995,along))*fadeAmount;
+        float threshold=fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)));
+        if(curtain>threshold) discard;
+      }
+    ` : ''
     const accent =
       style === 'grass'
         ? `
@@ -136,16 +158,21 @@ float cloudLight(vec2 p) {
     s.fragmentShader = s.fragmentShader.replace(
       '#include <opaque_fragment>',
       accent +
-        `
-      float rayLength=max(0.,distance(cameraPosition,fieldPos)-22.);
-      float meanHeight=max(0.,(fieldPos.y+cameraPosition.y)*.5);
-      float low=exp(-meanHeight*.13);
-      float fogAmount=1.-exp(-rayLength*(.0026+.0042*low));
-      vec3 air=mix(vec3(.19,.31,.385), vec3(.35,.378,.30), low);
-      outgoingLight=mix(outgoingLight,air,min(.83,fogAmount));
+        conceal + `
+      float rayLength=max(0.,distance(cameraPosition,fieldPos)-15.);
+      float eyeH=max(0.,cameraPosition.y-1.15);
+      float farH=max(0.,fieldPos.y-1.15);
+      float vertical=(farH-eyeH)*.22;
+      float valley=abs(vertical)>.01
+        ? (exp(-eyeH*.22)-exp(-farH*.22))/vertical
+        : exp(-eyeH*.22);
+      float heightMix=clamp(valley,0.,1.);
+      float fogAmount=1.-exp(-rayLength*(.00275+.0094*heightMix));
+      vec3 air=mix(vec3(.168,.287,.368),vec3(.267,.348,.338),heightMix);
+      outgoingLight=mix(outgoingLight,air,min(.88,fogAmount));
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'meadow-afternoon-4-' + style + cacheKey
+  mat.customProgramCacheKey = () => 'meadow-cinema-' + style + cacheKey
   mat.needsUpdate = true
 }

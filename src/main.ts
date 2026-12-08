@@ -3,9 +3,11 @@ import * as T from 'three'
 import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
 import { ChaseCamera } from './render/camera'
+import { EntryShot } from './render/entry-shot'
+import { foregroundFade } from './render/daylight'
 import { FirstPersonRig } from './render/first-person'
 import { EnemyVisibility } from './render/enemy-visibility'
-import { TUNE, clamp } from './core/config'
+import { TUNE, clamp, deltaAngle } from './core/config'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
 import { Sound } from './game/audio'
@@ -28,7 +30,8 @@ async function boot() {
     ui = new Interface(game, camera, film),
     hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
-    titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
+    entry = new EntryShot(),
+    titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -82,6 +85,7 @@ async function boot() {
     }
     let active: T.PerspectiveCamera
     if (game.mode === 'title') {
+      entry.cancel()
       visualTime += dt
       const t = visualTime
       game.hero.root.visible = true
@@ -95,18 +99,18 @@ async function boot() {
         0,
       )
       effects.shadow(0, heroTitle, height(0, 5), 1.31)
+      effects.update(0)
       titleCam.position.set(
-        1.48 + 0.14 * Math.sin(t * 0.12),
-        heroTitle.y + 1.48,
-        8.98 + 0.07 * Math.sin(t * 0.14),
+        1.59 + 0.14 * Math.sin(t * 0.12),
+        heroTitle.y + 1.45 + .035 * Math.sin(t * .3),
+        8.91 + 0.09 * Math.sin(t * 0.14),
       )
-      titleCam.lookAt(heroTitle.x, heroTitle.y + 1.19, heroTitle.z)
-      titleCam.rotateY(0.296)
-      titleCam.rotateX(0.035)
+      titleCam.lookAt(heroTitle.x - 1.24, heroTitle.y + 1.21, heroTitle.z + .1)
       active = titleCam
       position.copy(heroTitle)
       for (const e of game.enemies) e.rig.root.visible = false
     } else {
+      const entering = game.mode === 'play' && previousMode === 'title' && !qa
       if (game.mode === 'play' && previousMode !== 'play') {
         acc = 0
         if (
@@ -118,7 +122,8 @@ async function boot() {
           physics.previous.copy(physics.pos)
         }
       }
-      if (game.mode === 'play') {
+      if (game.mode !== 'play') entry.cancel()
+      if (game.mode === 'play' && !entry.active && !entering) {
         acc += fastReplay ? TUNE.step * 12 : dt
         let count = 0
         while (
@@ -132,14 +137,15 @@ async function boot() {
         }
       }
       const alpha = clamp(acc / TUNE.step, 0, 1)
-      position.lerpVectors(physics.previous, physics.pos, alpha)
+      const poseAlpha = game.mode === 'play' && game.stop <= 0 ? alpha : 1
+      position.lerpVectors(physics.previous, physics.pos, poseAlpha)
       game.hero.root.position.copy(position)
-      game.hero.poseHistory?.display(game.stop > 0 ? 1 : alpha)
+      game.hero.poseHistory?.display(poseAlpha)
       for (const e of game.enemies) {
         e.rig.root.visible = e.state !== 'dead'
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
-      game.fragments.render(game.mode === 'play' && game.stop <= 0 ? alpha : 1)
+      game.fragments.render(poseAlpha)
       const speed = Math.hypot(physics.vel.x, physics.vel.z)
       if (game.mode === 'play' && game.stop <= 0)
         visualTime += dt * game.worldRate
@@ -152,10 +158,18 @@ async function boot() {
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
         game.hitDirection,
+        { drawn: game.hero.carry.state !== 'sheathed', target: game.cameraTarget },
       )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
       active = camera.camera
+      if (entering) entry.start(titleCam, camera.camera)
+      if (entry.active) {
+        active = entry.move(Math.min(raw, .15), camera.camera, physics)
+        const heading = 1.17 + deltaAngle(1.17, physics.facing) *
+          (entry.progress ** 2 * (3 - 2 * entry.progress))
+        game.hero.update(dt, position, heading, 0, true, 0)
+      }
       if (game.debug) {
         const pts = [
           game.hero.prevBase,
@@ -198,19 +212,25 @@ async function boot() {
       game.dodgeTime > 0,
     )
     game.hero.traveler?.fabric.present()
+    active.updateMatrixWorld()
+    foregroundFade.anchor.value.copy(position)
+    foregroundFade.anchor.value.y += 1.17
+    foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
+      ? camera.battle * .9 : 0
     game.sound.cinema(game.mode === 'play' ? game.film : 0)
-    ui.update(dt, active)
-    game.hero.batch?.sync()
-    for (const enemy of game.enemies) enemy.rig.batch?.sync()
+    ui.update(dt, active, entry.progress)
+    game.hero.batch.sync()
+    for (const enemy of game.enemies) enemy.rig.batch.sync()
     try {
       if (game.mode !== 'title')
-        enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
+        enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, enemy => enemy.rig.batch.display)
       film.render(
         scene,
         active,
         nowT,
         game.mode === 'title' ? 0 : game.film,
         game.mode === 'play' ? game.pulse : 0,
+        effects.windSlash.mesh.visible,
       )
     } finally {
       enemyVisibility.restore()

@@ -1,303 +1,271 @@
 import * as T from 'three'
-import { rng, clamp } from '../core/config'
-import { height, track } from './terrain'
+import { clamp, rng } from '../core/config'
 import { daylight } from '../render/daylight'
 import { surface } from './scenery'
+import { height, track, type GroundContact } from './terrain'
 
 type P = [number, number, number]
 type UV = [number, number]
 export type FloraSource = { position: P; petal: boolean }
-type Plant = { position: P; color: T.Color; turn: number; width: number; tall: number }
-type Tile = { sphere: T.Sphere; matrices: Float32Array; colors: Float32Array }
-
-const TILE_SIZE = 12
-const MEADOW_RADIUS = 57
-
-class PlantBatch {
-  readonly mesh: T.InstancedMesh
-  private tiles: Tile[] = []
-  private lastVisible = ''
-
-  constructor(scene: T.Scene, geo: T.BufferGeometry, material: T.Material, plants: Plant[], name: string) {
-    const groups = new Map<string, Plant[]>()
-    for (const plant of plants) {
-      const [x, , z] = plant.position
-      const key = Math.floor(x / TILE_SIZE) + ',' + Math.floor(z / TILE_SIZE)
-      const tile = groups.get(key)
-      if (tile) tile.push(plant)
-      else groups.set(key, [plant])
-    }
-
-    const transform = new T.Object3D()
-    const point = new T.Vector3()
-    for (const group of groups.values()) {
-      const bounds = new T.Box3()
-      const matrices = new Float32Array(group.length * 16)
-      const colors = new Float32Array(group.length * 3)
-      group.forEach(({ position, color, turn, width, tall }, i) => {
-        transform.position.fromArray(position)
-        transform.rotation.y = turn
-        transform.scale.set(width, tall, width)
-        transform.updateMatrix()
-        transform.matrix.toArray(matrices, i * 16)
-        color.toArray(colors, i * 3)
-        bounds.expandByPoint(point.fromArray(position))
-      })
-      bounds.expandByScalar(1.2)
-      this.tiles.push({ sphere: bounds.getBoundingSphere(new T.Sphere()), matrices, colors })
-    }
-
-    this.mesh = new T.InstancedMesh(geo, material, plants.length)
-    this.mesh.name = name
-    this.mesh.frustumCulled = false
-    this.mesh.count = 0
-    this.mesh.receiveShadow = true
-    this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-    this.mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(plants.length * 3), 3)
-      .setUsage(T.DynamicDrawUsage)
-    scene.add(this.mesh)
-  }
-
-  update(frustum: T.Frustum, position: T.Vector3) {
-    const visible: number[] = []
-    this.tiles.forEach(({ sphere }, i) => {
-      const x = sphere.center.x - position.x
-      const z = sphere.center.z - position.z
-      const reach = MEADOW_RADIUS + sphere.radius
-      if (x * x + z * z < reach * reach && frustum.intersectsSphere(sphere)) visible.push(i)
-    })
-    const key = visible.join(',')
-    if (key === this.lastVisible) return
-    this.lastVisible = key
-    const transforms = this.mesh.instanceMatrix
-    const colors = this.mesh.instanceColor!
-    let count = 0
-    for (const i of visible) {
-      const tile = this.tiles[i]
-      transforms.array.set(tile.matrices, count * 16)
-      colors.array.set(tile.colors, count * 3)
-      count += tile.matrices.length / 16
-    }
-    this.mesh.count = count
-    if (!count) return
-    for (const attribute of [transforms, colors]) {
-      attribute.clearUpdateRanges()
-      attribute.addUpdateRange(0, count * attribute.itemSize)
-      attribute.needsUpdate = true
-    }
-  }
+type Instance = { x: number; z: number; size: number; width: number; color: T.Color }
+type Patch = {
+  mesh: T.InstancedMesh
+  x: number
+  z: number
+  reach: number
+  limit: number
+  matrix: Float32Array
+  pigment: Float32Array
 }
+const windAxis = new T.Vector2(0.91, 0.42).normalize()
 
-const triangleUV: [UV, UV, UV] = [[0, 0], [1, 0], [0.5, 1]]
-const stemTip: P = [0.11, 0.78, 0.025]
-const white = new T.Color(1, 1, 1)
-const rootTone = white.clone().multiplyScalar(0.63)
-const tipTone = new T.Color(1.16, 1.1, 0.77)
+class FoliageGeometry {
+  private positions: number[] = []
+  private colors: number[] = []
+  private bends: number[] = []
+  private uvs: number[] = []
 
-class PlantShape {
-  private position: number[] = []
-  private uv: number[] = []
-  private bend: number[] = []
-  private color: number[] = []
-
-  triangle(points: [P, P, P], tint: [T.Color, T.Color, T.Color], flex: [number, number, number], uv = triangleUV) {
-    points.forEach((p, i) => {
-      this.position.push(...p)
-      this.color.push(tint[i].r, tint[i].g, tint[i].b)
-      this.bend.push(flex[i])
-      this.uv.push(...uv[i])
-    })
+  triangle(positions: [P, P, P], uv: [UV, UV, UV], bend: [number, number, number], color: T.Color) {
+    for (let i = 0; i < 3; i++) {
+      const rootShade = 0.43 + 0.57 * Math.sqrt(bend[i])
+      this.positions.push(...positions[i])
+      this.uvs.push(...uv[i])
+      this.bends.push(bend[i])
+      this.colors.push(color.r * rootShade, color.g * rootShade, color.b * rootShade)
+    }
   }
 
-  geometry(lift: number) {
-    const geo = new T.BufferGeometry()
-    geo.setAttribute('position', new T.Float32BufferAttribute(this.position, 3))
-    geo.setAttribute('color', new T.Float32BufferAttribute(this.color, 3))
-    geo.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
-    geo.setAttribute('bend', new T.Float32BufferAttribute(this.bend, 1))
-    geo.computeVertexNormals()
-    const normals = geo.attributes.normal
-    const normal = new T.Vector3()
+  blade(base: P, angle: number, length: number, width: number, arc: number, segments: number, color: T.Color) {
+    const dx = Math.cos(angle), dz = Math.sin(angle)
+    const section = (t: number, side: number): P => {
+      const w = width * (1 - t) ** 0.76 * side
+      const reach = arc * t * t
+      return [base[0] + dx * reach - dz * w, base[1] + length * (t - t ** 3 * 0.085), base[2] + dz * reach + dx * w]
+    }
+    for (let j = 0; j < segments; j++) {
+      const a = j / segments, b = (j + 1) / segments
+      const x = section(a, -1), y = section(a, 1), z = section(b, -1), w = section(b, 1)
+      const tipA = Math.min(1, a + base[1]), tipB = Math.min(1, b + base[1])
+      this.triangle([x, y, z], [[0, a], [1, a], [0, b]], [tipA, tipA, tipB], color)
+      if (j < segments - 1) this.triangle([z, y, w], [[0, b], [1, a], [1, b]], [tipB, tipA, tipB], color)
+    }
+  }
+
+  finish() {
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
+    g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
+    g.setAttribute('uv', new T.Float32BufferAttribute(this.uvs, 2))
+    g.setAttribute('bend', new T.Float32BufferAttribute(this.bends, 1))
+    g.computeVertexNormals()
+    const normals = g.attributes.normal, n = new T.Vector3()
     for (let i = 0; i < normals.count; i++) {
-      normal.fromBufferAttribute(normals, i)
-      if (normal.y < 0) normal.negate()
-      normal.y += lift
-      normal.normalize()
-      normals.setXYZ(i, normal.x, normal.y, normal.z)
+      n.fromBufferAttribute(normals, i)
+      if (n.y < 0) n.negate()
+      n.y += 0.45
+      n.normalize()
+      normals.setXYZ(i, n.x, n.y, n.z)
     }
-    return geo
+    return g
   }
 }
 
-function blades() {
-  const shape = new PlantShape()
-  for (const [i, length] of [1, 0.76, 0.88, 0.64].entries()) {
-    const a = i * 2.4
-    const x = Math.cos(a)
-    const z = Math.sin(a)
-    const base: P = [x * 0.07 - z * 0.031, 0, z * 0.07 + x * 0.031]
-    const other: P = [x * 0.07 + z * 0.031, 0, z * 0.07 - x * 0.031]
-    const middle: P = [x * 0.127 + z * 0.01, length * 0.58, z * 0.127 - x * 0.01]
-    const end: P = [x * 0.22 + 0.035, length, z * 0.22]
-    shape.triangle([base, other, middle], [rootTone, rootTone, white], [0, 0, 0.62], [[.05, 0], [.95, 0], [.68, .58]])
-    shape.triangle([base, middle, end], [rootTone, white, tipTone], [0, .62, 1], [[.05, 0], [.68, .58], [.52, 1]])
+function tuft(tier: 'short' | 'wave' | 'plume') {
+  const brush = new FoliageGeometry()
+  const random = rng(tier === 'short' ? 2501 : tier === 'wave' ? 5507 : 7477)
+  const ivory = new T.Color('#fff9e6')
+  const straw = new T.Color('#ede5d0')
+  const count = tier === 'short' ? 4 : tier === 'wave' ? 6 : 4
+  for (let i = 0; i < count; i++) {
+    const angle = i * 2.39996 + random() * 0.8
+    const root: P = [Math.cos(angle) * random() * 0.27, 0, Math.sin(angle) * random() * 0.25]
+    brush.blade(root, angle, 0.55 + random() * 0.45, 0.024 + random() * 0.036,
+      0.12 + random() * 0.35, tier === 'short' ? 2 : 3, ivory)
   }
-  return shape.geometry(0.61)
+  if (tier === 'plume')
+    for (let j = 0; j < 3; j++) {
+      const x = j * 0.14 - 0.18, z = Math.cos(j * 2.2) * 0.10, h = 0.91 + j * 0.13
+      brush.blade([x,0,z], 0, h, 0.014, 0.14, 4, straw)
+      for (let k = 0; k < 5; k++) {
+        const y = h * 0.74 + k * 0.055
+        const b: P = [x + 0.14 + k * 0.018, y, z]
+        const w = 0.12 * (1 - k * 0.14)
+        brush.triangle([b, [b[0] - w * 0.5, y + 0.107, z - w * 0.58], [b[0] + w, y + 0.14, z + w * 0.43]], [[.5,0], [0,.8], [1,1]], [.89,1,1], ivory)
+        brush.triangle([b, [b[0] + w * 0.94, y + 0.13, z - w * 0.43], [b[0] - w * 0.3, y + 0.1, z + w * 0.61]], [[.5,0], [0,.8], [1,1]], [.89,1,1], straw)
+      }
+    }
+  return brush.finish()
 }
 
-function stems() {
-  const shape = new PlantShape()
-  const tip = stemTip
-  shape.triangle([[-0.016, 0, 0], [0.016, 0, 0], tip], [rootTone, rootTone, white], [0, 0, 0.92])
-  for (let i = 0; i < 4; i++) {
-    const v = i / 4
-    const x = tip[0] + v * 0.06
-    const y = tip[1] + v * 0.22
-    const side = i % 2 ? 1 : -1
-    shape.triangle(
-      [[x, y, tip[2]], [x + 0.088 * side, y + 0.14, tip[2] + 0.024], [x + 0.024, y + 0.064, tip[2] - 0.018]],
-      [white, tipTone, white], [0.86, 1, 0.94],
-    )
+function blooms() {
+  const brush = new FoliageGeometry()
+  const stem = new T.Color('#759268')
+  for (let j = 0; j < 2; j++) {
+    const x = j * 0.22 - 0.18, z = j * 0.21, h = 0.72 + 0.16 * j
+    const petals = new T.Color(j ? '#d15c3c' : '#edd89a')
+    brush.blade([x,0,z], .15, h, .018, .12, 4, stem)
+    const at: P = [x + .12, h * .94, z + .017]
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.256637 + j, dx = Math.cos(a) * .14, dz = Math.sin(a) * .14
+      const left: P = [at[0] + dx * .64 - dz * .64, at[1] + .027, at[2] + dz * .64 + dx * .64]
+      const right: P = [at[0] + dx * .64 + dz * .64, at[1] + .03, at[2] + dz * .64 - dx * .64]
+      const top: P = [at[0] + dx, at[1] + .054, at[2] + dz]
+      const weight = h * .93
+      brush.triangle([at,left,top], [[.5,.07],[.07,.62],[.5,.98]], [weight,weight,weight], petals)
+      brush.triangle([at,top,right], [[.5,.07],[.5,.98],[.93,.62]], [weight,weight,weight], petals)
+    }
   }
-  return shape.geometry(0.35)
+  return brush.finish()
 }
 
-function corollas() {
-  const shape = new PlantShape()
-  const petalPoint = (x: number, y: number, z: number): P =>
-    [stemTip[0] + x, stemTip[1] + y, stemTip[2] + z]
-  const edgeTint = new T.Color(1.08, 0.96, 0.88)
-  const shade = new T.Color(0.78, 0.71, 0.66)
-  for (let i = 0; i < 5; i++) {
-    const a = i * Math.PI * 0.4
-    const x = Math.cos(a) * 0.095
-    const z = Math.sin(a) * 0.095
-    const rim = petalPoint(x, 0.092, z)
-    const left = petalPoint(x * 0.64 - z * 0.53, 0.033, z * 0.64 + x * 0.53)
-    const right = petalPoint(x * 0.70 + z * 0.60, 0.051, z * 0.70 - x * 0.60)
-    shape.triangle([stemTip, left, rim], [shade, white, edgeTint], [.92, .92, .92], [[.5, .06], [.08, .61], [.5, .97]])
-    shape.triangle([stemTip, rim, right], [shade, edgeTint, white], [.92, .92, .92], [[.5, .06], [.5, .97], [.92, .67]])
+function noise(x: number, z: number) {
+  const ix = Math.floor(x), iz = Math.floor(z)
+  const hash = (a: number, b: number) => {
+    const f = Math.sin(a * 162.3 + b * 79.1) * 15843.11
+    return f - Math.floor(f)
   }
-  return shape.geometry(0.2)
+  let u = x - ix, v = z - iz
+  u *= u * (3 - 2*u)
+  v *= v * (3 - 2*v)
+  return T.MathUtils.lerp(T.MathUtils.lerp(hash(ix,iz), hash(ix+1,iz), u),
+    T.MathUtils.lerp(hash(ix,iz+1), hash(ix+1,iz+1), u), v)
 }
 
 export class Meadow {
-  private time = { value: 0 }
-  private player = { value: new T.Vector3() }
-  private speed = { value: 0 }
-  private windStep = { value: 0 }
-  private frustum = new T.Frustum()
-  private view = new T.Matrix4()
-  private batches: PlantBatch[]
   readonly sources: FloraSource[] = []
+  private readonly time = { value: 0 }
+  private readonly player = { value: new T.Vector3() }
+  private readonly speed = { value: 0 }
+  private readonly windStep = { value: 0 }
+  private readonly patches: Patch[] = []
+  private readonly lastEye = new T.Vector2(Infinity, Infinity)
+  private readonly heading = new T.Vector3()
+  private readonly lastHeading = new T.Vector3()
 
-  constructor(scene: T.Scene) {
+  constructor(scene: T.Scene, contacts: readonly GroundContact[]) {
     const random = rng(61209)
-    const greens = ['#72964e', '#7da75a', '#a5ac68', '#a6bc72', '#5d8d59', '#669960']
-      .map((hex) => new T.Color(hex))
-    const flowers = ['#e9dda8', '#fff0c3', '#d38f49', '#c85935']
-      .map((hex) => new T.Color(hex))
-    const wheat = new T.Color('#c6b77b')
-    const grass: Plant[] = []
-    const seed: Plant[] = []
-    const petal: Plant[] = []
-    const place = (list: Plant[], x: number, y: number, z: number, color: T.Color, width: number, tall: number) => {
-      const plant: Plant = { position: [x, y, z], color, turn: random() * 6.283, width, tall }
-      list.push(plant)
-      return plant
-    }
-    for (let i = 0; i < 28900; i++) {
-      const area = i < 18200 ? 76 : 176
-      const x = (random() - 0.5) * area
-      const z = (random() - 0.5) * area
-      const edge = clamp((track(x, z) - 1.12) / 1.63, 0, 1)
-      const patch = 0.81 + 0.16 * Math.sin(x * 0.44 + z * 0.29) * Math.cos(z * 0.58)
-      if (random() > (0.023 + edge * patch)) continue
-      const base = height(x, z)
-      const tall = (0.18 + random() * 0.29) * (0.42 + 0.58 * edge)
-      const color = greens[Math.floor(random() * greens.length)]
-      place(grass, x, base - 0.018, z, color, 0.69 + random() * 0.66, tall)
-    }
-    for (let i = 0; i < 198; i++) {
-      const centerX = (random() - 0.5) * 99
-      const centerZ = (random() - 0.5) * 98
-      const poppies = i % 4 === 0
-      const crop = poppies ? 10 : 20
-      for (let j = 0; j < crop; j++) {
-        const x = centerX + (random() - 0.5) * 4.35
-        const z = centerZ + (random() - 0.5) * 3.82
-        if (track(x, z) < 1.96) continue
-        const base = height(x, z) - 0.012
-        const tall = 0.29 + random() * 0.43
-        const radius = 0.57 + random() * 0.32
-        const color = poppies ? greens[2] : wheat
-        const stalk = place(seed, x, base, z, color, radius, tall)
-        const cs = Math.cos(stalk.turn)
-        const sn = Math.sin(stalk.turn)
-        const tip: P = [x + radius * (cs * stemTip[0] + sn * stemTip[2]),
-          base + tall * stemTip[1], z + radius * (cs * stemTip[2] - sn * stemTip[0])]
-        if (poppies || j % 9 === 0) {
-          const color = poppies ? flowers[3] : flowers[Math.floor(random() * 3)]
-          petal.push({ ...stalk, color })
+    const dark = new T.Color('#678256'), gold = new T.Color('#b8a665')
+    const reed = new T.Color('#cdb27a'), bloom = new T.Color('#fff8e7')
+    const styles = [
+      { key: 'Short', span: 45, gap: 0.77, limit: 23, geometry: tuft('short'), map: 'meadow-blade', flex: 0.36 },
+      { key: 'Wave', span: 60, gap: 1.05, limit: 61, geometry: tuft('wave'), map: 'meadow-blade', flex: 0.96 },
+      { key: 'Plume', span: 90, gap: 1.88, limit: 56, geometry: tuft('plume'), map: 'meadow-blade', flex: 1.34 },
+      { key: 'Bloom', span: 90, gap: 1.18, limit: 43, geometry: blooms(), map: 'meadow-petal', flex: 0.82 },
+    ]
+    for (const [tier, style] of styles.entries()) {
+      const tiles = new Map<string, Instance[]>()
+      const material = this.material(style.map, style.limit, style.flex)
+      for (let gz = -86; gz < 86; gz += style.gap)
+        for (let gx = -86; gx < 86; gx += style.gap) {
+          const x = gx + (random() - 0.5) * style.gap, z = gz + (random() - 0.5) * style.gap
+          const road = track(x,z)
+          const patch = noise(x*.093,z*.093) * .73 + noise(x*.28-8,z*.28+11) * .27
+          const band = noise(x*.14+9,z*.11+29)
+          const verge = clamp((road + (band-.5)*1.2 - 1.1) / 1.85,0,1)
+          const threshold = [.88, .51 + patch * .48, Math.max(0,band-.46)*.69, Math.max(0,.43-Math.abs(band-.53)*1.24)*.44][tier]
+          if (random() > threshold * verge) continue
+          if (tier > 0 && contacts.some(c => (c.x-x)**2+(c.z-z)**2 < (c.radius*.49)**2)) continue
+          const warmth = clamp((patch-.27)*1.25+Math.max(0,height(x,z)-2)*.047,0,1)
+          const color = tier === 3 ? bloom : dark.clone().lerp(tier === 2 ? reed : gold, warmth)
+          const size = ([.20,.65,1.23,.57][tier] + random() * [.16,.54,.64,.35][tier]) * (0.46 + .54 * verge)
+          const width = .64 + random() * .65
+          const i = Math.floor((x+90)/style.span), j = Math.floor((z+90)/style.span)
+          const key = i + ',' + j
+          if (!tiles.has(key)) tiles.set(key, [])
+          tiles.get(key)!.push({ x, z, size, width, color })
+          if (tier > 1 && random() < .14)
+            this.sources.push({ position: [x, height(x,z) + size*.83,z], petal: tier === 3 })
         }
-        if (j < 1 && i % 2 === 0) this.sources.push({ position: tip, petal: poppies })
+      const object = new T.Object3D()
+      for (const [tile, plants] of tiles) {
+        const mesh = new T.InstancedMesh(style.geometry, material, plants.length)
+        mesh.name = 'Meadow' + style.key
+        mesh.receiveShadow = true
+        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        plants.forEach(({x,z,size,width,color}, i) => {
+          object.position.set(x, height(x,z) - .025, z)
+          object.rotation.y = (x * 2.399 + z * 1.69) % (Math.PI * 2)
+          object.scale.set(width, size, width)
+          object.updateMatrix()
+          mesh.setMatrixAt(i, object.matrix)
+          mesh.setColorAt(i, color)
+        })
+        mesh.computeBoundingSphere()
+        mesh.boundingSphere!.radius += 1.4
+        mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
+        const matrix = (mesh.instanceMatrix.array as Float32Array).slice()
+        const pigment = (mesh.instanceColor!.array as Float32Array).slice()
+        const [i, j] = tile.split(',').map(Number)
+        this.patches.push({ mesh, x: (i+.5)*style.span-90, z: (j+.5)*style.span-90,
+          reach: style.limit+style.span*.72, limit: style.limit + 2, matrix, pigment })
+        scene.add(mesh)
       }
     }
-    const leaves = this.material('meadow-blade', 0.32)
-    this.batches = [
-      new PlantBatch(scene, blades(), leaves, grass, 'InstancedMeadowBlades'),
-      new PlantBatch(scene, stems(), leaves, seed, 'InstancedMeadowStems'),
-      new PlantBatch(scene, corollas(), this.material('meadow-petal', 0.24), petal, 'InstancedMeadowFlowers'),
-    ]
   }
 
-  private material(kind: string, detail: number) {
-    const mat = surface(kind, 0.97)
-    mat.normalScale.set(detail, detail)
-    mat.onBeforeCompile = (shader) => {
+  private material(kind: string, reach: number, flex: number) {
+    const material = surface(kind, 0.97)
+    material.normalScale.set(.27,.27)
+    material.onBeforeCompile = shader => {
       shader.uniforms.windTime = this.time
+      shader.uniforms.windAxis = { value: windAxis }
       shader.uniforms.traveler = this.player
       shader.uniforms.runSpeed = this.speed
       shader.uniforms.windStep = this.windStep
-      shader.vertexShader =
-        'attribute float bend; uniform float windTime, runSpeed, windStep; uniform vec3 traveler;\n' +
-        shader.vertexShader
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vec3 anchor = instanceMatrix[3].xyz;
-        vec2 localToPlayer = anchor.xz - traveler.xz;
-        float dist = length(localToPlayer);
-        float wave = sin(anchor.x * .30 + anchor.z * .19 + windTime * 1.69)
-          + .49 * sin(anchor.z * .52 - windTime * 2.08);
-        float foot = 1. - smoothstep(.06, 1.5 + windStep * 1.55, dist);
-        vec2 away = localToPlayer / max(.025, dist);
-        vec3 push = vec3(.082 * wave, -.06 * foot, .038 * wave);
-        push.xz += away * foot * (.11 + .022 * runSpeed + .31 * windStep);
-        vec3 localPush = vec3(
-          dot(push, instanceMatrix[0].xyz) / dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz),
-          dot(push, instanceMatrix[1].xyz) / dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz),
-          dot(push, instanceMatrix[2].xyz) / dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz)
-        );
-        transformed += bend * bend * localPush;
-        float bed = 1. - smoothstep(44., 55., dist);
-        transformed *= bed;`,
-      )
+      shader.uniforms.grassRange = { value: reach }
+      shader.uniforms.grassFlex = { value: flex }
+      shader.vertexShader = 'attribute float bend; uniform float windTime, runSpeed, grassRange, grassFlex, windStep; uniform vec3 traveler; uniform vec2 windAxis;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
+        vec2 across=vec2(-windAxis.y,windAxis.x);
+        float ripple=dot(anchor.xz,windAxis)*.205-windTime*1.19;
+        float crest=pow(.5+.5*cos(ripple+.62*sin(dot(anchor.xz,across)*.125)),2.2);
+        float secondary=.08*sin(ripple*2.3+anchor.z*.19);
+        float flex=bend*bend*grassFlex;
+        vec2 stepAway=anchor.xz-traveler.xz;
+        float stepPush=1.-smoothstep(.16,1.22+1.4*windStep,length(stepAway));
+        vec2 windPush=windAxis*(.055+.49*crest+secondary)+normalize(stepAway+vec2(.001))*stepPush*(.12+.017*runSpeed+.29*windStep);
+        transformed.xz+=flex*vec2(dot(windPush,normalize(instanceMatrix[0].xz)),dot(windPush,normalize(instanceMatrix[2].xz)));
+        transformed.y-=flex*(.16*crest+stepPush*.08);
+        transformed.y*=1.-smoothstep(grassRange-8.,grassRange,distance(cameraPosition.xz,anchor.xz));`)
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+        T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
     }
-    daylight(mat, 'grass')
-    return mat
+    daylight(material, 'grass')
+    return material
   }
 
-  update(time: number, p: T.Vector3, speed: number, cam: T.Camera, windStep: boolean) {
-    const dt = clamp(time - this.time.value, 0, 0.1)
+  update(time: number, player: T.Vector3, speed: number, camera: T.Camera, windStep: boolean) {
+    const dt = clamp(time - this.time.value, 0, .1)
+    this.windStep.value += (Number(windStep) - this.windStep.value) * (1 - Math.exp(-(windStep ? 27 : 7) * dt))
     this.time.value = time
-    this.player.value.copy(p)
+    this.player.value.copy(player)
     this.speed.value = speed
-    this.windStep.value += (Number(windStep) - this.windStep.value) *
-      (1 - Math.exp(-(windStep ? 27 : 7) * dt))
-    cam.updateMatrixWorld()
-    this.view.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
-    this.frustum.setFromProjectionMatrix(this.view)
-    for (const batch of this.batches) batch.update(this.frustum, p)
+    const eyeX = camera.position.x, eyeZ = camera.position.z
+    camera.getWorldDirection(this.heading)
+    if ((eyeX - this.lastEye.x) ** 2 + (eyeZ - this.lastEye.y) ** 2 < 2.25 &&
+        this.heading.dot(this.lastHeading) > .975) return
+    this.lastEye.set(eyeX, eyeZ)
+    this.lastHeading.copy(this.heading)
+    for (const { mesh, x, z, reach, limit, matrix, pigment } of this.patches) {
+      mesh.visible = (eyeX-x)**2 + (eyeZ-z)**2 < reach*reach
+      if (!mesh.visible) continue
+      let visible = 0
+      const matrices = mesh.instanceMatrix.array as Float32Array
+      const colors = mesh.instanceColor!.array as Float32Array
+      for (let i = 0; i < matrix.length; i += 16) {
+        const vx = matrix[i+12] - eyeX, vz = matrix[i+14] - eyeZ, distance = vx*vx + vz*vz
+        if (distance >= limit*limit || (distance > 81 && Math.abs(this.heading.y) < .7 &&
+          vx*this.heading.x + vz*this.heading.z < -.23*Math.sqrt(distance))) continue
+        const m = visible * 16, c = visible * 3, p = (i / 16) * 3
+        for (let k = 0; k < 16; k++) matrices[m+k] = matrix[i+k]
+        for (let k = 0; k < 3; k++) colors[c+k] = pigment[p+k]
+        visible++
+      }
+      mesh.count = visible
+      mesh.visible = visible > 0
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.instanceColor!.needsUpdate = true
+    }
   }
 }

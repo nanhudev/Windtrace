@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { height, groundGrid, track } from './terrain'
-import { Sculpt, surface } from './scenery'
+import { Sculpt } from './scenery'
+import { painterlyGround } from './ground-art'
 import { Meadow } from './meadow'
 import {
   daylight,
@@ -10,7 +10,7 @@ import {
 } from '../render/daylight'
 import { Air } from './air'
 import { Physics } from '../core/physics'
-import { clamp, rng } from '../core/config'
+import { rng } from '../core/config'
 const skyFrag = `
 varying vec3 dir;
 uniform float time;
@@ -134,49 +134,20 @@ export class World {
     sun.shadow.needsUpdate = true
     scene.add(sun, sun.target)
     scene.add(new T.HemisphereLight(0xb9d2eb, 0x807050, 0.30))
-    const g = groundGrid(),
-      geo = new T.BufferGeometry(),
-      colors = [],
-      uv = [],
-      c = new T.Color(),
-      sage = new T.Color('#69894d'),
-      gold = new T.Color('#98a663'),
-      shade = new T.Color('#578055'),
-      road = new T.Color('#a79676')
-    for (let i = 0; i < g.p.length; i += 3) {
-      const x = g.p[i],
-        z = g.p[i + 2],
-        m =
-          0.5 +
-          0.5 *
-            Math.sin(x * 0.11 + Math.sin(z * 0.13) * 2) *
-            Math.cos(z * 0.08 + x * 0.02)
-      c.copy(sage)
-        .lerp(gold, m * 0.88)
-        .lerp(shade, clamp((height(x, z) - 0.8) * 0.1, 0, 0.46))
-        .lerp(road, clamp((3.0 - track(x, z)) / 1.5, 0, 1) * 0.9)
-      colors.push(c.r, c.g, c.b)
-      uv.push(x * 0.29, z * 0.29)
-    }
-    geo.setAttribute('position', new T.BufferAttribute(g.p, 3))
-    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    geo.setIndex(new T.BufferAttribute(g.ix, 1))
-    geo.computeVertexNormals()
-    const ground = new T.Mesh(geo, surface('grass', 0.95))
-    ground.receiveShadow = true
-    scene.add(ground)
     this.scenery = new Sculpt(scene, physics)
     this.mountains()
     this.scenery.build()
-    this.grass = new Meadow(scene)
+    scene.add(painterlyGround(this.scenery.contacts))
+    this.grass = new Meadow(scene, this.scenery.contacts)
     this.air = new Air(scene, this.grass.sources)
     this.birds = this.flock()
     scene.traverse((o) => {
       if (!(o instanceof T.Mesh)) return
+      const style = o.name === 'distant' ? 'distant' :
+        o.name === 'stone' ? 'stone' : ['bark', 'leaves', 'Windbanners'].includes(o.name) ? 'scenery' : 'surface'
       for (const mat of Array.isArray(o.material) ? o.material : [o.material])
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
-          daylight(mat, o.name === 'distant' ? 'distant' : o.name === 'stone' ? 'stone' : 'surface')
+          daylight(mat, style)
     })
   }
   private mountains() {

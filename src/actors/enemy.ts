@@ -74,6 +74,7 @@ export type State =
   | 'dead'
 const probe = new Vector3(),
   dir = new Vector3()
+const detailRange = 12
 export class Enemy {
   rig: Rig
   home = new Vector3()
@@ -89,7 +90,7 @@ export class Enemy {
       this.state !== 'dead'
     )
   }
-  station(camp: number, patrol: number) {
+  station(camp: number, patrol: number, viewer: Vector3) {
     this.camp = camp
     this.patrolRadius = patrol
     this.home.copy(this.pos)
@@ -97,6 +98,12 @@ export class Enemy {
     this.face = this.kind === 'duelist' ? Math.PI * 0.08 : this.slot
     this.rig.update(0, this.pos, this.face, 0, true, 0)
     this.distant = distantSilhouette(this.kind, this.rig.root)
+    this.showDistant(Math.hypot(viewer.x - this.pos.x, viewer.z - this.pos.z) > detailRange)
+  }
+  private showDistant(far: boolean) {
+    if (!this.distant) return
+    this.distant.visible = far
+    this.rig.model.visible = !far
   }
   wake() {
     if (
@@ -107,10 +114,7 @@ export class Enemy {
       return
     this.enter('chase', 1)
     this.ready = 0.5
-    if (this.distant) {
-      this.distant.visible = false
-      this.rig.model.visible = true
-    }
+    this.showDistant(false)
     this.rig.carry.draw('alert')
   }
   retreat() {
@@ -298,18 +302,15 @@ export class Enemy {
         this.enter(this.patrolRadius ? 'patrol' : 'idle', 1)
         this.rig.carry.sheath(false)
       }
-      const far = d > 22 && !returning && this.rig.carry.state === 'sheathed'
-      if (this.distant) {
-        this.distant.visible = far
-        this.rig.model.visible = !far
-      }
+      const far = d > detailRange && !returning && this.rig.carry.state === 'sheathed'
+      this.showDistant(far)
       this.speed = damp(this.speed, movement, 9, dt)
       if (far) {
         this.rig.root.position.copy(this.pos)
         this.rig.root.rotation.y = this.face
       } else {
         this.dormantClock += dt
-        if (d < 12 || this.dormantClock >= 1 / 30) {
+        if (d < detailRange || this.dormantClock >= 1 / 30) {
           this.rig.update(
             this.dormantClock,
             this.pos,
@@ -327,10 +328,7 @@ export class Enemy {
       }
       return
     }
-    if (this.distant) {
-      this.distant.visible = false
-      this.rig.model.visible = true
-    }
+    this.showDistant(false)
     if (this.state === 'chase') {
       const face = Math.atan2(dx, dz)
       this.face += clamp(deltaAngle(this.face, face), -dt * 8, dt * 8)

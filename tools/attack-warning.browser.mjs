@@ -126,11 +126,15 @@ try {
         if (this.sword.guardLeft > 0) check.guardAt ??= this.elapsed
         if (this.parries > 0) {
           check.parryAt = this.elapsed
+          check.parryFilm = this.film
           check.window = this.sword.window
           check.hp = this.hp
           check.cueDismissed = !marker?.visible
           // Set the target below the execution threshold while exercising the real input path.
           enemy.hp = 10
+          const p = this.physics.pos
+          check.reachEnemy = this.spawn('roamer', p.x, p.z - 5.6)
+          check.reachEnemy.enter('broken', 20)
           hold('parry', 'execute')
         }
       } else if (check.next === 'execute' && this.windSlashExecuted) {
@@ -145,9 +149,10 @@ try {
         }
         if (seam) hold('wind-slash-seam', 'trail', seam)
       } else if (check.next === 'trail' &&
-        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.54
+        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.68
       ) {
-        hold('wind-slash-trail', 'done', this.effects.windSlash.mesh)
+        check.reachHp = check.reachEnemy.hp
+        hold('wind-slash-wave', 'done', this.effects.windSlash.mesh)
       }
     }
   })
@@ -165,8 +170,8 @@ try {
   await page.getByText('精准防反', { exact: true }).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
-    const { chargeAt, flashAt, guardAt, parryAt, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
-    return { chargeAt, flashAt, guardAt, parryAt, guardWindow, hp, cueDismissed, anchorError }
+    const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError } = window.warningCheck
+    return { chargeAt, flashAt, guardAt, parryAt, parryFilm, guardWindow, hp, cueDismissed, anchorError }
   })
   const leadMs = Math.round((details.flashAt - details.chargeAt) * 1000)
   assert.ok(leadMs >= 270 && leadMs <= 290, 'Unexpected cue lead: ' + leadMs)
@@ -177,6 +182,7 @@ try {
   assert.equal(details.guardWindow, 0.21)
   assert.ok(flashToParryMs >= 250 && flashToParryMs <= 290, 'Unexpected flash-to-contact time: ' + flashToParryMs)
   assert.ok(inputToParryMs > 150 && inputToParryMs < 210, 'The parry must exercise the extended interval: ' + inputToParryMs)
+  assert.ok(details.parryFilm > 0.8, 'The first parry frame must already carry the monochrome grade')
   assert.equal(details.hp, 100)
   assert.equal(details.cueDismissed, true)
   console.log(JSON.stringify({
@@ -185,19 +191,21 @@ try {
     anchorError: details.anchorError,
   }))
 
-  await page.locator('.hint').getByText('大斜斩').waitFor()
+  await page.locator('.battle-hint').getByText('大斜斩').waitFor()
   await page.keyboard.press('e')
   await resume()
   const seamPixels = await capture('wind-slash-seam')
   await page.getByText('斩杀', { exact: true }).waitFor()
   await resume()
-  const trailPixels = await capture('wind-slash-trail')
-  assert.ok(trailPixels >= 250, 'The diagonal ribbon must read against desaturated scenery')
+  const wavePixels = await capture('wind-slash-wave')
+  assert.ok(wavePixels >= 1500, 'The extended wave must read against desaturated scenery')
   const execution = await page.evaluate(() => window.warningCheck.execution)
   assert.equal(execution.stage, execution.expectedStage)
   assert.equal(execution.enemyHp, 0)
   assert.ok(execution.slow > 0 && execution.film > 0.7)
-  console.log(JSON.stringify({ seamPixels, trailPixels, execution }))
+  assert.equal(await page.evaluate(() => window.warningCheck.reachHp), 20)
+  await page.getByText('−42 HP', { exact: true }).waitFor()
+  console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
 
   for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
     const response = page.waitForResponse(

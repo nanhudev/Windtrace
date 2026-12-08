@@ -7,6 +7,7 @@ export type Post = readonly [
 ]
 type Camp = {
   name: string
+  subtitle: string
   center: readonly [number, number]
   sight: number
   posts: readonly Post[]
@@ -14,6 +15,7 @@ type Camp = {
 export const camps: readonly Camp[] = [
   {
     name: '风息古道',
+    subtitle: 'The Quiet Road',
     center: [0, -9],
     sight: 12,
     posts: [
@@ -22,7 +24,8 @@ export const camps: readonly Camp[] = [
     ],
   },
   {
-    name: '双树古林',
+    name: '西古树林',
+    subtitle: 'The Western Grove',
     center: [-15, -14],
     sight: 12,
     posts: [
@@ -31,7 +34,8 @@ export const camps: readonly Camp[] = [
     ],
   },
   {
-    name: '东碑草坡',
+    name: '东石碑坡',
+    subtitle: 'The Eastern Stelae',
     center: [16, -12],
     sight: 13,
     posts: [
@@ -40,7 +44,8 @@ export const camps: readonly Camp[] = [
     ],
   },
   {
-    name: '断拱驿庭',
+    name: '三连断拱门',
+    subtitle: 'The Broken Arcades',
     center: [4.5, -27],
     sight: 13,
     posts: [
@@ -50,7 +55,8 @@ export const camps: readonly Camp[] = [
     ],
   },
   {
-    name: '西北高地',
+    name: '西北遗石',
+    subtitle: 'The Standing Stones',
     center: [-27, -26],
     sight: 12.5,
     posts: [
@@ -60,7 +66,8 @@ export const camps: readonly Camp[] = [
     ],
   },
   {
-    name: '残塔风庭',
+    name: '残塔风坛',
+    subtitle: 'The Wind Altar',
     center: [26, -42],
     sight: 14,
     posts: [['duelist', 25.5, -38.4, 0]],

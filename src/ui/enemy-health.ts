@@ -1,37 +1,52 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../actors/enemy'
-import { TUNE, clamp } from '../core/config'
+import { TUNE, clamp, damp } from '../core/config'
 import type { Run } from '../game/run'
+
+type Health = { hp: number; trail: number; wait: number }
+export const freshMeter = (hp: number): Health => ({ hp, trail: hp, wait: 0 })
+
+export function health(node: HTMLElement, state: Health, hp: number, cap: number, dt: number) {
+  if (hp < state.hp) {
+    state.trail = Math.max(state.trail, state.hp)
+    state.wait = .35
+  } else if (hp > state.hp) state.trail = Math.max(state.trail, hp)
+  state.hp = hp
+  state.wait = Math.max(0, state.wait - dt)
+  if (state.wait === 0) state.trail = damp(state.trail, hp, 8.8, dt)
+  node.style.setProperty('--life', (100 * hp / cap).toFixed(1) + '%')
+  node.style.setProperty('--after-life', (100 * state.trail / cap).toFixed(1) + '%')
+}
+
 
 type Meter = {
   box: HTMLDivElement
-  hp: HTMLElement
+  health: Health
   posture: HTMLElement
   occluded: boolean
 }
 
 export class EnemyHealth {
-  private host = document.createElement('div')
   private meters = new Map<Enemy, Meter>()
   private anchor = new Vector3()
   private screen = new Vector3()
   private direction = new Vector3()
 
-  constructor() {
-    this.host.className = 'enemy-health'
-    this.host.setAttribute('aria-hidden', 'true')
-    document.getElementById('hud')?.before(this.host)
+  private coverTime = 0
+
+  constructor(private host: HTMLElement) {
+    host.setAttribute('aria-hidden', 'true')
   }
 
-  setVisible(visible: boolean) {
-    this.host.hidden = !visible
-    if (!visible) {
-      this.host.replaceChildren()
-      this.meters.clear()
-    }
+  reset() {
+    this.host.replaceChildren()
+    this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, checkCover: boolean) {
+  update(game: Run, camera: PerspectiveCamera, dt: number) {
+    this.coverTime -= dt
+    const checkCover = this.coverTime <= 0
+    if (checkCover) this.coverTime = .07
     camera.updateWorldMatrix(true, false)
     for (const enemy of game.enemies) {
       if (enemy.spec.rank === 'boss') continue
@@ -39,7 +54,12 @@ export class EnemyHealth {
         root = enemy.rig.root,
         fraction = enemy.hp / enemy.spec.hp,
         existing = this.meters.get(enemy)
-      if (!root.visible || enemy.hp <= 0 || (!enemy.alert && fraction >= 1)) {
+      if (enemy.hp <= 0) {
+        existing?.box.remove()
+        this.meters.delete(enemy)
+        continue
+      }
+      if (!root.visible || (!enemy.alert && fraction >= 1)) {
         if (existing) existing.box.hidden = true
         continue
       }
@@ -70,19 +90,19 @@ export class EnemyHealth {
       meter.box.classList.toggle('at-execute', breakable)
       meter.box.classList.toggle('execute-ready', breakable && game.canWindSlash)
       meter.box.classList.toggle('broken', broken)
-      meter.hp.style.transform = `scaleX(${fraction})`
+      health(meter.box, meter.health, enemy.hp, enemy.spec.hp, dt)
       meter.posture.style.transform = `scaleX(${1 - enemy.phase})`
     }
   }
 
   private mount(enemy: Enemy) {
     const box = document.createElement('div')
-    box.className = 'enemy-meter' + (enemy.spec.rank === 'elite' ? ' armor' : '')
-    box.innerHTML = '<span class="enemy-break">破防</span><span class="enemy-hp"><i></i></span><span class="enemy-posture"><i></i></span>'
+    box.className = 'enemy-meter life-line' + (enemy.spec.rank === 'elite' ? ' armor' : '')
+    box.innerHTML = '<i></i><b></b><span class="enemy-posture"><i></i></span>'
     this.host.appendChild(box)
     const meter = {
       box,
-      hp: box.querySelector<HTMLElement>('.enemy-hp i')!,
+      health: freshMeter(enemy.spec.hp),
       posture: box.querySelector<HTMLElement>('.enemy-posture i')!,
       occluded: false,
     }
