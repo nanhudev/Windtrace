@@ -1,6 +1,6 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../actors/enemy'
-import { TUNE, clamp, damp } from '../core/config'
+import { clamp, damp } from '../core/config'
 import type { Run } from '../game/run'
 import type { EnemyBars } from '../flow/settings'
 
@@ -45,7 +45,7 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat', boss?: Enemy) {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat', boss?: Enemy, finish?: Enemy | null) {
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
@@ -56,8 +56,7 @@ export class EnemyHealth {
       this.meters.delete(enemy)
     }
     for (const enemy of game.enemies) {
-      const rank = enemy.spec.rank,
-        root = enemy.rig.root,
+      const root = enemy.rig.root,
         fraction = enemy.hp / enemy.spec.hp,
         existing = this.meters.get(enemy)
       if (enemy.hp <= 0) {
@@ -88,15 +87,12 @@ export class EnemyHealth {
       meter.box.hidden = meter.occluded
       if (meter.occluded) continue
 
-      const breakable = game.canWindSlash && fraction < TUNE.combat.windSlash.executeRatio[rank],
-        broken = enemy.state === 'broken',
+      const broken = enemy.state === 'broken',
         scale = clamp(1.18 - distance * 0.026, 0.64, 1)
       meter.box.style.transform =
         `translate3d(${(this.screen.x + 1) * innerWidth / 2}px, ${(1 - this.screen.y) * innerHeight / 2}px, 0) translate(-50%, -100%) scale(${scale})`
-      meter.box.classList.toggle('at-execute', breakable)
-      meter.box.classList.toggle('execute-ready', breakable && game.canWindSlash)
+      meter.box.classList.toggle('finish-ready', enemy === finish)
       meter.box.classList.toggle('broken', broken)
-      meter.box.classList.toggle('posture-hit', enemy.posture > 0)
       health(meter.box, meter.health, enemy.hp, enemy.spec.hp, dt)
       meter.posture.style.transform = `scaleX(${enemy.posture})`
     }

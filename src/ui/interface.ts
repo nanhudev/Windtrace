@@ -4,7 +4,6 @@ import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
 import { Session } from '../flow/session'
-import { isTechnique } from '../game/techniques'
 import { settingRanges, type RangeSetting, type Settings } from '../flow/settings'
 import { cloudUniforms } from '../world/clouds'
 import type { World } from '../world/world'
@@ -13,7 +12,7 @@ import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
 const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
-const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, .arsenal-scroll'
+const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'
 
 export class Interface {
   host = document.getElementById('ui')!
@@ -77,10 +76,6 @@ export class Interface {
             ? '另一标签页更新了存档，请返回确认。'
             : '已清除当前标签页的记录。浏览器未能清除本地存档。')
           break
-        case 'techniques':
-          this.overlay = 'techniques'
-          this.render('.arsenal-scroll')
-          break
         case 'dismiss-overlay':
           this.dismissOverlay()
           break
@@ -114,13 +109,6 @@ export class Interface {
           break
         case 'resume':
           this.game.resume()
-          break
-        case 'defer-insight':
-          this.game.deferInsight()
-          break
-        case 'learn':
-          if (isTechnique(button.dataset.technique) && this.session.chooseTechnique(button.dataset.technique) &&
-              this.game.mode === 'insight') this.render('[data-action="learn"]')
           break
         case 'title':
           this.session.title()
@@ -158,7 +146,6 @@ export class Interface {
       this.overlay = undefined
       if (state.mode === 'title' && previous.mode !== 'opening') this.display.clear()
       if (state.mode === 'opening') this.render()
-      else if (state.mode === 'insight') this.render('[data-action="learn"]')
       else if (state.panel === 'settings')
         this.render(previous.mode === 'opening' ? '[data-action="replay-opening"]' : '[aria-selected="true"]')
       else if (state.panel === 'replace') this.render('[data-action="back"]')
@@ -194,11 +181,9 @@ export class Interface {
   }
 
   private dismissOverlay() {
-    const last = this.overlay
     this.overlay = undefined
-    this.render(last === 'techniques' ? '[data-action="techniques"]'
-      : this.session.saves.checkpoint || this.session.saves.result
-        ? '[data-action="clear-save"]' : '[aria-selected="true"]')
+    this.render(this.session.saves.checkpoint || this.session.saves.result
+      ? '[data-action="clear-save"]' : '[aria-selected="true"]')
   }
 
   private navigate(event: KeyboardEvent) {
@@ -206,19 +191,8 @@ export class Interface {
     const state = this.game.flow.state
     if (state.mode === 'opening' || state.mode === 'play') return
     const inSettings = state.panel === 'settings'
-    const inInsight = state.mode === 'insight'
-    if (inInsight && !event.repeat && /^(Digit|Numpad)[123]$/.test(event.code)) {
-      event.preventDefault()
-      const id = this.game.insightChoices[Number(event.code.slice(-1)) - 1]
-      if (id && this.session.chooseTechnique(id) && this.game.mode === 'insight')
-        this.render('[data-action="learn"]')
-      return
-    }
     if (event.code === 'Escape' && !event.repeat) {
-      if (inInsight) {
-        event.preventDefault()
-        this.game.deferInsight()
-      } else if (this.overlay) {
+      if (this.overlay) {
         this.game.sound.menuChime()
         this.dismissOverlay()
       } else if (inSettings) {
@@ -228,9 +202,8 @@ export class Interface {
       else if (state.mode === 'pause') this.game.resume()
       return
     }
-    if (!inSettings && !inInsight && !this.overlay && state.panel !== 'replace') return
+    if (!inSettings && !this.overlay && state.panel !== 'replace') return
     const target = document.activeElement
-    if (target?.classList.contains('arsenal-scroll') && event.code !== 'Tab') return
     const tab = target instanceof HTMLElement && target.dataset.tab
     const direction = event.code === 'ArrowLeft' || event.code === 'ArrowUp' ? -1 : 1
     const horizontal = event.code === 'ArrowLeft' || event.code === 'ArrowRight'
@@ -390,8 +363,7 @@ export class Interface {
         (g.stop > 0 ? '0' : g.worldRate.toFixed(2)) +
         '　种子 ' +
         g.seed +
-        '\n架势 ' + Math.round(g.defense.posture * 100) + '%　风息 ' + Math.floor(g.defense.wind) +
-        '%　调息 ' + g.defense.charges + ' / 3' +
+        '\n架势 ' + Math.round(g.defense.posture * 100) + '%　调息 ' + g.defense.charges +
         '\n令牌　近战 ' + g.attackTokens.activeMelee + ' / 1　远程 ' + g.attackTokens.activeRanged + ' / 1' +
         (g.lock.target ? '　锁定 #' + g.lock.target.id : '') +
         (g.duelArena ? '　决斗圈' : '') +

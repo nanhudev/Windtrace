@@ -179,7 +179,7 @@ async function verifyTrial() {
   await resume()
   await waitForStage('parry')
   await page.getByText('精准防反', { exact: true }).waitFor()
-  await page.getByText(/^完美 \+\d+ ms$/).waitFor()
+  await page.locator('.battle-hint .parry-clock').waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
     const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash } = window.warningCheck
@@ -205,11 +205,9 @@ async function verifyTrial() {
     anchorError: details.anchorError,
   }))
 
-  await page.locator('.battle-hint').getByText('大斜斩').waitFor()
   await page.keyboard.press('e')
   await resume()
   const seamPixels = await capture('wind-slash-seam')
-  await page.getByText('斩杀', { exact: true }).waitFor()
   await resume()
   const wavePixels = await capture('wind-slash-wave')
   assert.ok(wavePixels >= 1500, 'The extended wave must read against the meadow')
@@ -219,7 +217,6 @@ async function verifyTrial() {
   assert.equal(execution.slow, 0)
   assert.equal(execution.film, 0)
   assert.equal(await page.evaluate(() => window.warningCheck.reachHp), 47)
-  await page.getByText('−63 HP', { exact: true }).waitFor()
   console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 53 }))
 
 }

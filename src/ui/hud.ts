@@ -4,18 +4,13 @@ import { camps, journeyOrder } from '../game/field'
 import { duelRules } from '../game/duel'
 import type { Run } from '../game/run'
 import type { EnemyBars, Settings } from '../flow/settings'
-import { countdownRing, setRing, WeaponHUD } from './weapon-hud'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
 
 const clamp01 = (value: number) => clamp(value, 0, 1)
-const seconds = (time: number) => String(Math.floor(time / 60)).padStart(2,'0') + ':' +
-  String(Math.floor(time % 60)).padStart(2,'0')
-
-
 const guardHints = {
-  early: '挡住了。等刃光转白再轻点',
+  early: '格挡',
   blocked: '格挡',
-  late: '晚了一拍。刃光转白时出手',
+  late: '失拍',
   perfect: '精准防反',
 }
 
@@ -27,21 +22,14 @@ export class HUD {
   private nextZone = ''
   private zoneWait = 0
   private zoneTime = 0
-  private bindings = 0
-  private eyeView = false
   private life: HTMLElement
   private lifeText: HTMLElement
-  private growth: HTMLElement
-  private level: HTMLElement
-  private pending: HTMLElement
-  private trial: HTMLElement
   private posture: HTMLElement
   private breath: HTMLElement
-  private timing: HTMLElement
   private bossPosture: HTMLElement
+  private locale: HTMLElement
   private region: HTMLElement
   private counter: HTMLElement
-  private clock: HTMLElement
   private guidance: HTMLElement
   private direction: HTMLElement
   private heading = new Vector3()
@@ -49,10 +37,10 @@ export class HUD {
   private zoneTitle: HTMLElement
   private zoneSubtitle: HTMLElement
   private hint: HTMLElement
-  private prompt: HTMLElement
+  private battleCopy: HTMLElement
+  private battleAction: HTMLElement
   private parryClock: HTMLElement
   private parryRing: SVGCircleElement
-  private weapons: WeaponHUD
   private boss: HTMLElement
   private bossMeter = freshMeter(0)
   private enemies: EnemyHealth
@@ -60,55 +48,46 @@ export class HUD {
   constructor(private root: HTMLElement) {
     root.innerHTML = `
       <div class="vital">
-        <div class="vital-label"><span>生命</span><b data-life>100 / 100</b></div>
-        <div class="life-line"><i></i><b></b></div>
-        <div class="duel-posture" aria-label="主角架势"><i></i></div>
+        <div class="vital-label"><span>生命</span><b data-life></b></div>
+        <div class="life-line" role="meter" aria-label="生命" aria-valuemin="0" aria-valuemax="${TUNE.health}"><i></i><b></b></div>
+        <div class="vital-posture"><span aria-hidden="true">架势</span>
+          <div class="duel-posture" role="meter" aria-label="主角架势" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        </div>
         <div class="duel-breath"></div>
-        <div class="growth"><i></i><small data-level></small></div>
-        <div class="insight-hint" hidden></div>
-        <div class="trial-stats" hidden></div>
       </div>
-      <div class="locale"><strong></strong><small><span data-count></span><time></time></small>
+      <div class="locale"><strong></strong><small data-count></small>
         <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
       </div>
       <div class="zone" aria-live="polite" hidden><i></i><strong></strong><em lang="en"></em><i></i></div>
-      <div class="boss-line" hidden><span>草原剑士</span><div class="life-line"><i></i><b></b></div><div class="duel-posture" aria-label="剑士架势"><i></i></div></div>
+      <div class="boss-line" hidden><span>草原剑士</span><div class="life-line"><i></i><b></b></div><div class="duel-posture" role="meter" aria-label="剑士架势" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
       <div class="enemy-meters"></div>
-      <div class="duel-timing" aria-live="polite" hidden></div>
       <div class="battle-hint">
-        <div class="parry-clock" aria-label="反击时机" hidden>${countdownRing}</div>
-        <div class="battle-copy"></div>
+        <svg class="parry-clock" viewBox="0 0 40 40" aria-hidden="true" hidden>
+          <circle class="countdown-track" cx="20" cy="20" r="16"/>
+          <circle class="countdown-fill" cx="20" cy="20" r="16" pathLength="100" transform="rotate(-90 20 20)"/>
+        </svg>
+        <div class="battle-copy"><strong></strong><span></span></div>
       </div>
-      <div class="view-prompt"></div>
-      <div class="weapon-hud" aria-label="风息武技"></div>
       <div class="lowlife"></div>`
     const element = (selector: string) => root.querySelector<HTMLElement>(selector)!
     this.life = element('.vital .life-line')
     this.lifeText = element('[data-life]')
-    this.growth = element('.growth')
-    this.level = element('[data-level]')
-    this.pending = element('.insight-hint')
-    this.trial = element('.trial-stats')
     this.posture = element('.vital .duel-posture')
     this.breath = element('.duel-breath')
-    this.timing = element('.duel-timing')
     this.bossPosture = element('.boss-line .duel-posture')
+    this.locale = element('.locale')
     this.region = element('.locale strong')
     this.counter = element('[data-count]')
-    this.clock = element('.locale time')
     this.guidance = element('[data-waypoint]')
     this.direction = element('.wayfinder-arrow')
     this.zone = element('.zone')
     this.zoneTitle = element('.zone strong')
     this.zoneSubtitle = element('.zone em')
     this.hint = element('.battle-hint')
-    this.prompt = element('.view-prompt')
+    this.battleCopy = element('.battle-copy strong')
+    this.battleAction = element('.battle-copy span')
     this.parryClock = element('.parry-clock')
     this.parryRing = this.parryClock.querySelector('.countdown-fill')!
-    this.weapons = new WeaponHUD(element('.weapon-hud'))
-    new ResizeObserver(([entry]) => {
-      if (entry.contentRect.height > 0) root.style.setProperty('--weapon-height', entry.contentRect.height + 'px')
-    }).observe(element('.weapon-hud'))
     this.boss = element('.boss-line')
     this.enemies = new EnemyHealth(element('.enemy-meters'))
   }
@@ -128,8 +107,6 @@ export class HUD {
       this.lastRun = g.seed
       this.lastZone = this.nextZone = ''
       this.zoneWait = this.zoneTime = 0
-      this.bindings = 6
-      this.eyeView = g.input.firstPerson
     }
     this.lastTime = g.elapsed
     this.root.style.setProperty('--reveal', clamp01((entry - .42) / .58).toFixed(3))
@@ -137,88 +114,66 @@ export class HUD {
     this.root.style.setProperty('--danger', (danger > 0 ? .09 + danger * .25 : 0).toFixed(3))
     this.root.classList.toggle('still', settings.reducedFlash)
     health(this.life, this.player, g.hp, TUNE.health, dt)
+    this.life.setAttribute('aria-valuenow', String(g.hp))
     this.lifeText.textContent = g.hp + ' / ' + TUNE.health
-    this.posture.style.setProperty('--posture', String(g.defense.posture))
-    this.posture.classList.toggle('broken', g.defense.broken > 0)
+    this.markPosture(this.posture, g.defense.posture, g.defense.broken > 0)
     this.breath.textContent = g.defense.breathing > 0
-      ? '调息中　' + Math.ceil(g.defense.breathing * 10) / 10 + ' s'
-      : 'H / 4　调息 ' + g.defense.charges + ' / ' + duelRules.maxBreaths
+      ? '调息中 · ' + (Math.ceil(g.defense.breathing * 10) / 10).toFixed(1) + ' s'
+      : '调息 ' + g.defense.charges + ' / ' + duelRules.maxBreaths
     this.breath.classList.toggle('charging', g.defense.breathing > 0)
-    this.timing.hidden = g.timingLeft <= 0
-    if (!this.timing.hidden && this.timing.textContent !== g.timingText) this.timing.textContent = g.timingText
-    this.growth.hidden = g.practice
-    const growth = g.growth
-    this.growth.style.setProperty('--xp', (growth.next ? growth.xp / growth.next * 100 : 100) + '%')
-    this.growth.classList.toggle('receiving', g.xpNotice > 0)
-    this.level.textContent = 'Lv. ' + growth.level + '    ' +
-      (growth.next ? growth.xp + ' / ' + growth.next + ' XP' : '圆满') +
-      (g.xpNotice > 0 ? '   +' + (g.lastXP - g.lastXPBonus) + (g.lastXPBonus > 0 ? '  鎏金 +' + g.lastXPBonus : '') : '')
-    this.markTechniques(g)
-    this.region.textContent = g.practice ? g.trial.lesson.name : g.area
-    this.counter.textContent = g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
-    this.clock.textContent = seconds(g.elapsed)
+
+    this.locale.hidden = !g.practice && g.fighting
+    if (!this.locale.hidden) {
+      this.region.textContent = g.practice ? g.trial.lesson.name : g.area
+      this.counter.textContent = g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
+      this.markWayfinding(g, camera)
+    }
     this.markZone(g, dt, entry)
     this.region.classList.toggle('announcement-visible',
       !this.zone.hidden && this.zoneTitle.textContent === this.region.textContent)
-    this.markWayfinding(g, camera)
-    this.markEnemies(g, camera, dt, settings.enemyBars)
 
-    const previousView = this.eyeView
-    this.eyeView = g.input.firstPerson
-    this.bindings = previousView !== this.eyeView ? 2.2 : Math.max(0, this.bindings - dt)
-    this.prompt.textContent = 'Tab / 中键  锁定    V  ' + (this.eyeView ? '第三人称' : '第一人称') + '    Esc  暂停'
-    this.prompt.style.opacity = clamp01(this.bindings / .55).toFixed(2)
-    this.weapons.update(g, dt)
-    this.parryClock.hidden = !g.sword.canCounter
-    if (g.sword.canCounter) setRing(this.parryRing, g.sword.counterLeft / TUNE.combat.counterGrace, true)
-    const prompt = g.practice && g.trial.wait > 0 ? '<strong>通过</strong><span>进入下一阶</span>' :
-      g.practice && g.trial.finished ? '<strong>剑意试炼完成</strong>' :
-      g.sword.canCounter ? '<strong>精准防反</strong><span>左键 · ' + (g.finishTarget && !g.practice ? '绝杀' : '反击') + '</span>' +
-      (g.canWindSlash ? '<span>E · 断风·大斜斩（零耗）</span>' : '') +
-      (g.canParryPursuit ? '<span>F · 追风</span>' : '') :
-      g.pursuitPrompt === 'rise' ? '<strong>追风</strong><span>左键 · 挑空</span>' :
-      g.pursuitPrompt === 'dive' ? '<strong>挑空</strong><span>Space + 左键 · 下劈</span>' :
-      g.finishTarget && !g.practice ? '<strong>破防绝杀</strong><span>左键 / E · 追击</span>' :
-      g.windSlashNotice > 0 ? '<strong class="wind-slash-text">' +
-        (g.windSlashExecuted ? '斩杀' : '斜斩命中') + '</strong><span>−' +
-        Math.round(g.windSlashDamage) + ' HP</span>' :
-          g.dodgeNotice > 0 ? '<strong>极限闪避</strong>' + (g.windDodgeBonus ? '<span>风息 +28</span>' : '') :
-          g.guardFeedback && g.guardFeedbackTime > 0 ? '<strong class="guard-text">' + guardHints[g.guardFeedback] + '</strong>' :
-          g.practice ? g.trial.lesson.help :
-          g.openingPhase === 'followup' && g.elapsed < 10 ? '防反后按左键反击，或按 E 大斜斩' :
-            g.elapsed < 7.5 ? '刃光转白时轻点 ' +
-              (settings.guardBinding === 'mouse' ? '右键' : settings.guardBinding === 'keyboard' ? 'Q' : 'Q 或右键') +
-              ' 防反 · 按住架刀' : ''
-    const recovery = g.rewardTime > 0 && (g.rewardHealth >= 1 || g.rewardWind >= 1)
-      ? '<span>' + (g.rewardHealth >= 1 ? '+' + Math.floor(g.rewardHealth) + ' 生命' : '') +
-        (g.rewardHealth >= 1 && g.rewardWind >= 1 ? '　' : '') +
-        (g.rewardWind >= 1 ? '+' + Math.floor(g.rewardWind) + ' 风息' : '') + '</span>' : ''
-    const message = (prompt || (recovery ? '<strong>' + (g.rewardFinish ? '绝杀' : '击破') + '</strong>' : '')) + recovery
-    if (this.hint.dataset.message !== message) {
-      this.hint.dataset.message = message
-      this.hint.querySelector('.battle-copy')!.innerHTML = message
-      this.hint.classList.toggle('show', !!message)
-    }
+    const finish = g.finishTarget
+    this.markEnemies(g, camera, dt, settings.enemyBars, finish)
+    this.markFeedback(g, Boolean(finish))
   }
 
-  private markTechniques(g: Run) {
-    const pending = g.growth.pending
-    this.pending.hidden = g.practice || pending === 0
-    if (!this.pending.hidden) {
-      const message = (g.canChooseTechnique ? 'Tab 领悟' : '待领悟') + ' ' + pending + ' 次'
-      if (this.pending.textContent !== message) this.pending.textContent = message
-    }
-    this.trial.hidden = !g.practice
-    if (!this.trial.hidden) {
-      const accuracy = g.trialAccuracy === null ? '—' : g.trialAccuracy + '%'
-      const trial = '连弹 ' + g.trialStreak + '　最佳 ' + g.trialBest + '　精准度 ' + accuracy
-      if (this.trial.textContent !== trial) this.trial.textContent = trial
-      this.trial.classList.toggle('milestone', g.trialGlow > 0)
+  private markPosture(node: HTMLElement, posture: number, broken: boolean) {
+    node.style.setProperty('--posture', String(posture))
+    node.setAttribute('aria-valuenow', String(Math.round(posture * 100)))
+    node.classList.toggle('broken', broken)
+  }
+
+  private markFeedback(g: Run, canFinish: boolean) {
+    const counter = g.sword.canCounter
+    let label = '', action = ''
+    let showRing = false
+    if (g.defense.broken > 0) label = '架势崩溃'
+    else if (g.practice && (g.trial.finished || g.trial.wait > 0)) label = g.trial.finished ? '试炼完成' : '通过'
+    else if (counter) {
+      label = '精准防反'
+      action = canFinish ? '左键 · 处决' : '左键 · 反击'
+      showRing = true
+    } else if (canFinish) {
+      label = '破势'
+      action = '左键 · 处决'
+    } else if (g.dodgeNotice > 0) label = '精准闪避'
+    else if (g.guardFeedback && g.guardFeedbackTime > 0) label = guardHints[g.guardFeedback]
+
+    if (this.battleCopy.textContent !== label) this.battleCopy.textContent = label
+    if (this.battleAction.textContent !== action) this.battleAction.textContent = action
+    this.battleAction.hidden = !action
+    this.hint.classList.toggle('show', !!label)
+    this.parryClock.toggleAttribute('hidden', !showRing)
+    if (showRing) {
+      const ringOffset = (-100 * (1 - clamp01(g.sword.counterLeft / TUNE.combat.counterGrace))).toFixed(2)
+      if (this.parryRing.getAttribute('stroke-dashoffset') !== ringOffset)
+        this.parryRing.setAttribute('stroke-dashoffset', ringOffset)
     }
   }
 
   private markZone(g: Run, dt: number, entry: number) {
-    if (entry < .92) {
+    if (this.locale.hidden) this.zoneTime = 0
+    if (entry < .92 || this.locale.hidden) {
       this.zone.hidden = true
       return
     }
@@ -261,15 +216,14 @@ export class HUD {
     this.direction.style.transform = `rotate(${angle.toFixed(3)}rad)`
   }
 
-  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars) {
+  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars, finish: Run['finishTarget']) {
     const boss = strategy === 'hidden' ? undefined : g.enemies.find(e => e.spec.rank === 'boss' && e.hp > 0 &&
       (e.alert || strategy === 'always' && e.pos.distanceToSquared(g.physics.pos) < 18 ** 2))
     this.boss.hidden = !boss
     if (boss) {
       health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)
-      this.bossPosture.style.setProperty('--posture', String(boss.posture))
-      this.bossPosture.classList.toggle('broken', boss.state === 'broken')
+      this.markPosture(this.bossPosture, boss.posture, boss.state === 'broken')
     } else if (this.bossMeter.hp > 0) this.bossMeter = freshMeter(0)
-    this.enemies.update(g, camera, dt, strategy, boss)
+    this.enemies.update(g, camera, dt, strategy, boss, finish)
   }
 }
