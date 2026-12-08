@@ -40,6 +40,7 @@ declare global {
 }
 interface Mount {
   map: WorldMapModule
+  size: number
   scene: T.Scene
   physics: RAPIER.World
   player: Explorer
@@ -48,6 +49,7 @@ interface Mount {
 }
 const point = ({ x, y, z }: T.Vector3) => Object.freeze({ x, y, z })
 const fixed = 1 / 60
+const idleActivity: Activity = Object.freeze({ name: '', surface: '', lit: 0, disturbed: 0, prints: 0, splashes: 0 })
 const get = <ElementType extends HTMLElement>(id: string) => document.getElementById(id) as ElementType
 
 function run() {
@@ -120,7 +122,7 @@ function run() {
     const node = typeof target === 'string' ? active.waypoints.find(({ id }) => id === target) : undefined
     const where = node ? { x: node.at[0], y: node.at[1], z: node.at[2], look: node.look } : target
     if (!where || typeof where !== 'object' || !Number.isFinite(where.x) || !Number.isFinite(where.z) ||
-      Math.max(Math.abs(where.x), Math.abs(where.z)) >= active.map.size / 2 - .65 ||
+      Math.max(Math.abs(where.x), Math.abs(where.z)) >= active.size / 2 - .65 ||
       (where.y !== undefined && (!Number.isFinite(where.y) || whichAltitude(where.y, active.map.height(where.x, where.z)))) ||
       (where.look && (!Number.isFinite(where.look[0]) || !Number.isFinite(where.look[1])))) return false
     destination = node?.id ?? null
@@ -182,8 +184,11 @@ function run() {
       map.build(scene, renderer, physics)
       const player = new Explorer(physics, map), traveler = new Traveler(scene)
       traveler.root.visible = mode === 'walk'
-      const next = { map, scene, physics, player, traveler,
-        waypoints: Object.freeze(map.getWaypoints().map((w) => Object.freeze({
+      const spawn = map.getSpawn()
+      const points = map.getWaypoints()
+      const waypointsWithSpawn = points.some(({ id }) => id === spawn.id) ? points : [spawn, ...points]
+      const next = { map, scene, physics, player, traveler, size: map.size ?? 256,
+        waypoints: Object.freeze(waypointsWithSpawn.map((w) => Object.freeze({
           ...w, camera: w.camera && Object.freeze({ ...w.camera }), at: Object.freeze([...w.at] as [number, number, number]), look: Object.freeze([...w.look] as [number, number]),
         }))),
       }
@@ -191,8 +196,8 @@ function run() {
       active = next
       if (old) release(old)
       time = budget = nextUI = 0
-      title.textContent = map.title
-      subtitle.textContent = map.subtitle + ' · ' + map.size + ' × ' + map.size + ' m'
+      title.textContent = map.name
+      subtitle.textContent = [map.subtitle, map.size && `${map.size} × ${map.size} m`].filter(Boolean).join(' · ')
       waypoints.replaceChildren(...next.waypoints.map((w) => {
         const b = document.createElement('button')
         b.textContent = w.name
@@ -200,7 +205,7 @@ function run() {
         return b
       }))
       for (const b of mapButtons) b.setAttribute('aria-pressed', String(b.dataset.map === id))
-      teleport(map.getSpawn().id)
+      teleport(spawn.id)
       const url = new URL(location.href)
       url.searchParams.delete('map')
       url.searchParams.set('__map_lab', id)
@@ -219,11 +224,11 @@ function run() {
     if (!active) return null
     const { map, player } = active
     return Object.freeze({
-      map: map.id, mode, size: map.size, waypoint: destination, time,
+      map: map.id, mode, size: active.size, waypoint: destination, time,
       fps: Math.round(fps), drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles, position: point(player.position), camera: point(cam.position),
       velocity: point(player.velocity), grounded: player.grounded, traversal: Object.freeze({ ...player.traversal }),
-      activity: Object.freeze(map.activity()), waypoints: active.waypoints,
+      activity: map.activity ? Object.freeze(map.activity()) : idleActivity, waypoints: active.waypoints,
     })
   }
   Object.defineProperty(window, '__MAP_LAB__', { value: Object.freeze({ get state() { return status() }, teleport }) })
@@ -293,7 +298,7 @@ function run() {
     previousFrame = now
     const dt = Math.min(raw, .10)
     if (!active) return
-    const { map, player, traveler, scene } = active
+    const { map, player, traveler, scene, size } = active
     fps = T.MathUtils.lerp(fps || 1 / raw, Math.min(240, 1 / raw), .083)
     time += dt
     directions()
@@ -311,7 +316,7 @@ function run() {
       renderAt.lerpVectors(player.previous, player.position, budget / fixed)
       attack = Math.min(1, attack + dt / .58)
       if (swingPending && attack > .21) {
-        map.slash({ origin: player.position, forward: player.orientation })
+        map.slash?.({ origin: player.position, forward: player.orientation })
         swingPending = false
       }
       traveler.update(dt, time, player, renderAt, attack)
@@ -320,13 +325,13 @@ function run() {
       const rate = (sprint ? 37 : 13) * dt
       cam.position.addScaledVector(wish, rate)
       cam.position.y = clamp(cam.position.y + (+keys.has('KeyE') - +keys.has('KeyQ')) * rate, -18, 230)
-      cam.position.x = clamp(cam.position.x, -map.size * .77, map.size * .77)
-      cam.position.z = clamp(cam.position.z, -map.size * .77, map.size * .77)
+      cam.position.x = clamp(cam.position.x, -size * .77, size * .77)
+      cam.position.z = clamp(cam.position.z, -size * .77, size * .77)
     }
     camera(dt)
     const motion = mode === 'walk' ? player.traversal : ordinaryMotion
     map.update(dt, time, player.position, player.velocity, cam, { grounded: player.grounded, motion, mode })
-    for (const sound of map.drainSounds()) audio.sound(sound)
+    for (const sound of map.drainSounds?.() ?? []) audio.sound(sound)
     audio.update(map.id, motion.wind, motion.sliding || motion.quicksand)
     renderer.render(scene, cam)
     if (time < nextUI) return

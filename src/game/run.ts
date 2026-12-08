@@ -8,7 +8,7 @@ import { sheathFocus } from '../actors/scabbard'
 import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact, windSlashContact, windSlashHit, windSlashRadius } from './combat'
-import { camps, closestCamp, Growth, totalFoes } from './field'
+import { camps, closestCamp, Growth, totalFoes, type SkillId } from './field'
 import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
@@ -53,6 +53,10 @@ export class Run {
   seed = 0
   growth = new Growth()
   defeated = new Set<number>()
+  completed = false
+  private safePosition = new Vector3()
+  private safeClock = 0
+  onCheckpointChange = () => {}
   fragments: Fragments
   private director = new CombatDirector()
   private defeats = new Map<number, Defeat>()
@@ -133,7 +137,7 @@ export class Run {
   practice = false
   deathTime = 0
   get learnedWindSlash() {
-    return this.parries > 0
+    return this.growth.owned.has('wind-slash')
   }
   get openingPhase(): 'parry' | 'followup' | 'travel' | null {
     if (this.practice)
@@ -162,7 +166,7 @@ export class Run {
     this.fragments = new Fragments(scene, physics)
     this.hero.traveler?.setFootGround(physics)
     this.flow.subscribe((state, previous) => {
-      if (state.mode !== previous.mode) this.input.setActive(state.mode === 'play')
+      if (state.mode !== previous.mode) this.input.setActive(state.mode === 'play', previous.mode !== 'opening')
     })
     this.effects.player = physics.pos
     this.effects.onAbsorb = () => this.sound.absorb()
@@ -183,6 +187,36 @@ export class Run {
     if (this.events.length > 240) this.events.shift()
     this.onEvent(name)
   }
+  learnSkill(skill: SkillId, spendUpgrade = true) {
+    if (this.mode !== 'play' || this.growth.owned.has(skill) || (spendUpgrade && !this.growth.pendingUpgrades))
+      return false
+    this.growth.owned.add(skill)
+    if (spendUpgrade) this.growth.pendingUpgrades--
+    this.emit('learn')
+    this.onCheckpointChange()
+    return true
+  }
+
+  private resetField() {
+    this.clearEncounter()
+    for (const e of this.enemies) {
+      e.rig.dispose()
+      this.effects.remove(e.id)
+    }
+    this.enemies.length = 0
+    this.fragments.clear()
+    this.effects.particles.length = 0
+    this.effects.trails.clear()
+    this.effects.resetField()
+    this.effects.hitboxes([])
+    this.hero.carry.reset()
+    this.hero.resetAction()
+    this.sword.reset()
+    this.input.clear()
+    this.debug = false
+    this.sound.resetCinema()
+  }
+
   private setMode(mode: PlayMode) {
     this.flow.go(mode)
   }
@@ -193,30 +227,17 @@ export class Run {
   ) {
     if (this.mode === 'opening') return
     const saved = practice ? undefined : options.checkpoint
-    this.clearEncounter()
-
     this.practice = practice
     this.seed = saved?.seed ?? seed
-    for (const e of this.enemies) {
-      e.rig.dispose()
-      this.effects.remove(e.id)
-    }
-    this.enemies = []
-    this.effects.particles = []
-    this.effects.trails.clear()
-    this.effects.hitboxes([])
-    this.fragments.clear()
+    this.resetField()
     this.defeated.clear()
+    this.completed = saved?.completed ?? false
     this.growth.reset()
-    this.hero.carry.reset()
-    this.hero.resetAction()
     this.uid = 0
     this.ending = this.xpNotice = this.lastXP = 0
     this.lastKill = -99
     this.fieldCount = practice ? 1 : totalFoes
     this.region = 0
-    this.effects.resetField()
-    this.sword.reset()
     this.lastFace = Math.PI
     this.physics.crowd = this.enemies
     this.events = []
@@ -271,7 +292,9 @@ export class Run {
       this.openingReleased = saved.tutorialReleased
       this.growth.level = saved.level
       this.growth.xp = saved.xp
-      this.growth.earned = saved.earned
+      this.growth.earned = saved.totalXp
+      this.growth.pendingUpgrades = saved.pendingUpgrades
+      saved.owned.forEach((skill) => this.growth.owned.add(skill))
       this.region = closestCamp(this.physics.pos.x, this.physics.pos.z)
     }
     this.sound.init()
@@ -296,17 +319,29 @@ export class Run {
         }),
       )
     this.kills = this.defeated.size
+    this.safePosition.copy(this.physics.pos)
+    this.safeClock = 0
     this.hero.update(0, this.physics.pos, this.physics.facing, 0, true, 0)
     if (!options.opening || !this.flow.opening('play')) this.setMode('play')
   }
+  private rememberSafePosition() {
+    const { pos, grounded } = this.physics
+    if (!grounded || Math.abs(pos.x) > 88.7 || Math.abs(pos.z) > 88.7 ||
+        Math.abs(pos.y - height(pos.x, pos.z)) > 0.16 ||
+        !this.physics.freeSpawn(pos.x, pos.z) ||
+        this.enemies.some((enemy) => enemy.hp > 0 && enemy.pos.distanceToSquared(pos) < (enemy.spec.r + 0.7) ** 2)) return
+    this.safePosition.copy(pos)
+  }
+
   checkpoint(): JourneySave | null {
-    if (this.practice || this.hp <= 0 || this.remaining <= 0) return null
+    if (this.practice || this.hp <= 0) return null
+    this.rememberSafePosition()
     const foes = Array<number>(totalFoes).fill(0)
     for (const foe of this.enemies)
       if (foe.id <= totalFoes && !this.defeated.has(foe.id)) foes[foe.id - 1] = foe.hp
     return {
       seed: this.seed,
-      position: [this.physics.pos.x, this.physics.pos.z],
+      position: [this.safePosition.x, this.safePosition.z],
       yaw: deltaAngle(0, this.input.yaw),
       facing: deltaAngle(0, this.physics.facing),
       pitch: this.input.pitch,
@@ -315,11 +350,15 @@ export class Run {
       elapsed: this.elapsed,
       level: this.growth.level,
       xp: this.growth.xp,
-      earned: this.growth.earned,
+      totalXp: this.growth.earned,
+      pendingUpgrades: this.growth.pendingUpgrades,
+      owned: [...this.growth.owned],
       parries: this.parries,
       counters: this.counters,
       tutorialReleased: this.openingReleased,
+      defeated: [...this.defeated].filter((id) => id <= totalFoes).sort((a, b) => a - b),
       foes,
+      completed: this.completed,
     }
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
@@ -353,21 +392,7 @@ export class Run {
   }
   title() {
     if (this.mode === 'opening') return
-    this.clearEncounter()
-
-    for (const e of this.enemies) {
-      e.rig.dispose()
-      this.effects.remove(e.id)
-    }
-    this.enemies.length = 0
-    this.fragments.clear()
-    this.hero.carry.reset()
-    this.hero.resetAction()
-    this.effects.resetField()
-    this.effects.trails.clear()
-    this.effects.particles.length = 0
-    this.effects.update(0)
-    this.effects.hitboxes([])
+    this.resetField()
     this.setMode('title')
   }
   pause() {
@@ -442,8 +467,11 @@ export class Run {
           this.emit('level')
         }
       }
-      if (this.practice || e.kind === 'duelist' || this.remaining === 0) this.ending = Math.max(2.05, e.duration + 1.05)
+      if (this.practice || this.remaining === 0 || (e.kind === 'duelist' && !this.completed))
+        this.ending = Math.max(2.05, e.duration + 1.05)
+      if (!this.practice && e.kind === 'duelist') this.completed = true
       this.emit('kill', e.id)
+      if (!this.practice && e.camp >= 0) this.onCheckpointChange()
     }
   }
   private prepareDefeat(e: Enemy, strike: Strike, force: number, forward: Vector3, execute: boolean) {
@@ -640,6 +668,7 @@ export class Run {
       if (e.kind === 'guardian') this.sound.stoneBreak(this.enemyPan(e))
       this.cueGuard('perfect')
       this.emit('parry', e.id)
+      this.learnSkill('wind-slash', false)
       if (projectile) {
         projectile.reflected = true
         projectile.dir.subVectors(e.pos, projectile.pos).y = 0
@@ -672,6 +701,7 @@ export class Run {
       this.emit('block', e.id)
     } else {
       this.sword.hit()
+      this.input.strike = 0
       this.hurt = 0.49
       this.sound.hurt()
       this.pulse = 0.5
@@ -789,6 +819,11 @@ export class Run {
       return
     }
     this.watchPosts()
+    this.safeClock += h
+    if (this.safeClock >= 0.25) {
+      this.safeClock = 0
+      this.rememberSafePosition()
+    }
     this.xpNotice = Math.max(0, this.xpNotice - h)
     this.guardFX = Math.max(0, this.guardFX - h)
     this.guardFeedbackTime = Math.max(0, this.guardFeedbackTime - h)
@@ -832,7 +867,7 @@ export class Run {
       this.emit('wind-step')
     }
     const dodging = this.dodgeTime > 0
-    const pressedCut = !dodging && i.strike > 0,
+    const pressedCut = !dodging && s.buffer === 0 && i.takeStrike(),
       pressedGuard = !dodging && i.guard > 0
     s.tick(h, actor, pressedCut, pressedGuard, {
       windSlash: !dodging && pressedWindSlash,
@@ -850,7 +885,7 @@ export class Run {
       s.stage >= 0 || s.guarding || s.stun > 0 || dodging,
     )
     i.sheath = 0
-    i.strike = i.guard = i.windSlash = 0
+    i.guard = i.windSlash = 0
     if (!frozen) i.dodge = 0
     if (s.started) {
       if (windSlash) {

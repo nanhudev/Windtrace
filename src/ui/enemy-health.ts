@@ -2,7 +2,7 @@ import { type PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../actors/enemy'
 import { TUNE, clamp, damp } from '../core/config'
 import type { Run } from '../game/run'
-import type { Settings } from '../flow/persistence'
+import type { EnemyBars } from '../flow/settings'
 
 type Health = { hp: number; trail: number; wait: number }
 export const freshMeter = (hp: number): Health => ({ hp, trail: hp, wait: 0 })
@@ -47,7 +47,7 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: Settings['enemyHealth'] = 'auto') {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars = 'combat') {
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
@@ -70,7 +70,7 @@ export class EnemyHealth {
         this.meters.delete(enemy)
         continue
       }
-      if (!root.visible || (strategy === 'off' && !attacking) || (strategy === 'auto' && !enemy.alert && fraction >= 1)) {
+      if (!root.visible || (strategy === 'hidden' && !attacking) || (strategy === 'combat' && !enemy.alert && fraction >= 1)) {
         if (existing) existing.box.hidden = existing.arc.hidden = true
         continue
       }
@@ -83,7 +83,7 @@ export class EnemyHealth {
       const distance = this.direction.length()
       const meter = existing ?? this.mount(enemy)
       this.warning(meter.arc, enemy, camera, attacking && distance < 26)
-      if (strategy === 'off' || distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
+      if (strategy === 'hidden' || distance >= 20 || this.screen.z < -1 || this.screen.z > 1 || Math.abs(this.screen.x) > 0.97 || Math.abs(this.screen.y) > 0.98) {
         meter.box.hidden = true
         continue
       }

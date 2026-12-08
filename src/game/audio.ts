@@ -1,6 +1,6 @@
 import { clamp } from '../core/config'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
-export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'menuVolume'
+export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'uiVolume'
 type Channel = 'effects' | 'opening' | 'menu' | 'master'
 
 export class Sound {
@@ -14,10 +14,12 @@ export class Sound {
   volume = 0.72
   effectsVolume = 1
   ambienceVolume = 1
-  menuVolume = 0.8
+  uiVolume = 0.8
   muted = false
   private openingMix?: GainNode
   private openingVoices = new Set<AudioScheduledSourceNode>()
+  private combatVoices = new Set<AudioScheduledSourceNode>()
+  private windStrength = 0.036
   init() {
     if (!this.ctx) {
       if (typeof AudioContext === 'undefined') return
@@ -29,15 +31,17 @@ export class Sound {
       }
       this.ctx = c
       this.mix = c.createGain()
+      this.mix.gain.value = this.muted ? 0 : this.volume * 0.57
       this.bus = c.createBiquadFilter()
       this.bus.type = 'lowpass'
       this.bus.frequency.value = 14500
       this.bus.connect(this.mix)
       this.effects = c.createGain()
+      this.effects.gain.value = this.effectsVolume
       this.effects.connect(this.bus)
       this.menu = c.createGain()
-      this.menu.gain.value = this.menuVolume
-      this.menu.connect(this.bus)
+      this.menu.gain.value = this.uiVolume
+      this.menu.connect(this.mix)
       this.mix.connect(c.destination)
       const buffer = c.createBuffer(1, c.sampleRate * 3, c.sampleRate),
         d = buffer.getChannelData(0)
@@ -61,13 +65,14 @@ export class Sound {
   level() {
     if (!this.ctx || !this.mix) return
     const now = this.ctx.currentTime
-    this.mix.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.57, now, 0.07)
+    this.mix.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.57, now, this.muted ? 0.008 : 0.07)
     this.effects?.gain.setTargetAtTime(this.effectsVolume, now, 0.07)
-    this.menu?.gain.setTargetAtTime(this.menuVolume, now, 0.05)
+    this.menu?.gain.setTargetAtTime(this.uiVolume, now, 0.05)
+    this.wind?.gain.setTargetAtTime(this.windStrength * this.ambienceVolume, now, 0.13)
   }
 
   menuChime() {
-    if (this.menuVolume <= 0) return
+    if (this.uiVolume <= 0) return
     this.init()
     this.tone(590, 402, 0.13, 0.064, 'triangle', 0, 0, 'menu')
     this.tone(1060, 1035, 0.23, 0.039, 'sine', 0.021, 0, 'menu')
@@ -76,11 +81,20 @@ export class Sound {
   previewVolume(key: VolumeSetting) {
     if (this[key] <= 0) return
     this.init()
-    if (key === 'menuVolume') this.menuChime()
+    if (key === 'uiVolume') this.menuChime()
     else if (key === 'ambienceVolume')
       this.air(270, 700, .58, .18 * this.ambienceVolume, .65, 0, 'master', .13)
     else this.tone(420, 333, .22, .15, 'triangle', 0, 0, key === 'volume' ? 'master' : 'effects')
   }
+  previewCombatSound() {
+    this.init()
+    this.hit()
+  }
+
+  previewUiSound() {
+    this.menuChime()
+  }
+
   private path(t: number, duration: number, level: number, pan: number, channel: Channel, attack: number) {
     const c = this.ctx!,
       g = c.createGain(),
@@ -115,12 +129,13 @@ export class Sound {
     o.connect(g)
     o.start(t)
     o.stop(t + dur + 0.012)
-    if (channel === 'opening') this.openingVoices.add(o)
+    const voices = channel === 'opening' ? this.openingVoices : channel === 'effects' ? this.combatVoices : undefined
+    voices?.add(o)
     o.onended = () => {
       o.disconnect()
       g.disconnect()
       p.disconnect()
-      this.openingVoices.delete(o)
+      voices?.delete(o)
     }
   }
   private air(
@@ -148,32 +163,34 @@ export class Sound {
     n.connect(b).connect(g)
     n.start(t, Math.random())
     n.stop(t + dur + 0.01)
-    if (channel === 'opening') this.openingVoices.add(n)
+    const voices = channel === 'opening' ? this.openingVoices : channel === 'effects' ? this.combatVoices : undefined
+    voices?.add(n)
     n.onended = () => {
       n.disconnect()
       b.disconnect()
       g.disconnect()
       p.disconnect()
-      this.openingVoices.delete(n)
+      voices?.delete(n)
     }
   }
   beginOpening() {
     if (!this.ctx || !this.bus) return
+    this.endOpening()
     this.openingMix = this.ctx.createGain()
     this.openingMix.connect(this.bus)
   }
   openingCue(cue: OpeningCue, strength = 1) {
     if (!this.openingMix) return
-    if ((cue === 'wind' ? this.ambienceVolume : this.menuVolume) <= 0) return
+    if ((cue === 'wind' ? this.ambienceVolume : this.uiVolume) <= 0) return
     if (cue === 'wind') {
       this.air(180, 420, 2.6, 0.38 * strength * this.ambienceVolume, 0.5, -0.23, 'opening', 0.9)
     } else if (cue === 'bell') {
-      this.tone(143, 141, 2.65, 0.25 * this.menuVolume, 'sine', 0, -0.27, 'opening')
-      this.tone(387, 384, 1.71, 0.10 * this.menuVolume, 'sine', 0.014, -0.27, 'opening')
-      this.tone(640, 637, 0.86, 0.047 * this.menuVolume, 'sine', 0.021, -0.22, 'opening')
+      this.tone(143, 141, 2.65, 0.25 * this.uiVolume, 'sine', 0, -0.27, 'opening')
+      this.tone(387, 384, 1.71, 0.10 * this.uiVolume, 'sine', 0.014, -0.27, 'opening')
+      this.tone(640, 637, 0.86, 0.047 * this.uiVolume, 'sine', 0.021, -0.22, 'opening')
     } else {
-      this.air(1480, 540, 0.18, 0.08 * this.menuVolume, 1.4, 0.13, 'opening')
-      this.tone(341, 184, 0.13, 0.055 * this.menuVolume, 'sine', 0.024, 0.11, 'opening')
+      this.air(1480, 540, 0.18, 0.08 * this.uiVolume, 1.4, 0.13, 'opening')
+      this.tone(341, 184, 0.13, 0.055 * this.uiVolume, 'sine', 0.024, 0.11, 'opening')
     }
   }
   endOpening() {
@@ -313,7 +330,20 @@ export class Sound {
     this.tone(141, 45, 0.25, 0.5, 'triangle')
     this.air(1100, 250, 0.16, 0.33)
   }
+  resetCinema() {
+    this.endOpening()
+    this.windStrength = 0.036
+    if (!this.ctx || !this.bus) return
+    const now = this.ctx.currentTime
+    for (const voice of this.combatVoices) voice.stop(now)
+    this.combatVoices.clear()
+    this.bus.frequency.cancelScheduledValues(now)
+    this.bus.frequency.setValueAtTime(14500, now)
+    this.wind?.gain.cancelScheduledValues(now)
+    this.wind?.gain.setValueAtTime(this.windStrength * this.ambienceVolume, now)
+  }
   cinema(amount: number, gust = 0) {
+    this.windStrength = 0.036 + amount * 0.045 + gust * 0.064
     if (this.ctx && this.bus) {
       this.bus.frequency.setTargetAtTime(
         14500 - amount * 10400,
@@ -321,7 +351,7 @@ export class Sound {
         0.045,
       )
       this.wind?.gain.setTargetAtTime(
-        (0.036 + amount * 0.045 + gust * 0.064) * this.ambienceVolume,
+        this.windStrength * this.ambienceVolume,
         this.ctx.currentTime,
         0.13,
       )

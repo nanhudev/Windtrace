@@ -2,7 +2,6 @@ import { TUNE } from '../core/config'
 export type CarryState = 'sheathed' | 'drawing' | 'drawn' | 'sheathing'
 export type Draw = 'attack' | 'guard' | 'manual' | 'alert'
 export class Carry {
-  autoSheath: number = TUNE.carry.idle
   state: CarryState = 'sheathed'
   reason: Draw = 'manual'
   duration = 1
@@ -10,6 +9,7 @@ export class Carry {
   serial = 0
   flourish = false
   quiet = 0
+  autoSheathAfter: number | null = TUNE.carry.idle
   private recentKill = false
   get immediate() {
     return this.reason === 'attack' || this.reason === 'guard'
@@ -75,7 +75,7 @@ export class Carry {
       return
     }
     this.quiet += dt
-    if (this.autoSheath > 0 && this.quiet + 1e-9 >= this.autoSheath) this.sheath(false)
+    if (this.autoSheathAfter !== null && this.quiet + 1e-9 >= this.autoSheathAfter) this.sheath(false)
   }
   advance(dt: number) {
     if (this.state !== 'drawing' && this.state !== 'sheathing') return

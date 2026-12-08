@@ -52,7 +52,7 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
   let lamps: ReturnType<typeof lighting> | undefined, particles: Particles | undefined
   const height = (x: number, z: number) => world?.height(x, z) ?? settings.height(x, z)
   return {
-    id, title, subtitle, size, height,
+    id, name: title, subtitle, size, height,
     build(s, renderer, physics) {
       if (world) throw Error('Map already mounted')
       scene = s
@@ -65,7 +65,7 @@ export function outdoor(settings: OutdoorSettings): WorldMapModule {
       detail = settings.decorate({ root, props, materials, particles, height, sky: look, play: (sound) => sounds.push(sound) })
       props.flush()
     },
-    update(dt, time, p, v, cam, frame) {
+    update(dt, time, p, v, cam, frame = { grounded: true, motion: ordinaryMotion, mode: 'walk' }) {
       clock.value = time
       const focus = frame.mode === 'fly' ? cam.position : p
       lamps?.update(focus, cam)

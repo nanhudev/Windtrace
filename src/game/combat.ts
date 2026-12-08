@@ -175,7 +175,8 @@ export class Sword {
     const startWindSlash = intent.windSlash && this.canCounter
     this.started = false
     this.drive = 0
-    this.buffer = Math.max(0, this.buffer - real)
+    // A queued click during a committed stroke waits for its authored link phase.
+    if (this.stage < 0) this.buffer = Math.max(0, this.buffer - real)
     this.guardBuffer = Math.max(0, this.guardBuffer - real)
     this.guardLeft = Math.max(0, this.guardLeft - real)
     this.guardCD = Math.max(0, this.guardCD - real)

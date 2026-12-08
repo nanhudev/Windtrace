@@ -38,6 +38,7 @@ mask.needsUpdate = true
 
 export const cloudUniforms = {
   cloudMask: { value: mask },
+  cloudShadows: { value: true },
   cloudTravel: { value: new Vector2() },
 }
 export function moveClouds(time: number) {
@@ -46,6 +47,7 @@ export function moveClouds(time: number) {
 
 // CPU particles sample the same light field as the surfaces they pass over.
 export function cloudSun(x: number, z: number) {
+  if (!cloudUniforms.cloudShadows.value) return 1
   const travel = cloudUniforms.cloudTravel.value
   const u = (x / span - travel.x) * size - .5
   const v = (z / span - travel.y) * size - .5
@@ -59,10 +61,12 @@ export function cloudSun(x: number, z: number) {
 export const cloudShader = `
 uniform sampler2D cloudMask;
 uniform vec2 cloudTravel;
+uniform bool cloudShadows;
 float cloudCover(vec2 ground) {
   return texture2D(cloudMask, ground / ${span.toFixed(1)} - cloudTravel).r;
 }
 float cloudLight(vec2 ground) {
+  if (!cloudShadows) return 1.;
   return 1. - .62 * smoothstep(.39,.69,cloudCover(ground));
 }
 `

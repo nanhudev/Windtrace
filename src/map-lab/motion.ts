@@ -59,7 +59,7 @@ export class Explorer {
     this.buffer = Math.max(0, this.buffer - dt)
     this.coyote = this.grounded ? .095 : Math.max(0, this.coyote - dt)
     this.landing = Math.max(0, this.landing - dt * 5)
-    const travel = this.map.movement({ pos: this.position, velocity: this.velocity, wish, grounded: this.grounded, sprint, time })
+    const travel = this.map.movement?.({ pos: this.position, velocity: this.velocity, wish, grounded: this.grounded, sprint, time }) ?? ordinaryMotion
     this.traversal = travel
     const base = (sprint ? 8.0 : 5.4) * travel.speed
     const drag = this.grounded ? travel.wind > .2 && !travel.sheltered ? 3.2 : 11.4 * travel.traction : 2.15

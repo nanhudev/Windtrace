@@ -50,18 +50,18 @@ export interface MapFrame {
 }
 export interface WorldMapModule {
   readonly id: MapId
-  readonly title: string
-  readonly subtitle: string
-  readonly size: number
+  readonly name: string
+  readonly subtitle?: string
+  readonly size?: number
   height(x: number, z: number): number
   build(scene: T.Scene, renderer: T.WebGLRenderer, physics: RAPIER.World): void
-  update(dt: number, time: number, playerPos: T.Vector3, playerVel: T.Vector3, cam: T.PerspectiveCamera, frame: MapFrame): void
+  update(dt: number, time: number, playerPos: T.Vector3, playerVel: T.Vector3, cam: T.PerspectiveCamera, frame?: MapFrame): void
   getSpawn(): Waypoint
   getWaypoints(): readonly Waypoint[]
-  movement(input: MotionInput): Readonly<Traversal>
-  slash(slash: Slash): void
-  activity(): Activity
-  drainSounds(): MapSound[]
+  movement?(input: MotionInput): Readonly<Traversal>
+  slash?(slash: Slash): void
+  activity?(): Activity
+  drainSounds?(): MapSound[]
   dispose(): void
 }
 

@@ -2,7 +2,7 @@ import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps } from '../game/field'
 import type { Run } from '../game/run'
-import type { Settings } from '../flow/persistence'
+import type { EnemyBars, Settings } from '../flow/settings'
 import { windSlashHelp } from './menu'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
 
@@ -88,7 +88,13 @@ export class HUD {
     this.enemies = new EnemyHealth(element('.enemy-meters'))
   }
 
-  update(g: Run, camera: PerspectiveCamera, dt: number, entry: number, settings: Settings) {
+  clear() {
+    this.lastRun = undefined
+    this.enemies.reset()
+    this.boss.hidden = true
+  }
+
+  update(g: Run, camera: PerspectiveCamera, dt: number, entry: number, settings: Readonly<Settings>) {
     if (g.mode !== 'play') return
     if (this.lastRun !== g.seed || this.lastTime > g.elapsed) {
       this.player = freshMeter(g.hp)
@@ -118,7 +124,7 @@ export class HUD {
     this.clock.textContent = seconds(g.elapsed)
     this.markZone(g, dt, entry)
     this.markWayfinding(g, camera)
-    this.markEnemies(g, camera, dt, settings.enemyHealth)
+    this.markEnemies(g, camera, dt, settings.enemyBars)
 
     const previousView = this.eyeView
     this.eyeView = g.input.firstPerson
@@ -134,7 +140,9 @@ export class HUD {
         Math.round(g.windSlashDamage) + ' HP</span>' :
           g.guardFeedback && g.guardFeedbackTime > 0 ? '<strong class="guard-text">' + guardHints[g.guardFeedback] + '</strong>' :
           g.openingPhase === 'followup' && g.elapsed < 10 ? '防反后按左键反击，或按 E 大斜斩' :
-            g.elapsed < 7.5 ? '刃光转白时轻点 Q 或右键防反 · 按住架刀' : ''
+            g.elapsed < 7.5 ? '刃光转白时轻点 ' +
+              (settings.guardBinding === 'mouse' ? '右键' : settings.guardBinding === 'keyboard' ? 'Q' : 'Q 或右键') +
+              ' 防反 · 按住架刀' : ''
     if (this.hint.dataset.message !== message) {
       this.hint.dataset.message = message
       this.hint.innerHTML = message
@@ -167,7 +175,7 @@ export class HUD {
     const pos = g.physics.pos
     const alive = g.enemies.filter(enemy => enemy.hp > 0)
     const boss = alive.find(enemy => enemy.spec.rank === 'boss')
-    let destination = boss ? camps[boss.camp].center : undefined
+    let destination = boss ? camps[boss.camp]?.center : undefined
     let label = '前往残塔'
     if (!destination && !g.practice) {
       let closest = Infinity
@@ -192,8 +200,8 @@ export class HUD {
     this.direction.style.transform = `rotate(${angle.toFixed(3)}rad)`
   }
 
-  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number, strategy: Settings['enemyHealth']) {
-    const boss = strategy === 'off' ? undefined : g.enemies.find(e => e.spec.rank === 'boss' && e.hp > 0 &&
+  private markEnemies(g: Run, camera: PerspectiveCamera, dt: number, strategy: EnemyBars) {
+    const boss = strategy === 'hidden' ? undefined : g.enemies.find(e => e.spec.rank === 'boss' && e.hp > 0 &&
       (e.alert || strategy === 'always' && e.pos.distanceToSquared(g.physics.pos) < 18 ** 2))
     this.boss.hidden = !boss
     if (boss) health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)

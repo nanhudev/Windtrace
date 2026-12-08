@@ -32,7 +32,7 @@ async function boot() {
     game = new Run(gameplay, physics, input, effects, new Sound()),
     session = new Session(game),
     world = new World(scene, film.renderer, physics),
-    ui = new Interface(session, camera, film),
+    ui = new Interface(session, camera, film, world),
     opening = new Opening(scene, game.sound),
     hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
@@ -71,6 +71,8 @@ async function boot() {
   titleView(0)
   game.flow.subscribe((state, previous) => {
     if (state.mode === 'opening') {
+      acc = 0
+      game.sound.resetCinema()
       const launch = state.target === 'play'
       const chase = launch ? camera : new ChaseCamera()
       chase.fov = camera.fov
@@ -88,6 +90,8 @@ async function boot() {
       opening.start(chase.camera, destination, !launch)
     } else if (previous.mode === 'opening') {
       opening.stop()
+      game.sound.resetCinema()
+      acc = 0
       gameplay.visible = true
     }
   })
@@ -219,9 +223,9 @@ async function boot() {
         visualTime += dt * game.worldRate
       sceneryTime = visualTime
       scenerySpeed = Math.hypot(physics.vel.x, physics.vel.z)
-      if (session.settings.reducedFlash) camera.impact = 0
-      else if (game.mode === 'play')
-        camera.impact = Math.max(camera.impact, game.pulse * session.settings.cameraShake)
+      const shake = session.settings.shake
+      if (session.settings.reducedFlash || shake === 0) camera.impact = 0
+      else if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse * shake)
       camera.update(
         dt,
         position,
