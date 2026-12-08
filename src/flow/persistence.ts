@@ -1,8 +1,5 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, closestCamp, fixedPosts, Growth, thresholds, totalFoes, type SkillId } from '../game/field'
-import { duelRules, type BreathSave } from '../game/duel'
-import { isTechnique, type Technique } from '../game/techniques'
-import { decodeWind, type WindSave } from '../game/wind-arts'
+import { bossId, camps, closestCamp, fixedPosts, totalFoes } from '../game/field'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
 
@@ -20,18 +17,10 @@ export type JourneySave = {
   firstPerson: boolean
   hp: number
   elapsed: number
-  level: number
-  xp: number
-  totalXp: number
-  pendingUpgrades: number
-  owned: SkillId[]
   parries: number
   counters: number
   tutorialReleased: boolean
   defeated: number[]
-  techniques?: Technique[]
-  breath?: BreathSave
-  wind?: WindSave
 
   foes: number[]
   completed: boolean
@@ -39,7 +28,7 @@ export type JourneySave = {
 
 export function summarizeJourney(save: JourneySave | null) {
   if (!save) return null
-  return { level: save.level, kills: save.defeated.length, total: totalFoes,
+  return { kills: save.defeated.length, total: totalFoes,
     region: camps[closestCamp(...save.position)].name, completed: save.completed }
 }
 
@@ -51,7 +40,6 @@ export type JourneyResult = {
 }
 
 const trialBestKey = 'windtrace.parry.best.v1'
-const previousThresholds = [50, 80, 110, 150] as const
 const legacyAppendedScouts = 2
 
 function numberIn(value: unknown, low: number, high: number): value is number {
@@ -64,9 +52,7 @@ function whole(value: unknown, high = Number.MAX_SAFE_INTEGER): value is number 
 
 export function decodeJourney(value: unknown, legacy = false): JourneySave | null {
   const s = record(value)
-  const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, level, xp, parries, counters, tutorialReleased, foes } = s
-  const totalXp = legacy ? s.earned : s.totalXp
-  const storedCurve = Array.isArray(s.techniques) ? thresholds : previousThresholds
+  const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, parries, counters, tutorialReleased, foes } = s
   if (
     !whole(seed, 0xffffffff) ||
     !Array.isArray(position) || position.length !== 2 ||
@@ -75,9 +61,6 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     (!legacy && !numberIn(facing, -Math.PI, Math.PI)) ||
     typeof firstPerson !== 'boolean' || !whole(hp, TUNE.health) || hp === 0 ||
     !numberIn(elapsed, 0, Number.MAX_SAFE_INTEGER) ||
-    !whole(level, thresholds.length + 1) || level < 1 ||
-    !whole(xp) || !whole(totalXp) || xp > totalXp ||
-    (level <= storedCurve.length && xp >= storedCurve[level - 1]) ||
     !whole(parries) || !whole(counters) ||
     !Array.isArray(foes) || (foes.length !== totalFoes && foes.length !== totalFoes + legacyAppendedScouts) || !foes.every((n: unknown) => whole(n, 10000))
   ) return null
@@ -92,31 +75,16 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
   const killed = currentFoes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
   const savedKills = foes.flatMap((hp, index) => hp === 0 ? [index + 1] : [])
   const defeated = legacy ? savedKills : s.defeated
-  const pendingUpgrades = legacy ? 0 : s.pendingUpgrades
-  const owned = legacy ? (parries > 0 ? ['wind-slash'] : []) : s.owned
   const completed = killed.includes(bossId)
   if (!Array.isArray(defeated) || new Set(defeated).size !== savedKills.length ||
       defeated.length !== savedKills.length || !savedKills.every((id) => defeated.includes(id)) ||
-      (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed)) ||
-      !whole(pendingUpgrades, level - 1) || !Array.isArray(owned) ||
-      owned.some((skill) => skill !== 'wind-slash') || new Set(owned).size !== owned.length) return null
+      (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed))) return null
 
-  const savedBreath = record(s.breath)
-  const breath = whole(savedBreath.charges, duelRules.maxBreaths) && whole(savedBreath.wind, 99) &&
-    whole(savedBreath.kills, 3) && whole(savedBreath.parries, 2)
-    ? { charges: savedBreath.charges, wind: savedBreath.wind, kills: savedBreath.kills, parries: savedBreath.parries } : undefined
-  const growth = new Growth()
-  growth.restore(totalXp, Array.isArray(s.techniques) ? s.techniques.filter(isTechnique) : [])
-  const wind = decodeWind(s.wind)
   return {
     seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
-    level: growth.level, xp: growth.xp, totalXp, pendingUpgrades: growth.pending, owned: [...owned], parries, counters,
-    ...(Array.isArray(s.techniques) ? { techniques: [...growth.selections] } : {}),
-    ...(wind ? { wind } : {}),
+    parries, counters,
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
-    ...(breath ? { breath } : {}),
-
   }
 }
 

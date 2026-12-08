@@ -1,7 +1,7 @@
 import {
   AnimationAction, AnimationClip, AnimationMixer, Euler, Object3D, Quaternion, Vector3,
 } from 'three'
-import { WIND_SLASH_STAGE, clamp, damp } from '../core/config'
+import { CHARGED_STAGE, clamp, damp } from '../core/config'
 import { Carry } from './carry'
 import type { Physics } from '../core/physics'
 import { Footwork } from './footwork'
@@ -235,7 +235,7 @@ export class TravelerPose {
       const extension = strokes[stage].hand * Math.sin(Math.PI * clamp(phase / .83, 0, 1))
       grip.set(.17 * Math.sin(angle), 1.138 + .27 * Math.sin(elevation) - .07 * load,
         .31 + .13 * Math.cos(angle) + extension)
-      if (stage === WIND_SLASH_STAGE) grip.y += .095 * Math.cos(phase * Math.PI)
+      if (stage === CHARGED_STAGE) grip.y += .095 * Math.cos(phase * Math.PI)
     } else if (guard) {
       grip.set(-.078, 1.192 + .012 * Math.sin(this.time * 4), .375)
       angle = -1.48 + .61 * m.wrist.value

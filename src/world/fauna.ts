@@ -4,7 +4,6 @@ import { daylight } from '../render/daylight'
 import { meadowHabitats } from '../game/field'
 import { faunaGeometry, type FaunaKind } from './fauna-models'
 
-export type FaunaPulse = 'repulse' | 'release' | 'aftershock'
 const rate = 1 / 24
 const flockSize = 5, clusterSize = 6
 const far = Number.POSITIVE_INFINITY
@@ -136,21 +135,6 @@ export class Fauna {
     this.birds = batch(scene, 'birds', this.flock.length * flockSize, this.clock)
     this.insects = batch(scene, 'insects', this.bloom.length * clusterSize, this.clock)
     this.animals = batch(scene, 'deer', this.deer.length, this.clock)
-  }
-
-  pulse(kind: FaunaPulse, origin: Readonly<T.Vector3>, facing: number) {
-    const reach = kind === 'release' ? 27 : kind === 'aftershock' ? 18 : 16
-    const fx = Math.sin(facing), fz = Math.cos(facing)
-    const send = (animal: Animal, limit: number) => {
-      if (Number.isFinite(animal.age)) return
-      const dx = animal.to.x - origin.x, dz = animal.to.z - origin.z, distance = Math.hypot(dx,dz)
-      if (distance > limit || Math.abs(animal.to.y - origin.y) > 7.5) return
-      if (kind === 'release' && distance > 4 && dx * fx + dz * fz < distance * .48) return
-      animal.alarm = Math.min(animal.alarm, distance / (kind === 'release' ? 31 : 23))
-      animal.turn = dx * fz - dz * fx < 0 ? -1 : 1
-    }
-    for (const bird of this.flock) send(bird, reach)
-    for (const deer of this.deer) send(deer, reach * .73)
   }
 
   private markWake(player: Readonly<T.Vector3>, active: boolean) {

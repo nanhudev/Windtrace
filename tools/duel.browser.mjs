@@ -118,8 +118,8 @@ export async function verifyDuel(page, url) {
     const { g, step, render } = window.travelerReview
     step(2)
     render()
-    const mark = g.scene.getObjectByName('combat-lock-diamond')
-    return { id: g.lock.target?.id, marker: mark.visible && mark.material.isShaderMaterial }
+    const mark = document.querySelector('.enemy-meter.locked:not([hidden])')
+    return { id: g.lock.target?.id, marker: !!mark }
   })
   assert.equal(primary.id, 14)
   assert.equal(primary.marker, true)
@@ -142,7 +142,6 @@ export async function verifyDuel(page, url) {
   const check = await page.evaluate(async () => {
     const { g, step, render, film } = window.travelerReview
     const { attacks } = await import('/src/game/enemy-attacks.ts')
-    const { DuelDefense } = await import('/src/game/duel.ts')
     const { camps } = await import('/src/game/field.ts')
     const key = (code, type) => document.dispatchEvent(new KeyboardEvent(type, { code }))
     const press = (code) => { key(code, 'keydown'); key(code, 'keyup') }
@@ -171,19 +170,18 @@ export async function verifyDuel(page, url) {
     const guardian = g.spawn('guardian', 0, 3.36)
     guardian.face = 0
     guardian.wind(attacks.guardian[2])
-    const styles = new Set()
+    const colors = new Set()
     const sample = () => {
-      const mode = g.effects.signals.marker(guardian.id)?.material.uniforms.mode.value
-      if (mode !== undefined) styles.add(mode)
+      const mark = g.effects.signals.marker(guardian.id)
+      if (mark) colors.add(mark.material.uniforms.tint.value.getHexString())
     }
-    step(18)
-    sample()
+    for (let frame = 0; frame < 65; frame++) { step(1); sample() }
     render()
     const dangerFrame = film.canvas.toDataURL('image/png')
     key('KeyQ', 'keydown')
     for (let frame = 0; frame < 124 && g.hp === 100; frame++) { step(1); sample() }
     key('KeyQ', 'keyup')
-    const danger = { hp: g.hp, parries: g.parries, styles: [...styles] }
+    const danger = { hp: g.hp, parries: g.parries, colors: [...colors] }
 
     const evadeWith = (code) => {
       start()
@@ -193,23 +191,10 @@ export async function verifyDuel(page, url) {
       until(() => e.secondsToImpact <= (code === 'Space' ? .13 : .065))
       press(code)
       until(() => g.dodgeSlow > 0 || g.hp < 100, 28)
-      return { wind: g.defense.wind, hp: g.hp, open: e.exposed, slow: g.dodgeSlow }
+      return { hp: g.hp, open: e.exposed, slow: g.dodgeSlow }
     }
     const dash = evadeWith('ShiftLeft')
     const jump = evadeWith('Space')
-
-    start()
-    g.hp = 38
-    press('KeyH')
-    step(71)
-    const beforeHeal = g.hp
-    step(2)
-    const heal = { beforeHeal, hp: g.hp, charges: g.defense.charges, save: g.checkpoint()?.breath }
-    const stock = new DuelDefense()
-    stock.charges = 1
-    for (let i = 0; i < 4; i++) stock.kill()
-    for (let i = 0; i < 3; i++) stock.parry()
-    const refills = stock.charges
 
     start()
     const first = g.spawn('roamer', 0, 3.35)
@@ -224,25 +209,18 @@ export async function verifyDuel(page, url) {
     g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))
     window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }))
     until(() => g.events.some(event => event.name === 'riposte-finisher'))
-    const finisher = { hp: g.hp, wind: g.defense.wind, foeHP: first.hp }
+    const finisher = { hp: g.hp, foeHP: first.hp }
 
     start()
     const scout = g.spawn('wisp', 0, -1.5)
     scout.face = 0
     scout.wind()
-    const arrowCue = until(() => g.events.some(event => event.name === 'wind-arrow-cue'), 280)
+    const arrowCue = until(() => g.events.some(event => event.name === 'arrow-cue'), 280)
     if (arrowCue) press('KeyQ')
     const reflected = until(() => scout.hp < 42, 240) && g.events.some(event => event.name === 'reflect')
     const arrow = { cue: arrowCue, reflected, hp: g.hp, damage: 42 - scout.hp }
 
     start()
-    const unseen = g.spawn('roamer', -3.4, 10.5)
-    unseen.face = Math.PI
-    unseen.wind()
-    step(1)
-    render()
-    const offscreen = g.effects.signals.edgeVisible
-    g.start(571)
     const boss = g.enemies.find(e => e.kind === 'duelist')
     const outsider = g.enemies.find(e => e.ranged)
     const [x, z] = camps[boss.camp].center
@@ -251,7 +229,7 @@ export async function verifyDuel(page, url) {
     outsider.wind()
     step(2)
     const altar = { isolated: g.duelArena, boss: boss.alert, outsider: outsider.state, attack: outsider.attackLive }
-    return { guard, danger, dangerFrame, dash, jump, heal, refills, opening, finisher, offscreen, altar, arrow }
+    return { guard, danger, dangerFrame, dash, jump, opening, finisher, altar, arrow }
   })
   const { dangerFrame, ...results } = check
   console.log('World combat checks', JSON.stringify(results))
@@ -261,59 +239,15 @@ export async function verifyDuel(page, url) {
   assert.equal(check.guard.parries, 0)
   assert.ok(check.danger.hp < 100)
   assert.equal(check.danger.parries, 0)
-  assert.deepEqual(check.danger.styles, [2])
-  for (const { hp, wind, open, slow } of [check.dash, check.jump]) {
+  assert.deepEqual(check.danger.colors, ['ac493e'])
+  for (const { hp, open, slow } of [check.dash, check.jump]) {
     assert.equal(hp, 100)
-    assert.equal(wind, 38)
     assert.ok(open > 0)
     assert.ok(slow >= .39)
   }
-  assert.equal(check.heal.beforeHeal, 38)
-  assert.equal(check.heal.hp, 78)
-  assert.equal(check.heal.charges, 2)
-  assert.equal(check.heal.save.charges, 2)
-  assert.equal(check.refills, 3)
-  assert.equal(check.offscreen, true)
   assert.deepEqual(check.arrow, { cue: true, reflected: true, hp: 100, damage: 27 })
   assert.deepEqual(check.altar, { isolated: true, boss: true, outsider: 'returning', attack: false })
   assert.deepEqual(check.opening, { window: 1.8, posture: 1, broken: 0 })
-  assert.ok(check.finisher.hp >= 89 && check.finisher.wind >= 52 && check.finisher.foeHP < 20)
+  assert.ok(check.finisher.hp >= 89 && check.finisher.foeHP < 20)
   await writeFile('QA/attack-warning-danger.png', Buffer.from(dangerFrame.split(',')[1], 'base64'))
-}
-
-export async function sampleCombatPerformance(page) {
-  await page.setViewportSize({ width: 768, height: 432 })
-  const result = await page.evaluate(() => new Promise(resolve => {
-    const check = window.warningCheck
-    check.next = 'done'
-    check.hold = ''
-    check.benchmark = true
-    for (const type of ['keydown', 'keyup']) {
-      document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
-    }
-    const canvas = document.querySelector('#game')
-    const gl = canvas.getContext('webgl2')
-    const info = gl?.getExtension('WEBGL_debug_renderer_info')
-    const intervals = []
-    let first, last
-    const sample = (time) => {
-      first ??= time
-      if (last !== undefined) intervals.push(time - last)
-      last = time
-      if (time - first < 3500 || (intervals.length < 8 && time - first < 12_000)) return requestAnimationFrame(sample)
-      check.benchmark = false
-      const sorted = intervals.sort((a, b) => a - b)
-      resolve({
-        frames: intervals.length, fps: intervals.length * 1000 / (time - first),
-        p95: sorted[Math.max(0, Math.ceil(sorted.length * .95) - 1)],
-        resolution: [canvas.width, canvas.height],
-        renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
-        f3: document.querySelector('#debug').textContent,
-      })
-    }
-    requestAnimationFrame(sample)
-  }))
-  console.log('Full-render trial performance', JSON.stringify(result))
-  assert.ok(result.frames > 0 && Number.isFinite(result.p95))
-  assert.match(result.f3, /FPS/)
 }

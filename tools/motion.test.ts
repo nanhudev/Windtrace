@@ -5,11 +5,11 @@ import { Mesh, Vector3, type Object3D } from 'three'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
 import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
-import { IAI_STAGE, WIND_SLASH_STAGE, TUNE } from '../src/core/config'
+import { IAI_STAGE, CHARGED_STAGE, TUNE } from '../src/core/config'
 
 test('each strike loads, accelerates through contact, overshoots and returns', () => {
   for (let stage = 0; stage <= IAI_STAGE; stage++) {
-    const clip = stage === IAI_STAGE ? TUNE.combat.iai : stage === WIND_SLASH_STAGE ? TUNE.combat.windSlash : stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
+    const clip = stage === IAI_STAGE ? TUNE.combat.iai : stage === CHARGED_STAGE ? TUNE.combat.charged : stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
     const sample = Array.from({ length: 101 }, (_, i) =>
       strikeTravel(stage, i / 100),
     )

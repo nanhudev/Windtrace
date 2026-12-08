@@ -1,6 +1,5 @@
-export const WIND_SLASH_STAGE = 4
+export const CHARGED_STAGE = 4
 export const IAI_STAGE = 5
-export const AIR_IAI_STAGE = 6
 export const TUNE = {
   step: 1 / 120,
   maxFrame: 0.1,
@@ -30,9 +29,9 @@ export const TUNE = {
   combat: {
     inputBuffer: 0.24,
     comboGrace: 0.28,
-    skillBuffer: 0.21,
-    assistStep: 0.34,
-    assistSpeed: 3.2,
+    chargeHold: 0.38,
+    assistStep: 0.45,
+    assistSpeed: 4.0,
     guardWindow: 0.21,
     guardPose: 0.32,
     guardRaise: 0.12,
@@ -99,15 +98,8 @@ export const TUNE = {
       },
     ],
     iai: { duration: 0.36, open: 0.30, close: 0.62, chain: 0.54, guardCancel: 0.50, hitCancel: 0.45, damage: 24 },
-    airIai: { duration: 0.33, open: 0.23, close: 0.75, guardCancel: 0.70, hitCancel: 0.59, damage: 24 },
     counter: { duration: 0.35, open: 0.11, close: 0.64, guardCancel: 0.69, hitCancel: 0.51, damage: 62 },
-    windSlash: {
-      duration: 0.53,
-      open: 0.24,
-      close: 0.70,
-      damageByRank: { normal: 32, elite: 38, boss: 34 },
-      executeRatio: { normal: 0.2, elite: 0.1, boss: 0 },
-    },
+    charged: { duration: .57, open: .29, close: .69, guardCancel: .67, hitCancel: .51, damage: 46 },
   },
   carry: {
     attackDraw: 0.11,

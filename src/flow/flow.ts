@@ -1,4 +1,4 @@
-export type PlayMode = 'title' | 'play' | 'pause' | 'insight' | 'won' | 'lost'
+export type PlayMode = 'title' | 'play' | 'pause' | 'won' | 'lost'
 export type Mode = PlayMode | 'opening'
 export type Panel = 'home' | 'settings' | 'replace'
 type OpeningTarget = 'title' | 'pause' | 'play'
@@ -9,9 +9,8 @@ export type FlowState =
 
 const exits: Record<PlayMode, readonly PlayMode[]> = {
   title: ['play'],
-  play: ['pause', 'insight', 'won', 'lost', 'title'],
+  play: ['pause', 'won', 'lost', 'title'],
   pause: ['play', 'title'],
-  insight: ['play', 'title'],
   won: ['title', 'play'],
   lost: ['title', 'play'],
 }
@@ -54,7 +53,7 @@ export class GameFlow {
 
   opening(target: OpeningTarget) {
     const state = this.current
-    if (state.mode === 'opening' || state.mode === 'play' || state.mode === 'insight') return false
+    if (state.mode === 'opening' || state.mode === 'play') return false
     if (target !== 'play' && state.mode !== target) return false
     return this.enter({
       mode: 'opening',
