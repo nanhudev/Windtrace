@@ -1,20 +1,18 @@
-import { Object3D, Quaternion, Vector3 } from 'three'
-import { clamp, deltaAngle } from '../core/config'
-import type { Carry } from './carry'
+import { Matrix4, Object3D, Quaternion, Vector3 } from 'three'
+import { clamp } from '../core/config'
+import { Carry } from './carry'
+import { solveLimb } from './limbs'
 
 const v = () => new Vector3(),
   q = () => new Quaternion()
-const down = v().set(0, -1, 0),
-  axisY = v().set(0, 1, 0)
+const axisY = v().set(0, 1, 0)
 const bladeBasis = q().setFromAxisAngle(v().set(1, 0, 0), Math.PI / 2)
 const R = v(),
-  T = v(),
   W = v(),
   E = v(),
   P = v(),
   D = v(),
-  N = v(),
-  S = v()
+  N = v()
 const forward = v().set(0, 0, 1)
 const rotation = q(),
   inverse = q()
@@ -26,14 +24,7 @@ const settle = (n: number) => {
   const t = clamp(n, 0, 1)
   return t * t * t * (10 + t * (-15 + 6 * t))
 }
-export const sheathPhases = {
-  align: 0.43,
-  slide: 0.5,
-  slow: 0.66,
-  push: 0.79,
-  seat: 0.86,
-  release: 0.88,
-} as const
+export const sheathPhases = { align: 0.48, slide: 0.52, slow: 0.67, seat: 0.86 } as const
 
 export function sheathFocus(carry: Carry) {
   if (carry.state !== 'sheathing') return 0
@@ -41,7 +32,6 @@ export function sheathFocus(carry: Carry) {
   return ease((carry.phase - slide) / (slow - slide)) *
     (1 - ease((carry.phase - seat) / (1 - seat)))
 }
-
 const mouthY = 0.104,
   guardZ = 0.129
 export type MetalBeat = 'draw' | 'flick' | 'slide' | 'seat'
@@ -55,37 +45,9 @@ function reachHand(
   root: Object3D,
 ) {
   if (weight < 0.001) return
-  const upper = nodes['Arm' + side],
-    fore = nodes['Fore' + side],
-    hand = nodes['Hand' + side]
-  upper.getWorldPosition(S)
-  hand.getWorldPosition(T).lerp(target, weight)
-  D.subVectors(T, S)
-  const len = D.length()
-  if (len < 0.001) return
-  D.divideScalar(len)
-  const scale = root.scale.x,
-    a = 0.285 * scale,
-    b = 0.26 * scale,
-    distance = clamp(len, 0.05, (a + b) * 0.999)
-  T.copy(S).addScaledVector(D, distance)
-  P.set(side === 'L' ? 0.8 : -0.8, 1.01, -0.1)
+  P.set(side === 'L' ? .78 : -.78,1.05,-.09)
   root.localToWorld(P)
-  P.sub(S).addScaledVector(D, -P.dot(D)).normalize()
-  const along = (a * a - b * b + distance * distance) / (2 * distance)
-  E.copy(S)
-    .addScaledVector(D, along)
-    .addScaledVector(P, Math.sqrt(Math.max(0, a * a - along * along)))
-  const orient = (joint: Object3D, direction: Vector3) => {
-    joint.parent!.getWorldQuaternion(inverse).invert()
-    joint.quaternion.setFromUnitVectors(
-      down,
-      direction.normalize().applyQuaternion(inverse),
-    )
-    joint.updateWorldMatrix(false, false)
-  }
-  orient(upper, N.subVectors(E, S))
-  orient(fore, N.subVectors(T, E))
+  solveLimb(nodes['Arm'+side],nodes['Fore'+side],nodes['Hand'+side],target,P,weight,root.scale.x)
 }
 export class Scabbard {
   mouth = v()
@@ -105,12 +67,70 @@ export class Scabbard {
   private pull = 0
   private axial = false
   private lastPhase = 0
+  private latestPos=v()
+  private latestRot=q()
+  private sampled=false
+  capture(){
+    this.localPose(this.n.Weapon,this.latestPos,this.latestRot)
+    this.sampled=true
+  }
+  private chestSpace=new Matrix4()
+  private chestRotation=q()
+  private torsoRay=v()
+  private armOrigin=v()
+  private constrainedGrip = v()
+  private rightShoulder = v()
+  private leftShoulder = v()
+  private extendedPosition = v()
+  private extendedAxis = v()
+  private seatedRotation = q().setFromUnitVectors(axisY, v().set(-.13, .48, .87).normalize())
+  private extendedRotation = q()
+  private get clearance() { return this.n.TsukaRear ? .023 : .065 }
+  private limitGrip(p:Vector3) {
+    if(!this.n.TsukaRear)return
+    this.n.ArmR.getWorldPosition(this.armOrigin)
+    this.root.worldToLocal(this.armOrigin)
+    const max=(this.n.ForeR.position.length()+this.n.HandR.position.length())*.984
+    this.torsoRay.subVectors(p,this.armOrigin).clampLength(0,max)
+    p.copy(this.armOrigin).add(this.torsoRay)
+  }
+  private keepOutside(p:Vector3,o:Quaternion) {
+    if(!this.n.TsukaRear) return
+    const chest=this.n.Chest
+    chest.updateWorldMatrix(true,false)
+    this.chestSpace.copy(chest.matrixWorld).invert().multiply(this.root.matrixWorld)
+    const origin=E.copy(p).applyMatrix4(this.chestSpace)
+    const dir=this.torsoRay.copy(forward).applyQuaternion(o).transformDirection(this.chestSpace)
+    let shift=0
+    for(let k=0;k<=30;k++) {
+      const t=.129+(this.length-.129)*k/30
+      const x=origin.x+t*dir.x,y=origin.y+t*dir.y,z=origin.z+t*dir.z
+      if(y<-.14 || y>.33 || Math.abs(x)>=.195)continue
+      const edge=.153*Math.sqrt(Math.max(0,1-(x/.195)**2))
+      if(z>=-edge-.015 && z<edge) shift=Math.max(shift,edge-z+.008)
+    }
+    if(shift>0) {
+      this.root.getWorldQuaternion(inverse).invert()
+      chest.getWorldQuaternion(this.chestRotation).premultiply(inverse)
+      p.addScaledVector(N.copy(forward).applyQuaternion(this.chestRotation),shift)
+    }
+  }
+  private bladeTurn(from:Quaternion,to:Quaternion,u:number) {
+    D.copy(forward).applyQuaternion(from);N.copy(forward).applyQuaternion(to)
+    const a=Math.atan2(D.x,D.z), b=Math.atan2(N.x,N.z)
+    const yaw=a+(b-a)*u
+    const pitch=Math.asin(clamp(D.y,-1,1))*(1-u)+Math.asin(clamp(N.y,-1,1))*u
+    P.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
+    D.copy(forward).applyQuaternion(this.outRot)
+    this.outRot.premultiply(rotation.setFromUnitVectors(D,P))
+  }
   private reachWeight = 0
   constructor(
     private root: Object3D,
     private n: Record<string, Object3D>,
     private length: number,
   ) {}
+  get handAtMouth() { return this.reachWeight }
   private localPose(
     object: Object3D,
     position: Vector3,
@@ -124,17 +144,41 @@ export class Scabbard {
   private setPull(value: number) {
     this.pull = value
     const sheath = this.n.Sheath
-    sheath.position.set(
-      0.246 + 0.339 * value,
-      0.082 + 0.172 * value,
-      0.012 - 0.457 * value,
-    )
-    R.set(
-      -0.13 - 0.645 * value,
-      0.48 - 0.34 * value,
-      0.87 - 0.255 * value,
-    ).normalize()
-    sheath.quaternion.setFromUnitVectors(axisY, R)
+    sheath.position.set(.246, .082, .012)
+    sheath.quaternion.copy(this.seatedRotation)
+    if (value > 0 && this.n.TsukaRear) {
+      // Use the current shoulder span to draw the long blade across the front of the body.
+      // The left hand presents the saya outboard and the right hand pulls on its bore axis.
+      this.n.ArmL.getWorldPosition(this.leftShoulder)
+      this.n.ArmR.getWorldPosition(this.rightShoulder)
+      this.root.worldToLocal(this.leftShoulder)
+      this.root.worldToLocal(this.rightShoulder)
+      this.extendedAxis.subVectors(this.rightShoulder, this.leftShoulder).normalize()
+      this.extendedAxis.z += .055
+      this.extendedAxis.y += .022
+      this.extendedAxis.normalize()
+      const leftReach = this.n.ForeL.position.length() + this.n.HandL.position.length()
+      const rightReach = this.n.ForeR.position.length() + this.n.HandR.position.length()
+      const span = N.subVectors(this.rightShoulder, this.leftShoulder).dot(this.extendedAxis)
+      const handSpace = this.length + this.clearance - span
+      const spread = handSpace * leftReach / (leftReach + rightReach)
+      this.extendedPosition.copy(this.leftShoulder)
+        .addScaledVector(this.extendedAxis, -spread - mouthY)
+      this.extendedPosition.y -= .080
+      this.extendedPosition.z += .155
+      this.root.localToWorld(this.extendedPosition)
+      sheath.parent!.worldToLocal(this.extendedPosition)
+      this.root.getWorldQuaternion(rotation)
+      sheath.parent!.getWorldQuaternion(inverse).invert()
+      this.extendedAxis.applyQuaternion(rotation).applyQuaternion(inverse)
+      this.extendedRotation.setFromUnitVectors(axisY, this.extendedAxis)
+      sheath.position.lerp(this.extendedPosition, value)
+      sheath.quaternion.slerp(this.extendedRotation, value)
+    } else if (value > 0) {
+      sheath.position.add(R.set(.339, .172, -.457).multiplyScalar(value))
+      R.set(-.13-.645*value, .48-.34*value, .87-.255*value).normalize()
+      sheath.quaternion.setFromUnitVectors(axisY, R)
+    }
     sheath.updateWorldMatrix(true, false)
     this.mouth.set(0, mouthY, 0)
     sheath.localToWorld(this.mouth)
@@ -145,14 +189,14 @@ export class Scabbard {
     w.quaternion.copy(bladeBasis)
     w.position.set(
       0,
-      mouthY + guardZ + slide * (this.length - guardZ + 0.065),
+      mouthY + guardZ + slide * (this.length - guardZ + this.clearance),
       0,
     )
     this.sliding = slide
   }
   private alignment() {
     const s = this.n.Sheath
-    this.alignedPos.set(0, mouthY + this.length + 0.065, 0)
+    this.alignedPos.set(0, mouthY + this.length + this.clearance, 0)
     s.localToWorld(this.alignedPos)
     this.root.worldToLocal(this.alignedPos)
     this.root.getWorldQuaternion(inverse).invert()
@@ -160,20 +204,23 @@ export class Scabbard {
       .premultiply(inverse)
       .multiply(bladeBasis)
   }
-  private free(p: Vector3, o: Quaternion) {
+  private free(p: Vector3, o: Quaternion, transition: number) {
     const w = this.n.Weapon
     if (w.parent !== this.root) this.root.add(w)
+    this.constrainedGrip.copy(p)
+    this.limitGrip(this.constrainedGrip)
+    this.keepOutside(this.constrainedGrip, o)
+    p.lerp(this.constrainedGrip, Math.sin(Math.PI * transition) ** .42)
     w.position.copy(p)
     w.quaternion.copy(o)
-  }
-  captureTransition(carry: Carry) {
-    if (carry.serial !== this.previous)
-      this.localPose(this.n.Weapon, this.fromPos, this.fromRot)
   }
   update(carry: Carry, dt: number) {
     const { Weapon: w, HandR: hand, Sheath: s } = this.n
     if (carry.serial !== this.previous) {
       this.previous = carry.serial
+      if(this.sampled){
+        this.fromPos.copy(this.latestPos);this.fromRot.copy(this.latestRot)
+      } else this.localPose(w,this.fromPos,this.fromRot)
       this.fromSlide = this.sliding
       this.fromPull = this.pull
       this.axial = w.parent === s
@@ -206,7 +253,7 @@ export class Scabbard {
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.dock(this.fromSlide + (1 - this.fromSlide) * u)
       } else {
-        const u = ease(this.axial ? (phase - clearAt) / (1 - clearAt) : phase)
+        const u = settle(this.axial ? (phase - clearAt) / (1 - clearAt) : phase)
         this.setPull((this.axial ? 1 : this.fromPull) * (1 - u))
         // The end of the guided slide is a fixed reference in actor space.
         if (this.axial) {
@@ -228,58 +275,50 @@ export class Scabbard {
         )
         // Separate blade direction from grip roll. A shortest quaternion between
         // two rolled wrists can flip the point over the hood during an iai draw.
-        if (this.axial) {
-          D.copy(forward).applyQuaternion(this.alignedRot)
-          N.copy(forward).applyQuaternion(this.heldRot)
-          const start = Math.atan2(D.x, D.z)
-          const yaw = start + deltaAngle(start, Math.atan2(N.x, N.z)) * u
-          const pitch =
-            Math.asin(clamp(D.y, -1, 1)) * (1 - u) +
-            Math.asin(clamp(N.y, -1, 1)) * u
-          P.set(
-            Math.sin(yaw) * Math.cos(pitch),
-            Math.sin(pitch),
-            Math.cos(yaw) * Math.cos(pitch),
-          )
-          D.copy(forward).applyQuaternion(this.outRot)
-          this.outRot.premultiply(rotation.setFromUnitVectors(D, P))
-        }
-        this.free(this.outPos, this.outRot)
+        this.bladeTurn(this.axial ? this.alignedRot : this.fromRot,this.heldRot,u)
+        this.free(this.outPos, this.outRot, u)
         this.sliding = 1
       }
-      this.reachWeight = Math.sin(Math.PI * phase)
+      this.reachWeight = ease((phase + .04) / .22) * (1 - ease((phase - clearAt) / .48))
     } else {
-      const { align, slide, seat, release } = sheathPhases
-      const seek = carry.flourish && !this.axial ? 0.19 : 0
-      if (!this.axial && phase < align) {
+      const { align, slide, seat } = sheathPhases
+      const seek = carry.flourish ? 0.17 : 0
+      if(this.axial){
+        // Reversing a manual draw before the tip has cleared the mouth stays in its bore.
+        const insert=settle(phase/seat)
+        this.setPull(this.fromPull*(1-insert))
+        this.dock(this.fromSlide*(1-insert))
+      } else if (phase < align) {
         const u = settle((phase - seek) / (align - seek))
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.alignment()
         this.outPos.lerpVectors(this.fromPos, this.alignedPos, u)
-        this.outPos.x -= 0.18 * Math.sin(Math.PI * u)
-        this.outPos.z += 0.4 * Math.sin(Math.PI * u)
+        this.outPos.x -= 0.34 * Math.sin(Math.PI * u)
+        this.outPos.z += 0.31 * Math.sin(Math.PI * u)
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
+        this.bladeTurn(this.fromRot,this.alignedRot,u)
         if (phase < seek) {
           const snap = Math.sin(Math.PI * settle(phase / seek))
           this.outPos.y -= 0.12 * snap
           rotation.setFromAxisAngle(axisY, -0.36 * snap)
           this.outRot.premultiply(rotation)
         }
-        this.free(this.outPos, this.outRot)
+        this.free(this.outPos, this.outRot, u)
       } else {
-        // One continuous slide follows the alignment beat, with a long deceleration into the latch.
-        const t = clamp((phase - slide) / (seat - slide), 0, 1)
-        const travel = settle(t + 0.22 * t * (1 - t))
-        const remaining = 1 - travel
-        this.setPull((this.axial ? this.fromPull : 1) * remaining)
-        this.dock((this.axial ? this.fromSlide : 1) * remaining)
+        // One axial slide decelerates to the collar. Hold on the mouth before entry and
+        // keep both hands in contact for thirty milliseconds after the latch.
+        const travel = clamp((phase - slide) / (seat - slide), 0, 1)
+        const insert = settle(travel + .22 * travel * (1 - travel))
+        this.setPull(1 - insert)
+        this.dock(1 - insert)
       }
-      if (seek > 0 && this.lastPhase < 0.14 && phase >= 0.14)
+      if (carry.flourish && this.lastPhase < 0.14 && phase >= 0.14)
         this.onBeat('flick')
       if (this.lastPhase < slide && phase >= slide) this.onBeat('slide')
       if (this.lastPhase < seat && phase >= seat) this.onBeat('seat')
-      rightWeight = 1 - settle((phase - release) / (1 - release))
-      this.reachWeight = settle(phase / 0.26) * rightWeight
+      const release = seat + .030 / carry.duration
+      rightWeight = 1 - settle((phase - release) / (1-release))
+      this.reachWeight = settle(phase / .26) * rightWeight
     }
     // The weapon has its own parent during the overlay. Both hands follow the currently posed prop.
     w.getWorldPosition(W)

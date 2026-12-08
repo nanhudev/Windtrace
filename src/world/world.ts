@@ -9,26 +9,51 @@ import {
   sunOffset,
 } from '../render/daylight'
 import { Air } from './air'
-import { actorShadowLayer } from '../render/actor-draw'
 import { Physics } from '../core/physics'
 import { rng } from '../core/config'
-const skyFrag = `varying vec3 dir;uniform float time;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
-float fb(vec2 p){return noise(p)*.52+noise(p*2.13+1.2)*.265+noise(p*4.53+5.)*.142+noise(p*9.3)*.073;}
-void main(){vec3 d=normalize(dir);float h=clamp(d.y,0.,1.);vec3 sky=mix(vec3(.39,.51,.55),vec3(.051,.161,.265),pow(h,.48));vec3 sun=normalize(vec3(-36.,18.,19.));float sunNear=max(0.,dot(d,sun));
-sky+=vec3(.41,.205,.07)*pow(sunNear,15.);vec2 uv=d.xz/(max(.0,d.y)+.105);vec2 p=uv*vec2(1.6,3.35)+vec2(time*.0019,0);float field=fb(p*.87)+.07*sin(p.y*4.);float cloud=smoothstep(.55,.69,field)*smoothstep(.014,.12,h);vec3 cv=mix(vec3(.48,.52,.54),vec3(1.01,.94,.81),smoothstep(.51,.70,field));sky=mix(sky,cv,cloud*.64);sky+=vec3(1.45,.95,.49)*smoothstep(.9991,.9997,sunNear)*(1.-cloud*.55);gl_FragColor=vec4(sky,1.);}`
-const shadowRight = new T.Vector3(0, 1, 0).cross(sunDirection).normalize()
-const shadowUp = new T.Vector3().crossVectors(sunDirection, shadowRight)
+const skyFrag = `
+varying vec3 dir;
+uniform float time;
+uniform vec3 key;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
+    mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y);
+}
+float cloudShape(vec2 p) {
+  return noise(p) * .52 + noise(p * 2.13 + 1.2) * .265
+    + noise(p * 4.53 + 5.) * .142 + noise(p * 9.3) * .073;
+}
+void main() {
+  vec3 d = normalize(dir);
+  float h = clamp(d.y, 0., 1.);
+  vec3 sky = mix(vec3(.39, .50, .54), vec3(.051, .161, .265), pow(h, .48));
+  float facing = max(0., dot(d, key));
+  sky += vec3(.43, .215, .075) * pow(facing, 15.);
+  vec2 cloudUV = d.xz / (max(0., d.y) + .105);
+  vec2 p = cloudUV * vec2(1.6, 3.35) + vec2(time * .0027, time * .0013);
+  float field = cloudShape(p * .87) + .07 * sin(p.y * 4.);
+  float cloud = smoothstep(.55, .69, field) * smoothstep(.014, .12, h);
+  vec3 vapor = mix(vec3(.48, .52, .54), vec3(1.01, .94, .81), smoothstep(.51, .70, field));
+  sky = mix(sky, vapor, cloud * .64);
+  sky += vec3(1.45, .95, .49) * smoothstep(.9991, .9997, facing) * (1. - cloud * .55);
+  gl_FragColor = vec4(sky, 1.);
+}`
+
+const flockSize = 10
 export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffddb1, 3.46)
+  sun = new T.DirectionalLight(0xffd9ad, 3.25)
   sky: T.Mesh
   private skyMat: T.ShaderMaterial
   private birds: T.InstancedMesh
-  private readonly birdPose = new T.Object3D()
-  private forward = new T.Vector3()
-  private shadowFocus = new T.Vector3()
+  private bird = new T.Object3D()
   private env: T.WebGLRenderTarget
   constructor(
     public scene: T.Scene,
@@ -37,7 +62,7 @@ export class World {
   ) {
     scene.fog = null
     this.skyMat = new T.ShaderMaterial({
-      uniforms: { time: { value: 0 } },
+      uniforms: { time: { value: 0 }, key: { value: sunDirection } },
       vertexShader:
         'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w*.99999;}',
       fragmentShader: skyFrag,
@@ -86,22 +111,29 @@ export class World {
     scene.environmentIntensity = 0.32
     t.dispose()
     gen.dispose()
+    // Static geometry keeps a real sun shadow for the entire route. Moving
+    // actors and fragments use the contact shadow and near-field occlusion.
+    scene.traverse((o) => {
+      o.castShadow = false
+    })
     const sun = this.sun
-    sun.position.copy(sunOffset)
+    sun.target.position.set(1, 1, -19)
+    sun.position.copy(sun.target.position).addScaledVector(sunOffset, 2.5)
     sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    sun.shadow.camera.layers.enable(actorShadowLayer)
-    sun.shadow.camera.left = -29
-    sun.shadow.camera.right = 29
-    sun.shadow.camera.top = 25
-    sun.shadow.camera.bottom = -25
+    sun.shadow.mapSize.set(3072, 3072)
+    sun.shadow.camera.left = -69
+    sun.shadow.camera.right = 69
+    sun.shadow.camera.top = 47
+    sun.shadow.camera.bottom = -47
     sun.shadow.camera.near = 0.5
-    sun.shadow.camera.far = 100
+    sun.shadow.camera.far = 218
     sun.shadow.bias = -0.00011
     sun.shadow.normalBias = 0.021
-    sun.shadow.radius = 2.42
+    sun.shadow.radius = 1.71
+    sun.shadow.autoUpdate = false
+    sun.shadow.needsUpdate = true
     scene.add(sun, sun.target)
-    scene.add(new T.HemisphereLight(0xb8cad9, 0x756345, 0.31))
+    scene.add(new T.HemisphereLight(0xb9d2eb, 0x807050, 0.30))
     this.scenery = new Sculpt(scene, physics)
     this.mountains()
     this.scenery.build()
@@ -112,7 +144,7 @@ export class World {
     scene.traverse((o) => {
       if (!(o instanceof T.Mesh)) return
       const style = o.name === 'distant' ? 'distant' :
-        o.name === 'stone' ? 'stone' : ['bark','leaves','Windbanners'].includes(o.name) ? 'scenery' : 'surface'
+        o.name === 'stone' ? 'stone' : ['bark', 'leaves', 'Windbanners'].includes(o.name) ? 'scenery' : 'surface'
       for (const mat of Array.isArray(o.material) ? o.material : [o.material])
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
           daylight(mat, style)
@@ -197,46 +229,32 @@ export class World {
       ),
     )
     const m = new T.MeshBasicMaterial({ color: 0x4d655e, side: T.DoubleSide })
-    const birds = new T.InstancedMesh(g, m, 10)
-    birds.frustumCulled = false
+    const birds = new T.InstancedMesh(g, m, flockSize)
+    birds.name = 'DistantWindFlock'
     birds.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    birds.boundingSphere = new T.Sphere(new T.Vector3(-3, 15, -34), 19)
     this.scene.add(birds)
     return birds
   }
-  update(t: number, p: T.Vector3, speed: number, cam: T.Camera) {
+  update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false) {
     this.sky.position.copy(cam.position)
     this.skyMat.uniforms.time.value = t
     daylightTime.value = t
-    cam.getWorldDirection(this.forward)
-    this.forward.y = 0
-    const focus = this.shadowFocus
-      .copy(p)
-      .addScaledVector(this.forward.normalize(), 6.5)
-    focus.y = p.y + 1
-    const shadow = this.sun.shadow
-    const texelX = (shadow.camera.right - shadow.camera.left) / shadow.mapSize.x
-    const texelY = (shadow.camera.top - shadow.camera.bottom) / shadow.mapSize.y
-    const x = focus.dot(shadowRight)
-    const y = focus.dot(shadowUp)
-    focus.addScaledVector(shadowRight, Math.round(x / texelX) * texelX - x)
-    focus.addScaledVector(shadowUp, Math.round(y / texelY) * texelY - y)
-    this.sun.target.position.copy(focus)
-    this.sun.position.copy(focus).add(sunOffset)
-    this.grass.update(t, p, speed, cam)
+    this.grass.update(t, p, speed, cam, windStep)
     this.scenery.update(t)
     this.air.update(t, p)
-    const b = this.birdPose
-    for (let i = 0; i < this.birds.count; i++) {
+    const bird = this.bird
+    for (let i = 0; i < flockSize; i++) {
       const a = t * 0.052 + i * 0.155
-      b.position.set(
+      bird.position.set(
         -8 + i * 1.12 + Math.sin(a) * 8,
         15 + Math.sin(a * 0.8 + i * 0.47) * 1.07,
         -31 - i * 0.69 + Math.cos(a) * 3,
       )
-      b.rotation.set(0, 0.45 + Math.sin(a) * 0.3, 0.13 * Math.sin(t * 3 + i))
-      b.scale.y = 0.6 + Math.sin(t * 4 + i) * 0.55
-      b.updateMatrix()
-      this.birds.setMatrixAt(i, b.matrix)
+      bird.rotation.set(0, 0.45 + Math.sin(a) * 0.3, 0.13 * Math.sin(t * 3 + i))
+      bird.scale.y = 0.6 + Math.sin(t * 4 + i) * 0.55
+      bird.updateMatrix()
+      this.birds.setMatrixAt(i, bird.matrix)
     }
     this.birds.instanceMatrix.needsUpdate = true
   }

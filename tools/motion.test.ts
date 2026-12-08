@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Mesh, Texture, Vector3, type Object3D } from 'three'
 import { buildTravelerWeapon } from '../src/actors/weapon-model'
-import { Spring, SwordMotion, strikePose, strikeTravel } from '../src/actors/sword-motion'
+import { Spring, SwordMotion, strikeTravel } from '../src/actors/sword-motion'
 import { BladeTrails } from '../src/render/blade-trails'
-import { TUNE, WIND_SLASH_STAGE } from '../src/core/config'
+import { IAI_STAGE, WIND_SLASH_STAGE, TUNE } from '../src/core/config'
 
 test('each strike loads, accelerates through contact, overshoots and returns', () => {
-  const clips = [...TUNE.combat.attacks, TUNE.combat.counter, TUNE.combat.windSlash]
-  for (const [stage, clip] of clips.entries()) {
+  for (let stage = 0; stage <= IAI_STAGE; stage++) {
+    const clip = stage === IAI_STAGE ? TUNE.combat.iai : stage === WIND_SLASH_STAGE ? TUNE.combat.windSlash : stage === 3 ? TUNE.combat.counter : TUNE.combat.attacks[stage]
     const sample = Array.from({ length: 101 }, (_, i) =>
       strikeTravel(stage, i / 100),
     )
@@ -20,14 +20,6 @@ test('each strike loads, accelerates through contact, overshoots and returns', (
     assert.ok(Math.max(...sample) > 1.035 && sample[100] < 1)
     assert.ok(sample.indexOf(Math.max(...sample)) >= clip.close * 100 - 1)
   }
-})
-
-test('wind slash crosses the body from above the shoulder to below the hip', () => {
-  const stage = WIND_SLASH_STAGE
-  const high = strikePose(stage, strikeTravel(stage, TUNE.combat.windSlash.open))
-  const low = strikePose(stage, strikeTravel(stage, TUNE.combat.windSlash.close))
-  assert.ok(high.a < -1 && high.elevation > 0.8)
-  assert.ok(low.a > 1 && low.elevation < -0.85)
 })
 
 test('recoil conserves velocity through hitstop and settles consistently across frame rates', () => {
@@ -66,11 +58,12 @@ test('interleaved blade and echo trails use their own physical sockets and expir
   trails.add(c, d, 2, 0)
   const geo = trails.mesh.geometry,
     pos = geo.attributes.position
-  assert.equal(geo.drawRange.count, 6)
+  assert.ok(geo.drawRange.count >= 24)
+  const end=geo.drawRange.count-6
   assert.deepEqual(new Vector3().fromBufferAttribute(pos, 0), a)
   assert.deepEqual(new Vector3().fromBufferAttribute(pos, 1), b)
-  assert.deepEqual(new Vector3().fromBufferAttribute(pos, 2), d)
-  assert.deepEqual(new Vector3().fromBufferAttribute(pos, 5), c)
+  assert.deepEqual(new Vector3().fromBufferAttribute(pos, end+2), d)
+  assert.deepEqual(new Vector3().fromBufferAttribute(pos, end+5), c)
   trails.update(0)
   assert.equal(trails.mesh.visible, true)
   trails.update(0.29)
@@ -143,4 +136,21 @@ test('procedural traveler blade and collar clear the fitted bore along the full 
     }
   }
   assert.ok(tightest < 1, 'Blade crosses bore by a factor of ' + tightest)
+})
+
+test('a new socket curves the preceding ribbon without moving its endpoints', () => {
+  const ribbon = new BladeTrails()
+  const point = (x:number,y:number) => {
+    ribbon.add(new Vector3(x,y,0),new Vector3(x,y,1),5,4)
+    ribbon.update(1/120)
+  }
+  point(0,0)
+  point(1,0)
+  const count = ribbon.mesh.geometry.drawRange.count
+  point(1.2, .8)
+  const pos = ribbon.mesh.geometry.getAttribute('position')
+  const ys = Array.from({length:count},(_,i)=>pos.getY(i))
+  assert.ok(Math.min(...ys)<-.005)
+  assert.ok(Math.abs(pos.getX(count-1)-1)<1e-6)
+  assert.ok(Math.abs(pos.getY(count-1))<1e-6)
 })

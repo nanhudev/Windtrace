@@ -9,7 +9,7 @@ const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 弹反斜斩</span>`
+const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 格挡</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收拔刀</span>`
 type Settings = {
   sensitivity: number
   distance: number
@@ -262,7 +262,7 @@ export class Interface {
     this.host.innerHTML =
       '<div class="scrim"></div><section class="box">' + body + '</section>'
   }
-  update(dt: number, active: PerspectiveCamera, entry: number) {
+  update(dt: number, active: PerspectiveCamera = this.camera.camera, entry = 1) {
     const g = this.game
     if (g.mode !== this.lastMode) this.render()
     const menu = this.settings || g.mode === 'pause' || g.mode === 'won' || g.mode === 'lost'
@@ -294,6 +294,8 @@ export class Interface {
         g.hero.lastPose +
         '　' +
         g.hero.carry.state +
+        (g.hero.carry.state === 'drawn' ? '　脱战 ' + g.hero.carry.quiet.toFixed(2) + ' / 7.00s' : '') +
+        (s.iai && s.stage >= 0 ? '　居合' : '') +
         '　刀段 ' +
         (s.stage + 1) +
         '　有效帧 ' +

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
-import { PerspectiveCamera, Vector3 } from 'three'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Vector3 } from 'three'
+import type { Enemy } from '../src/actors/enemy'
 import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
 import { ChaseCamera } from '../src/render/camera'
+import { EnemyVisibility } from '../src/render/enemy-visibility'
 import { EntryShot } from '../src/render/entry-shot'
 import { height } from '../src/world/terrain'
 
@@ -148,4 +150,58 @@ test('switching to eye height and back retains heading and respects nearby cover
   assert.equal(camera.eyeView, false)
   assert.ok(camera.camera.position.distanceTo(rear) < 0.06)
   physics.world.free()
+})
+
+test('the eye retreats from a nearby blade without moving through rear cover', () => {
+  const physics = new Physics()
+  const camera = new ChaseCamera()
+  const feet = new Vector3(0, 8, 0)
+  const input = { yaw: 0, pitch: 0, firstPerson: true }
+  physics.crowd.push({ pos: new Vector3(0.06, 8, -0.5), spec: { r: 0.4, h: 1.9 }, state: 'chase' })
+  const tick = () => camera.update(1 / 60, feet, 0, input, physics, 0)
+  tick()
+  assert.ok(camera.camera.position.z > 0.4)
+
+  physics.block(0, 9.62, 0.54, 1, 1, 0.13)
+  physics.world.step()
+  tick()
+  assert.ok(camera.camera.position.z > 0.08 && camera.camera.position.z < 0.27)
+  const lens = camera.camera.position.clone()
+  assert.ok(physics.clearCameraAnchor(lens, 0.22))
+  assert.ok(lens.distanceTo(camera.camera.position) < 0.001)
+
+  physics.crowd[0].state = 'dead'
+  for (let i = 0; i < 55; i++) tick()
+  assert.ok(camera.camera.position.z < 0.009)
+  physics.world.free()
+})
+
+test('only a covering enemy fades and its original material is restored', () => {
+  const visibility = new EnemyVisibility()
+  const geometry = new BoxGeometry()
+  const original = new MeshStandardMaterial()
+  const make = (x: number, z: number) => {
+    const root = new Group()
+    root.position.set(x, 0, z)
+    const mesh = new Mesh(geometry, original)
+    root.add(mesh)
+    return { enemy: { rig: { root }, spec: { r: 0.4, h: 1.85 } } as Enemy, mesh }
+  }
+  const covering = make(0.1, 2.6), side = make(0.9, 2.6)
+  const enemies = [covering.enemy, side.enemy]
+  const feet = new Vector3()
+  visibility.apply(enemies, new Vector3(0, 1.8, 5.5), feet, 0, 0.25)
+  assert.ok(covering.mesh.material.opacity < 0.25)
+  assert.equal(covering.mesh.material.alphaHash, true)
+  assert.equal(side.mesh.material, original)
+  visibility.restore()
+  assert.equal(covering.mesh.material, original)
+  assert.equal(original.opacity, 1)
+
+  visibility.apply(enemies, new Vector3(0, 1.62, 2.7), feet, 1, 0.25)
+  assert.ok(covering.mesh.material.opacity < 0.12)
+  assert.notEqual(side.mesh.material.opacity, covering.mesh.material.opacity)
+  visibility.restore()
+  geometry.dispose()
+  original.dispose()
 })

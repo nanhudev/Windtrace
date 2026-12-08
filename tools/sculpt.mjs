@@ -48,7 +48,7 @@ export const texKinds = ['linen', 'stone', 'iron', 'leather', 'bark', 'grass']
 const mapCache = new Map()
 export function maps(kind) {
   if (mapCache.has(kind)) return mapCache.get(kind)
-  const n = 128,
+  const n = kind === 'linen' ? 256 : 128,
     noise = seeded(505 + texKinds.indexOf(kind) * 77),
     h = new Float32Array(n * n)
   const valueField = (cells) => {
@@ -77,10 +77,9 @@ export function maps(kind) {
       const grain = noise() - 0.5
       h[y * n + x] =
         kind === 'linen'
-          ? 0.12 * Math.sin((x * Math.PI) / 2) +
-            0.1 * Math.cos((y * Math.PI) / 2) +
-            0.03 * w +
-            0.035 * grain
+          ? 0.034 * Math.sin((TAU * (x + y * 2)) / 8) +
+            0.022 * Math.cos((TAU * (y * 2 - x)) / 8) +
+            0.024 * w + 0.035 * low(x, y) + 0.019 * grain
           : kind === 'iron'
             ? 0.036 * Math.sin(((x + y) * Math.PI) / 2) + 0.025 * grain
             : kind === 'bark'
@@ -252,6 +251,8 @@ export class Model {
       len = Math.hypot(...normal)
     if (len < 1e-8) return
     normal = normal.map((v) => v / len)
+    const first = g.p.length / 3
+    g.indices?.push(first, first + 1, first + 2)
     for (const [i, v] of [a, b, c].entries()) {
       g.p.push(...v)
       g.n.push(...normal)
@@ -319,6 +320,13 @@ export class Model {
     }
     this.doc.animations.push({ name, samplers, channels: out })
   }
+  indexAccessor(indices) {
+    const values=Uint16Array.from(indices)
+    if(indices.some(i=>i>65535)) throw Error('Index exceeds 16-bit mesh')
+    const id=this.doc.accessors.length
+    this.doc.accessors.push({bufferView:this.buffer(Buffer.from(values.buffer)),componentType:5123,count:values.length,type:'SCALAR'})
+    return id
+  }
   save(path) {
     const by = new Map()
     for (const g of this.geo.values()) {
@@ -330,6 +338,7 @@ export class Model {
           COLOR_0: this.acc(g.col, 'VEC3'),
         },
         material: g.mat,
+        ...(g.indices ? {indices:this.indexAccessor(g.indices)} : {}),
       }
       if (!by.has(g.node)) by.set(g.node, [])
       by.get(g.node).push(p)

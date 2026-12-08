@@ -136,6 +136,7 @@ export class Meadow {
   private readonly time = { value: 0 }
   private readonly player = { value: new T.Vector3() }
   private readonly speed = { value: 0 }
+  private readonly windStep = { value: 0 }
   private readonly patches: Patch[] = []
   private readonly lastEye = new T.Vector2(Infinity, Infinity)
   private readonly heading = new T.Vector3()
@@ -210,9 +211,10 @@ export class Meadow {
       shader.uniforms.windAxis = { value: windAxis }
       shader.uniforms.traveler = this.player
       shader.uniforms.runSpeed = this.speed
+      shader.uniforms.windStep = this.windStep
       shader.uniforms.grassRange = { value: reach }
       shader.uniforms.grassFlex = { value: flex }
-      shader.vertexShader = 'attribute float bend; uniform float windTime, runSpeed, grassRange, grassFlex; uniform vec3 traveler; uniform vec2 windAxis;\n' +
+      shader.vertexShader = 'attribute float bend; uniform float windTime, runSpeed, grassRange, grassFlex, windStep; uniform vec3 traveler; uniform vec2 windAxis;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         vec3 anchor=(modelMatrix*instanceMatrix[3]).xyz;
         vec2 across=vec2(-windAxis.y,windAxis.x);
@@ -221,8 +223,8 @@ export class Meadow {
         float secondary=.08*sin(ripple*2.3+anchor.z*.19);
         float flex=bend*bend*grassFlex;
         vec2 stepAway=anchor.xz-traveler.xz;
-        float stepPush=1.-smoothstep(.16,1.22,length(stepAway));
-        vec2 windPush=windAxis*(.055+.49*crest+secondary)+normalize(stepAway+vec2(.001))*stepPush*(.12+.017*runSpeed);
+        float stepPush=1.-smoothstep(.16,1.22+1.4*windStep,length(stepAway));
+        vec2 windPush=windAxis*(.055+.49*crest+secondary)+normalize(stepAway+vec2(.001))*stepPush*(.12+.017*runSpeed+.29*windStep);
         transformed.xz+=flex*vec2(dot(windPush,normalize(instanceMatrix[0].xz)),dot(windPush,normalize(instanceMatrix[2].xz)));
         transformed.y-=flex*(.16*crest+stepPush*.08);
         transformed.y*=1.-smoothstep(grassRange-8.,grassRange,distance(cameraPosition.xz,anchor.xz));`)
@@ -233,7 +235,9 @@ export class Meadow {
     return material
   }
 
-  update(time: number, player: T.Vector3, speed: number, camera: T.Camera) {
+  update(time: number, player: T.Vector3, speed: number, camera: T.Camera, windStep: boolean) {
+    const dt = clamp(time - this.time.value, 0, .1)
+    this.windStep.value += (Number(windStep) - this.windStep.value) * (1 - Math.exp(-(windStep ? 27 : 7) * dt))
     this.time.value = time
     this.player.value.copy(player)
     this.speed.value = speed

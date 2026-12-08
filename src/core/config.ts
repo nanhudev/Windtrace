@@ -1,9 +1,11 @@
 export const WIND_SLASH_STAGE = 4
+export const IAI_STAGE = 5
 export const TUNE = {
   step: 1 / 120,
   maxFrame: 0.1,
   move: {
     speed: 9.4,
+    combatSpeed: 6.7,
     groundAccel: 74,
     airAccel: 25,
     brake: 85,
@@ -13,6 +15,7 @@ export const TUNE = {
     coyote: 0.095,
     buffer: 0.14,
   },
+  dodge: { duration: 0.36, invulnerable: 0.16, recovery: 0.52, speed: 12.8 },
   camera: {
     fov: 72,
     distance: 5.3,
@@ -26,9 +29,12 @@ export const TUNE = {
   combat: {
     inputBuffer: 0.19,
     guardWindow: 0.21,
+    guardPose: 0.32,
+    guardRaise: 0.12,
+    blockDamage: 0.3,
     cueAdvance: 0.06,
     guardRecovery: 0.48,
-    hitstop: [0.03, 0.036, 0.048, 0.054, 0.065],
+    hitstop: [0.034, 0.039, 0.052, 0.054, 0.057, 0.043],
     parryStop: 0.075,
     slow: 0.27,
     slowDuration: 0.78,
@@ -48,8 +54,8 @@ export const TUNE = {
     attacks: [
       {
         duration: 0.34,
-        open: 0.15,
-        close: 0.7,
+        open: 0.17,
+        close: 0.63,
         chain: 0.57,
         guardCancel: 0.71,
         damage: 23,
@@ -58,7 +64,7 @@ export const TUNE = {
       {
         duration: 0.4,
         open: 0.17,
-        close: 0.72,
+        close: 0.63,
         chain: 0.6,
         guardCancel: 0.72,
         damage: 27,
@@ -67,14 +73,15 @@ export const TUNE = {
       {
         duration: 0.54,
         open: 0.17,
-        close: 0.76,
+        close: 0.67,
         chain: 0.69,
         guardCancel: 0.78,
         damage: 38,
         push: 1.15,
       },
     ],
-    counter: { duration: 0.35, open: 0.1, close: 0.76, damage: 62 },
+    iai: { duration: 0.36, open: 0.20, close: 0.68, chain: 0.60, guardCancel: 0.68, damage: 24 },
+    counter: { duration: 0.35, open: 0.11, close: 0.64, damage: 62 },
     windSlash: {
       duration: 0.53,
       open: 0.24,
@@ -92,15 +99,12 @@ export const TUNE = {
     },
   },
   carry: {
-    attackDraw: 0.09,
+    attackDraw: 0.115,
     guardDraw: 0.12,
     alertDraw: 0.26,
     sheath: 0.92,
-    flourish: 1.02,
     sheathSlow: 0.53,
-    afterFight: 1.85,
-    idle: 4,
-    alertRange: 7.5,
+    idle: 7,
   },
   debris: {
     gravity: 9.81,

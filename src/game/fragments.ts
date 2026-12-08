@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import * as T from 'three'
 import { TUNE, clamp } from '../core/config'
 import { corpseContacts, type Physics } from '../core/physics'
+import { ActorBatch } from '../render/actor-batch'
 import { bakeBody, type BodyPart, type ContactPlane } from './cut-geometry'
 const dynamics = TUNE.debris
 const vector = () => new T.Vector3()
@@ -84,11 +85,18 @@ type Segment = {
   center: T.Vector3
 }
 type Piece = {
+  root: T.Group
+  display?: CutDisplay
   mesh: T.Mesh
   body: RAPIER.RigidBody
   segments: Segment[]
   age: number
   quiet: number
+}
+type CutDisplay = {
+  root: T.Group
+  batch: ActorBatch
+  live: number
 }
 function jointProfile(name: string): [T.Vector3, number, number] {
   const side = name.endsWith('L') ? 1 : -1
@@ -115,6 +123,7 @@ function lengthSquared({ x, y, z }: RAPIER.Vector) {
 }
 export class Fragments {
   pieces: Piece[] = []
+  private displays = new Set<CutDisplay>()
   last: {
     point: number[]
     normal: number[]
@@ -160,6 +169,7 @@ export class Fragments {
       const start = launch.clone().add(away)
       this.launch(piece, start, cut.point, away.addScaledVector(cut.direction, 0.54 * strength))
     }
+    this.joinDisplay(pair)
     this.last = {
       point: cut.point.toArray(),
       normal: cut.normal.toArray(),
@@ -185,6 +195,7 @@ export class Fragments {
     const piece = this.spawn(parts, heavy)
     const start = this.launchVelocity(velocity, hit.direction, clamp(force / 5, 0.6, 1.6), heavy)
     this.launch(piece, start, hit.point, hit.direction)
+    this.joinDisplay([piece])
   }
   private launchVelocity(
     velocity: T.Vector3,
@@ -209,9 +220,10 @@ export class Fragments {
   }
   private spawn(parts: BodyPart[], heavy: boolean, cut?: ContactPlane, side = 1): Piece {
     const world = this.physics.world
+    const root = new T.Group()
     const sections = parts.map((part) => {
       const mesh = new T.Mesh(part.geometry, part.materials)
-      mesh.castShadow = mesh.receiveShadow = true
+      mesh.receiveShadow = true
       const shapes = colliders(part, heavy ? dynamics.armorDensity : dynamics.density)
       return { part, mesh, shapes }
     })
@@ -281,7 +293,7 @@ export class Fragments {
           body,
         )
       mesh.position.copy(pos)
-      this.scene.add(mesh)
+      root.add(mesh)
       return {
         mesh,
         body,
@@ -327,9 +339,18 @@ export class Fragments {
       mesh.position.copy(part.center).sub(carrier.center)
       carrier.mesh.add(mesh)
     }
-    const piece = { mesh: main.mesh, body: main.body, segments, age: 0, quiet: 0 }
+    const piece: Piece = { root, mesh: main.mesh, body: main.body, segments, age: 0, quiet: 0 }
     this.pieces.push(piece)
     return piece
+  }
+  private joinDisplay(pieces: Piece[]) {
+    const root = new T.Group()
+    root.name = 'CutBodySource'
+    for (const piece of pieces) root.add(piece.root)
+    const display = { root, batch: new ActorBatch(root, root, true), live: pieces.length }
+    for (const piece of pieces) piece.display = display
+    this.displays.add(display)
+    this.scene.add(root)
   }
   beforeStep() {
     for (const piece of this.pieces)
@@ -358,20 +379,28 @@ export class Fragments {
     }
   }
   render(alpha: number) {
-    for (const piece of this.pieces)
+    for (const piece of this.pieces) {
       for (const { mesh, body, prev, rot } of piece.segments) {
         mesh.position.lerpVectors(prev, body.translation() as T.Vector3, alpha)
         mesh.quaternion.copy(rot).slerp(targetRot.copy(body.rotation()), alpha)
       }
+    }
+    for (const { batch } of this.displays) batch.sync()
   }
   private remove(i: number) {
     const p = this.pieces[i]
+    p.root.visible = false
     for (const { body, mesh } of p.segments) {
       this.physics.world.removeRigidBody(body)
-      mesh.removeFromParent()
       mesh.traverse((obj) => {
         if (obj instanceof T.Mesh) obj.geometry.dispose()
       })
+    }
+    const display = p.display
+    if (display && --display.live === 0) {
+      display.batch.dispose()
+      display.root.removeFromParent()
+      this.displays.delete(display)
     }
     this.pieces.splice(i, 1)
   }

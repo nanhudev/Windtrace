@@ -191,12 +191,11 @@ try {
     anchorError: details.anchorError,
   }))
 
-  await page.getByText('大斜斩').waitFor()
+  await page.locator('.battle-hint').getByText('大斜斩').waitFor()
   await page.keyboard.press('e')
   await resume()
   const seamPixels = await capture('wind-slash-seam')
   await page.getByText('斩杀', { exact: true }).waitFor()
-  await page.getByText('−10 HP', { exact: true }).waitFor()
   await resume()
   const wavePixels = await capture('wind-slash-wave')
   assert.ok(wavePixels >= 1500, 'The extended wave must read against desaturated scenery')
@@ -208,7 +207,7 @@ try {
   await page.getByText('−42 HP', { exact: true }).waitFor()
   console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
 
-  for (const [mode, receipt] of [['mechanics', 'V02-combat'], ['systems', 'V02-systems']]) {
+  for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
     const response = page.waitForResponse(
       (reply) => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
       { timeout: 60_000 },

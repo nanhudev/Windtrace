@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { clamp } from '../core/config'
 
-export const sunOffset = new T.Vector3(-36, 18, 19)
+export const sunOffset = new T.Vector3(-36, 15.5, 19)
 export const sunDirection = sunOffset.clone().normalize()
 export const daylightTime = { value: 0 }
 export const foregroundFade = {
@@ -37,7 +37,7 @@ export function groundSun(x: number, z: number) {
   return sun
 }
 
-// The installed WebGL renderer uses hardware PCF. Spread eight filtered samples over the shadow disc.
+// The fixed terrain shadow map uses an eight-tap, rotated hardware PCF filter.
 const shadowChunk = T.ShaderChunk.shadowmap_pars_fragment.replace(
   /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5,[\s\S]*?\) \* 0\.2;/,
   'shadow = (' +
@@ -50,11 +50,17 @@ const shadowChunk = T.ShaderChunk.shadowmap_pars_fragment.replace(
     ).join(' + ') +
     ') * 0.125;',
 )
+const directSun = T.ShaderChunk.lights_fragment_begin.replace(
+  'getDirectionalLightInfo( directionalLight, directLight );',
+  'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
+)
+
 type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'stone'
 const injected = new WeakSet<T.Material>()
 export function daylight(mat: T.Material, style: Style = 'surface') {
   if (injected.has(mat)) return
   injected.add(mat)
+  const cacheKey = mat.customProgramCacheKey()
   const previous = mat.onBeforeCompile.bind(mat)
   mat.onBeforeCompile = (s, renderer) => {
     previous(s, renderer)
@@ -92,31 +98,36 @@ float cloudLight(vec2 p) {
       (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       s.fragmentShader
-    const steelReflection =
-      style === 'steel'
-        ? `
-        vec3 steelLuminance = vec3(.2126,.7152,.0722);
-        float steelSky = dot(reflectedLight.indirectSpecular, steelLuminance);
-        float steelSun = dot(reflectedLight.directSpecular, steelLuminance);
-        reflectedLight.indirectSpecular = mix(vec3(steelSky), reflectedLight.indirectSpecular, .26);
-        reflectedLight.directSpecular /= 1. + .26 * steelSun;`
-        : ''
+    if (style === 'grass') {
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        T.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'),
+      )
+    }
+    if (style === 'stone') {
+      s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float stain = sin(fieldPos.x*1.05 + sin(fieldPos.z*.77)*2.4)
+        * sin(fieldPos.z*1.31 + cos(fieldPos.y*2.76)) + .25*sin(fieldPos.x*6.2 - fieldPos.z*4.1);
+      float fleck = smoothstep(.16, .76, stain);
+      float up = dot(normalize(vNormal), mat3(viewMatrix)[1]);
+      float moss = fleck * (.16 + .30 * smoothstep(.12, .84, up));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(.64,.83,.49), moss);
+      `)
+    }
+    const steelReflection = style === 'steel' ? `
+      vec3 steelLuminance = vec3(.2126,.7152,.0722);
+      float steelSky = dot(reflectedLight.indirectSpecular, steelLuminance);
+      float steelSun = dot(reflectedLight.directSpecular, steelLuminance);
+      reflectedLight.indirectSpecular = mix(vec3(steelSky), reflectedLight.indirectSpecular, .26);
+      reflectedLight.directSpecular /= 1. + .26 * steelSun;` : ''
     s.fragmentShader = s.fragmentShader
       .replace('#include <shadowmap_pars_fragment>', shadowChunk)
       .replace(
-        '#include <lights_fragment_end>',
-        `#include <lights_fragment_end>
-        float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);
-        reflectedLight.directDiffuse *= sunAtPoint;
-        reflectedLight.directSpecular *= sunAtPoint;` + steelReflection,
+        '#include <lights_fragment_begin>',
+        'float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);\n' + directSun,
       )
-    if (style === 'stone')
-      s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-        float mossUp = smoothstep(.44,.93,transformDirectionByInverseViewMatrix(normalize(vNormal),viewMatrix).y);
-        float mossGrain = .52+.27*sin(fieldPos.x*1.57+sin(fieldPos.z*.98)) * sin(fieldPos.z*1.17+fieldPos.y);
-        float layering = .94+.06*sin(fieldPos.y*15.+fieldPos.x*.73+fieldPos.z*.44);
-        diffuseColor.rgb = mix(diffuseColor.rgb*layering,
-          diffuseColor.rgb * vec3(.66,.85,.47) + vec3(.012,.020,.003), mossUp*mossGrain);`)
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + steelReflection)
     const conceal = takesVeil ? `
       if (fadeAmount>.005) {
         vec3 relay=fadeAnchor-cameraPosition;
@@ -134,8 +145,8 @@ float cloudLight(vec2 p) {
         ? `
       #if NUM_DIR_LIGHTS > 0
         float leafSun = clamp(directLight.color.r / max(.01, directionalLights[0].color.r), 0., 1.);
-        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 2.2);
-        outgoingLight += diffuseColor.rgb * vec3(.82,.58,.23) * grassTip * back * sunAtPoint * leafSun;
+        float back = pow(max(dot(normalize(cameraPosition-fieldPos), -sunAxis),0.), 2.0);
+        outgoingLight += diffuseColor.rgb * vec3(1.06,.72,.30) * grassTip * back * leafSun;
       #endif`
         : style === 'actor'
           ? `
@@ -162,6 +173,6 @@ float cloudLight(vec2 p) {
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'meadow-daylight-' + style
+  mat.customProgramCacheKey = () => 'meadow-cinema-' + style + cacheKey
   mat.needsUpdate = true
 }

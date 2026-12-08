@@ -1,3 +1,8 @@
+@font-face {
+  font-family: "Windtrace Han";
+  src: url('/fonts/windtrace-cjk.woff2') format('woff2');
+  font-display: swap;
+}
 :root {
   color-scheme: dark;
   --ink: #0f1b17;
@@ -5,8 +10,8 @@
   --gold: #dfc082;
   --cinnabar: #c85236;
   --jade: #79cbb7;
-  --song: "Songti SC","Noto Serif CJK SC","STSong","Source Han Serif SC","SimSun",serif;
-  --numbers: "Aptos Narrow","Inter","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  --song: "Songti SC","Noto Serif CJK SC","Windtrace Han","STSong","Source Han Serif SC","SimSun",serif;
+  --numbers: "Aptos Narrow","Inter","Segoe UI","PingFang SC","Microsoft YaHei","Windtrace Han",sans-serif;
   font-family: var(--numbers);
   color: var(--paper);
   font-variant-numeric: tabular-nums;
@@ -225,7 +230,13 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .boss-line .life-line { margin-top: 6px; }
 .boss-line .life-line > b { background: linear-gradient(90deg,#982f22,#db7257); }
 .enemy-meters { inset: 0; }
-.enemy-meter { position: absolute; height: 2px; transform: translateX(-50%); box-shadow: 0 1px 3px #08170fe6; }
+.enemy-meter { position: absolute; top: 0; left: 0; width: 46px; height: 2px; transform-origin: center bottom; box-shadow: 0 1px 3px #08170fe6; }
+.enemy-meter.armor { width: 61px; }
+.enemy-meter.at-execute > b { background: #ecddbb; }
+.enemy-meter.execute-ready > b { background: #ffe1a4; box-shadow: 0 0 7px #ffd480da; }
+.enemy-posture { display: none; position: absolute; inset: 4px 0 auto; height: 1px; background: #14211d; }
+.enemy-posture > i { display: block; height: 1px; background: var(--jade); transform-origin: left; }
+.enemy-meter.broken .enemy-posture { display: block; }
 .enemy-meter.broken::before, .enemy-meter.broken::after { content: ""; position: absolute; width: 4px; height: 4px; background: var(--gold); top: -1px; transform: rotate(45deg); box-shadow: 0 0 8px #eed2a6; }
 .enemy-meter.broken::before { left: -8px; }
 .enemy-meter.broken::after { right: -8px; }
@@ -245,8 +256,11 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .battle-hint.show { opacity: 1; transform: translate(-50%,0); }
 .battle-hint strong { color: var(--gold); font: 700 19px/1.1 var(--song); letter-spacing: .15em; }
 .battle-hint strong.wind-slash-text { color: #e9d7fa; text-shadow: 0 1px 5px #161321, 0 0 12px #8c62af96; }
+.battle-hint strong.guard-text { color: var(--paper); font-size: 14px; letter-spacing: .05em; }
 .view-prompt { right: 4vw; bottom: 3.9vh; color: #f4eedcdb; font-size: 12px; white-space: pre; }
 .wind-seal { right: 5vw; top: 47%; display: grid; place-items: center; gap: 8px; color: var(--gold); }
+.wind-seal:not(.ready) { top: auto; bottom: 9vh; opacity: .65; }
+.wind-seal:not(.ready) > span { animation: none; }
 .wind-seal > span {
   display: grid; place-items: center; width: 34px; height: 34px;
   font: 700 19px/1 var(--song);

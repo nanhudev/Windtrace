@@ -1,11 +1,15 @@
 import * as T from 'three'
-import { WIND_SLASH_STAGE } from '../core/config'
 
-const lifetimes = [0.143, 0.167, 0.225, 0.192, 0.31] as const
-const capacity = 160
+const lifetimes = [0.143, 0.167, 0.225, 0.192, 0.218, 0.162] as const
+const capacity = 768
 const radial = [0, 1, 1, 0, 1, 0]
 const current = [false, false, true, false, true, true]
-type Head = { root: T.Vector3; tip: T.Vector3; time: number; length: number }
+type Sample = {root:T.Vector3; tip:T.Vector3; time:number; length:number}
+type Head = {samples:Sample[]; start:number; spans:number}
+const rootCurve=new T.CatmullRomCurve3([],false,'centripetal')
+const tipCurve=new T.CatmullRomCurve3([],false,'centripetal')
+const rowRoot=[new T.Vector3(),new T.Vector3()],rowTip=[new T.Vector3(),new T.Vector3()]
+const preRoot=new T.Vector3(),preTip=new T.Vector3(),postRoot=new T.Vector3(),postTip=new T.Vector3()
 const vertex = `
 attribute vec4 trace;
 attribute float style;
@@ -24,46 +28,27 @@ float line(float r, float center, float width) {
   float aa = max(fwidth(r)*0.8, 0.0014);
   return 1.0 - smoothstep(width, width+aa, abs(r-center));
 }
-vec4 windSlash(float r, float flow, float age) {
-  float end = 0.972 - 0.063*age;
-  float fade = (1.0-smoothstep(0.14,1.0,age)) * smoothstep(0.025,0.65,flow);
-  float wave = sin(flow*5.1-12.0*r);
-  float body = smoothstep(0.25+0.08*wave,0.71,r) * (1.0-smoothstep(end-0.022,end+0.006,r));
-  float rim = line(r,end-0.017,0.012);
-  float halo = line(r,end-0.040,0.039);
-  float ember = line(r,end-0.102-0.018*sin(5.0*flow),0.009);
-  float thread = line(r,end-0.242-0.065*sin(2.7*flow),0.007) * smoothstep(-0.5,0.7,wave);
-  float shear = smoothstep(-0.6,0.75,sin(flow*14.0+42.0*r+wave));
-  vec3 color = mix(vec3(0.065,0.036,0.14),vec3(1.32,0.36,2.63),body*(0.46+0.30*shear));
-  color = mix(color,vec3(2.86,0.74,4.45),max(halo*0.72,ember));
-  color = mix(color,vec3(3.83,3.57,4.61),max(rim,thread*0.72));
-  float alpha = max(body*(0.23+0.13*shear),max(halo*0.37,max(rim,thread*0.82)));
-  return vec4(color,alpha*fade);
-}
 void main() {
   float age = clamp((now-blade.y)/blade.z, 0.0, 1.0);
   if(age >= 1.0) discard;
   float r=blade.x, flow=blade.w, style=strokeStyle;
-  if(style > ${(WIND_SLASH_STAGE - 0.5).toFixed(1)}) {
-    gl_FragColor = windSlash(r,flow,age);
-    if(gl_FragColor.a < 0.012) discard;
-    return;
-  }
-  float spin = 1.0-step(0.45, abs(style-2.0));
-  float gold = step(2.5, style);
-  float diagonal = 1.0-step(0.45, abs(style-1.0));
-  float inkIn = smoothstep(0.0, 0.45, flow);
-  float fade = (1.0-age*age) * inkIn;
-  float end = 0.985 - 0.072*age*age;
-  float rim = line(r, end-0.016, 0.008+0.003*spin+0.005*gold);
-  float wake = smoothstep(end-0.152-0.045*spin,end-0.028,r)
-    * (1.0-smoothstep(end-0.031,end,r));
-  vec3 tint = mix(vec3(0.22,1.24,1.28),vec3(0.41,0.87,1.53),diagonal);
-  tint = mix(tint,vec3(1.45,0.8,0.28),spin*0.36);
-  tint = mix(tint,vec3(2.0,1.02,0.27),gold);
-  vec3 color = mix(tint,mix(vec3(1.58,2.45,2.5),vec3(3.0,1.94,0.82),gold),rim);
-  float alpha = max(wake*0.23*(1.0-age),rim*(0.74+0.18*gold));
-  alpha *= fade * (1.0-smoothstep(end-0.002, end+0.01, r));
+  float heavy = 1.0-step(0.45,abs(style-2.0));
+  float crescent = 1.0-step(0.45,abs(style-4.0));
+  float gold = 1.0-step(0.45,abs(style-3.0));
+  float rising = 1.0-step(0.45,abs(style-1.0));
+  float fade = (1.0-age*age) * smoothstep(0.0,0.44,flow);
+  float end = .985-.072*age*age;
+  float rim = line(r,end-.016,.009+.003*heavy+.006*gold+.009*crescent);
+  float wake = smoothstep(end-.16-.042*heavy-.124*crescent,end-.03,r)
+    * (1.0-smoothstep(end-.031,end,r));
+  float strand = line(r,end-.083-.025*sin(flow*2.5),.0065)*crescent;
+  vec3 tint = mix(vec3(.22,1.16,1.23),vec3(.41,.87,1.53),rising);
+  tint = mix(tint,vec3(2.0,1.02,.27),gold);
+  tint = mix(tint,vec3(1.44,.63,3.25),crescent);
+  vec3 shine = mix(vec3(1.58,2.45,2.5),vec3(3.0,1.94,.82),gold);
+  vec3 color = mix(tint,mix(shine,vec3(3.7,2.5,4.54),crescent),rim);
+  float alpha = max(wake*(.23+.17*crescent)*(1.0-age),rim*(.74+.18*gold));
+  alpha = max(alpha,strand*.63)*fade*(1.0-smoothstep(end-.002,end+.01,r));
   if(alpha < 0.012) discard;
   gl_FragColor = vec4(color,alpha);
 }`
@@ -109,52 +94,61 @@ export class BladeTrails {
     this.mesh.visible = false
     this.mesh.renderOrder = 3
   }
-  add(root: T.Vector3, tip: T.Vector3, id: number, stage: number) {
-    const last = this.heads.get(id)
-    if (!last) {
-      this.heads.set(id, {
-        root: root.clone(),
-        tip: tip.clone(),
-        time: this.time,
-        length: 0,
-      })
+  // Draw the newest socket immediately. On the next tick its real next neighbour replaces
+  // the extrapolated tangent on the previous segment; both endpoints remain exact.
+  private strip(a:Sample|undefined,b:Sample,c:Sample,d:Sample|undefined,start:number,spans:number,stage:number){
+    const configure=(curve:T.CatmullRomCurve3,key:'root'|'tip',pre:T.Vector3,post:T.Vector3)=>{
+      curve.points[0]=a?.[key]??pre.copy(b[key]).multiplyScalar(2).sub(c[key])
+      curve.points[1]=b[key];curve.points[2]=c[key]
+      curve.points[3]=d?.[key]??post.copy(c[key]).multiplyScalar(2).sub(b[key])
+    }
+    configure(rootCurve,'root',preRoot,postRoot);configure(tipCurve,'tip',preTip,postTip)
+    rowRoot[0].copy(b.root);rowTip[0].copy(b.tip)
+    for(let j=0;j<spans;j++){
+      const u=(j+1)/spans
+      rootCurve.getPoint((1+u)/3,rowRoot[1]);tipCurve.getPoint((1+u)/3,rowTip[1])
+      for(let k=0;k<6;k++){
+        const head=Number(current[k]),t=(j+head)/spans,i=((start+j)%capacity)*6+k
+        ;(radial[k]===1?rowTip:rowRoot)[head].toArray(this.positions,3*i)
+        this.traces[4*i]=radial[k]
+        this.traces[4*i+1]=b.time+(c.time-b.time)*t
+        this.traces[4*i+2]=lifetimes[stage]
+        this.traces[4*i+3]=b.length+(c.length-b.length)*t
+        this.styles[i]=stage
+      }
+      rowRoot[0].copy(rowRoot[1]);rowTip[0].copy(rowTip[1])
+    }
+  }
+  add(root:T.Vector3,tip:T.Vector3,id:number,stage:number){
+    const head=this.heads.get(id)
+    if(!head){
+      this.heads.set(id,{samples:[{root:root.clone(),tip:tip.clone(),time:this.time,length:0}],start:0,spans:0})
       return false
     }
-    const prevLength = last.length
-    const length = prevLength + last.tip.distanceTo(tip)
-    const life = lifetimes[stage]
-    for (let k = 0; k < 6; k++) {
-      const atHead = current[k],
-        outer = radial[k] === 1,
-        i = this.cursor * 6 + k
-      const point = atHead ? (outer ? tip : root) : outer ? last.tip : last.root
-      point.toArray(this.positions, i * 3)
-      this.traces[i * 4] = radial[k]
-      this.traces[i * 4 + 1] = atHead ? this.time : last.time
-      this.traces[i * 4 + 2] = life
-      this.traces[i * 4 + 3] = atHead ? length : prevLength
-      this.styles[i] = stage
-    }
-    last.root.copy(root)
-    last.tip.copy(tip)
-    last.time = this.time
-    last.length = length
-    this.expires = Math.max(this.expires, this.time + life)
-    this.cursor = (this.cursor + 1) % capacity
-    this.count = Math.min(capacity, this.count + 1)
-    this.geo.setDrawRange(0, this.count * 6)
-    this.geo.attributes.position.needsUpdate =
-      this.geo.attributes.trace.needsUpdate =
-      this.geo.attributes.style.needsUpdate =
-        true
-    this.mesh.visible = true
-    return Math.floor(length / 0.58) > Math.floor(prevLength / 0.58)
+    const h=head.samples,count=h.length,b=h[count-1],a=h[count-2]
+    const distance=b.tip.distanceTo(tip)
+    if(distance<.00002 && b.root.distanceToSquared(root)<1e-9)return false
+    const c={root:root.clone(),tip:tip.clone(),time:this.time,length:b.length+distance}
+    if(a && this.cursor-head.start<capacity-head.spans)
+      this.strip(h[count-3],a,b,c,head.start,head.spans,stage)
+    head.start=this.cursor
+    head.spans=Math.min(10,Math.max(4,Math.ceil(distance/.065)))
+    this.strip(a,b,c,undefined,head.start,head.spans,stage)
+    this.cursor+=head.spans
+    this.count=Math.min(capacity,this.count+head.spans)
+    if(count===3)h.shift()
+    h.push(c)
+    this.expires=Math.max(this.expires,this.time+lifetimes[stage])
+    this.geo.setDrawRange(0,this.count*6)
+    this.geo.attributes.position.needsUpdate=this.geo.attributes.trace.needsUpdate=this.geo.attributes.style.needsUpdate=true
+    this.mesh.visible=true
+    return Math.floor(c.length/.58)>Math.floor(b.length/.58)
   }
   update(dt: number) {
     this.time += dt
     this.material.uniforms.now.value = this.time
     for (const [id, head] of this.heads)
-      if (this.time - head.time > 0.24) this.heads.delete(id)
+      if (this.time - head.samples[head.samples.length-1].time > 0.24) this.heads.delete(id)
     if (this.time >= this.expires && this.count) {
       this.cursor = this.count = 0
       this.mesh.visible = false

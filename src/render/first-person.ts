@@ -8,9 +8,9 @@ export class FirstPersonRig {
 
   constructor(private hero: Rig) {
     this.root.name = 'first-person-rig'
-    this.root.position.set(0.035, -0.84, -0.31)
+    this.root.position.set(0.035, -0.90, -0.36)
     this.root.rotation.y = Math.PI
-    this.root.scale.setScalar(0.61)
+    this.root.scale.setScalar(0.57)
     this.root.visible = false
 
     const add = (object: Object3D, weapon: boolean) => {
@@ -19,6 +19,7 @@ export class FirstPersonRig {
       copy.morphTargetInfluences = object.morphTargetInfluences
       copy.matrixAutoUpdate = false
       copy.castShadow = false
+      copy.layers.enable(0)
       this.root.add(copy)
       this.parts.set(object, { copy, weapon })
     }
