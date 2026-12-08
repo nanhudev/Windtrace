@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 .DS_Store
 .runtime/
@@ -7,3 +7,6 @@ QA/*.png
 QA/V01-gameplay.mp4
 QA/V01-gameplay.webm
 QA/live-playtest.json
+QA/V02-live.json
+QA/V02-gameplay.mp4
+QA/V02-gameplay.webm

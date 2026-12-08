@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { canopy } from '../render/daylight'
 import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
 import { height } from './terrain'
@@ -287,6 +288,7 @@ export class Sculpt {
     }
   }
   tree(x: number, z: number, s: number, ancient = false) {
+    canopy(x, z, s)
     const y = height(x, z),
       p = (a: number, b: number, c: number): P => [
         x + s * a,

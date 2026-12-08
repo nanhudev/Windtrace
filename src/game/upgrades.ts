@@ -65,20 +65,3 @@ export function drawThree(owned: Set<Upgrade>, random: () => number) {
   }
   return pool.slice(0, 3)
 }
-export function waveKinds(w: number, r: () => number) {
-  const pick = <T>(a: readonly T[]) => a[Math.floor(r() * a.length)]
-  if (w === 1) return ['roamer', pick(['roamer', 'beast'] as const)] as const
-  if (w === 2)
-    return [
-      'beast',
-      'roamer',
-      pick(['beast', 'roamer', 'guardian'] as const),
-    ] as const
-  if (w === 3)
-    return [
-      'guardian',
-      pick(['beast', 'roamer'] as const),
-      pick(['roamer', 'beast'] as const),
-    ] as const
-  return ['duelist', pick(['beast', 'roamer'] as const)] as const
-}

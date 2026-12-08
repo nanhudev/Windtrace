@@ -52,7 +52,7 @@ function katana(m, hand, mats, kind) {
     ],
     gold,
   )
-  let length = 1.58
+  let length = 1.6
   if (kind === 'guardian') {
     slices(
       [
@@ -96,9 +96,9 @@ function katana(m, hand, mats, kind) {
       [0.14, 0.051, 0],
       [0.32, 0.055, 0.002],
       [0.85, 0.052, 0.023],
-      [1.26, 0.047, 0.066],
-      [1.49, 0.038, 0.111],
-      [1.6, 0.001, 0.163],
+      [1.26, 0.047, 0.042],
+      [1.49, 0.038, 0.056],
+      [1.6, 0.001, 0.064],
     ]
     for (let j = 0; j < rows.length - 1; j++) {
       const make = ([z, w, c]) => [
@@ -128,7 +128,7 @@ function katana(m, hand, mats, kind) {
     )
   }
   m.node('BladeBase', n, [0, 0, 0.16])
-  m.node('BladeTip', n, [kind === 'guardian' ? 0.1 : 0.15, 0, length])
+  m.node('BladeTip', n, [kind === 'guardian' ? .09 : kind === 'roamer' ? .22 : .064, 0, kind === 'guardian' ? 1.58 : length])
   return n
 }
 const palettes = {
@@ -611,33 +611,18 @@ function humanoid(kind) {
       11,
     )
   }
-  const sheath = m.node('Sheath', pelvis, [0.233, -0.02, -0.04])
-  m.doc.nodes[sheath].rotation = [
-    Math.sin(0.53),
-    0,
-    0.07,
-    Math.sqrt(1 - Math.sin(0.53) ** 2 - 0.07 ** 2),
-  ]
-  m.loft(
-    sheath,
-    wood,
-    [
-      [-0.98, 0.021, 0.03, 0.065, 0],
-      [-0.84, 0.04, 0.051, 0.042, 0],
-      [-0.09, 0.05, 0.06],
-      [0.09, 0.049, 0.058],
-    ],
-    6,
-  )
-  m.loft(
-    sheath,
-    gold,
-    [
-      [0.045, 0.05, 0.061],
-      [0.101, 0.05, 0.06],
-    ],
-    6,
-  )
+  if (kind !== 'guardian') {
+    const sheath = m.node('Sheath', pelvis, [.265,.094,.045])
+    const wide = kind === 'roamer' ? .30 : .095, end = kind === 'roamer' ? -1.32 : -1.41
+    const shift = kind === 'roamer' ? .09 : .023
+    m.node('Mouth',sheath,[0,.104,0])
+    m.loft(sheath, dark, [
+      [end-.04,wide*.36,.032,shift], [end,wide*.77,.047,shift],
+      [-.83,wide,.052,shift],[-.36,wide,.054,.015],[.093,wide,.056,.014],
+    ], 10)
+    for(const y of [end,-.36,-.30,.055])
+      m.loft(sheath,gold,[[y,wide*1.06,.057,y<-.5?shift:.014],[y+(y>0?.049:.027),wide*1.05,.057,y<-.5?shift:.014]],10)
+  }
   katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
   const loop = (v) => [
     [0, ...v[0]],

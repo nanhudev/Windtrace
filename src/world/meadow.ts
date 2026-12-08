@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { rng, clamp } from '../core/config'
 import { height, track } from './terrain'
+import { daylight } from '../render/daylight'
 import { surface } from './scenery'
 type P = [number, number, number]
 type GrassData = {
@@ -50,6 +51,7 @@ export class Meadow {
    transformed.xz+=bend*bend*(vec2(.082,.041)*gust+normalize(away+vec2(.001))*foot*(.12+.021*runSpeed)); transformed.y-=bend*bend*foot*.065;`,
       )
     }
+    daylight(mat, 'grass')
     const tri = (g: GrassData, p: P[], colors: T.Color[], b: number[]) => {
       for (let i = 0; i < 3; i++) {
         g.positions.push(...p[i])

@@ -1,5 +1,8 @@
 import * as T from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { Carry } from './carry'
+import { Scabbard } from './scabbard'
+import { daylight } from '../render/daylight'
 import { clamp, damp } from '../core/config'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
 export type Pose =
@@ -48,7 +51,8 @@ const smoother = (t: number) => {
 export function bladePose(stage: number, t: number) {
   const open = stage === 3 ? 0.1 : 0.16,
     close = stage === 3 ? 0.75 : stage === 2 ? 0.77 : 0.72,
-    u = smoother((t - open) / (close - open)),
+    travel = clamp((t - open) / (close - open), 0, 1),
+    u = smoother(travel ** 0.79),
     rev = stage === 1
   const a =
     stage === 2
@@ -67,12 +71,25 @@ export function bladePose(stage: number, t: number) {
         : 0.16 - 0.22 * u
   const settle = smoother((t - close) / (1 - close))
   return {
-    a: a + (rev ? 0.29 : -0.24) * settle,
+    a:
+      a +
+      (rev ? -1 : 1) * (0.135 * Math.sin(Math.PI * settle) - 0.23 * settle) -
+      (rev ? -1 : 1) * 0.1 * Math.sin(Math.PI * clamp(t / open, 0, 1)),
     elevation: elevation + 0.12 * settle,
   }
 }
 export class Rig {
   root = new T.Group()
+  carry = new Carry()
+  scabbard?: Scabbard
+  private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
+  get exposed() {
+    return (
+      !this.scabbard ||
+      this.carry.state === 'drawn' ||
+      (this.carry.state === 'drawing' && this.carry.phase >= 0.72)
+    )
+  }
   model: T.Object3D
   nodes: Record<string, T.Object3D> = {}
   mixer: T.AnimationMixer
@@ -98,10 +115,37 @@ export class Rig {
     this.model.traverse((o) => {
       this.nodes[o.name] = o
       if (o instanceof T.Mesh) {
+        for (const mat of Array.isArray(o.material) ? o.material : [o.material])
+          if (mat.isMeshStandardMaterial) daylight(mat, 'actor')
         o.castShadow = true
         o.receiveShadow = true
       }
     })
+    if (this.nodes.Sheath && this.nodes.Weapon)
+      this.scabbard = new Scabbard(
+        this.root,
+        this.nodes,
+        this.nodes.BladeTip.position.z,
+      )
+    for (const name of [
+      'ArmR',
+      'ForeR',
+      'HandR',
+      'ArmL',
+      'ForeL',
+      'HandL',
+      'Chest',
+      'Head',
+      'Pelvis',
+      'ThighR',
+      'ThighL',
+      'ShinR',
+      'ShinL',
+    ]) {
+      const bone = this.nodes[name]
+      if (bone)
+        this.neutralArms.push({ bone, rotation: bone.quaternion.clone() })
+    }
     this.mixer = new T.AnimationMixer(this.model)
     this.idle = this.mixer
       .clipAction(T.AnimationClip.findByName(f.animations, 'Idle')!)
@@ -128,7 +172,6 @@ export class Rig {
       upper = n.ArmR,
       fore = n.ForeR,
       hand = n.HandR
-    this.root.updateWorldMatrix(true, true)
     upper.getWorldPosition(A)
     const guard = pose === 'guard',
       idle = pose === 'idle' || pose === 'walk'
@@ -202,7 +245,12 @@ export class Rig {
     this.run.weight = w
     this.idle.weight = 1 - w
     this.run.timeScale = 0.66 + speed * 0.095
+    for (const bind of this.neutralArms)
+      bind.bone.quaternion.copy(bind.rotation)
     this.mixer.update(dt)
+    for (const bind of this.neutralArms)
+      bind.rotation.copy(bind.bone.quaternion)
+    this.carry.advance(dt)
     this.travel += speed * dt
     const stride = Math.sin(
         (this.run.time / this.run.getClip().duration) * Math.PI * 2,
@@ -247,7 +295,10 @@ export class Rig {
         a = p.a
         e = p.elevation
         roll = 0.22
-        n.Chest.rotation.y = Math.sin(a) * 0.42
+        n.Pelvis.rotation.y =
+          0.19 * Math.sin(bladePose(stage, Math.min(1, phase + 0.075)).a)
+        n.Chest.rotation.y =
+          Math.sin(bladePose(stage, Math.min(1, phase + 0.028)).a) * 0.39
         n.Chest.rotation.z = Math.cos(a) * 0.11
         n.ArmL.rotation.set(-0.76, 0.1, -0.47)
         n.ForeL.rotation.x = -0.91
@@ -350,15 +401,42 @@ export class Rig {
       this.bladeAngle = damp(this.bladeAngle, a, rate, dt)
       this.bladeElevation = damp(this.bladeElevation, e, rate, dt)
       this.bladeRoll = damp(this.bladeRoll, roll, rate, dt)
-      this.reach(this.bladeAngle, this.bladeElevation, this.bladeRoll, pose)
+      if (
+        this.scabbard &&
+        (this.carry.state === 'drawing' || this.carry.state === 'sheathing')
+      ) {
+        const pull = Math.sin(Math.PI * this.carry.phase)
+        n.Chest.rotation.y += 0.43 * pull
+      }
+      if (
+        !this.scabbard ||
+        this.carry.state === 'drawn' ||
+        this.carry.state === 'drawing'
+      )
+        this.reach(this.bladeAngle, this.bladeElevation, this.bladeRoll, pose)
+      if (this.scabbard) this.scabbard.update(this.carry, dt)
     }
     if (pose === 'dead') {
-      this.model.rotation.z = smoother(phase) * 1.38
-      this.model.position.y = -smoother(phase) * 0.62
+      const sink = smoother(phase / 0.66),
+        fall = smoother((phase - 0.27) / 0.73)
+      if (beast) {
+        n.Chest.position.y -= sink * 0.45
+        n.Chest.rotation.z = fall * 0.59
+        n.Head.rotation.x = 0.56 * fall
+      } else {
+        n.Pelvis.position.y -= sink * 0.42
+        n.ThighR.rotation.x = -0.86 * sink
+        n.ShinR.rotation.x = 1.7 * sink
+        n.ThighL.rotation.x = -0.6 * sink
+        n.ShinL.rotation.x = 1.58 * sink
+        n.Chest.rotation.x = 0.94 * fall
+        n.Head.rotation.x = 0.45 * fall
+        n.Pelvis.rotation.z = 0.16 * fall
+        n.ArmL.rotation.x = -0.67 * fall
+      }
     }
     this.prevBase.copy(this.base)
     this.prevTip.copy(this.tip)
-    this.root.updateWorldMatrix(true, true)
     n.BladeBase.getWorldPosition(this.base)
     n.BladeTip.getWorldPosition(this.tip)
     if (!this.initialized) {

@@ -8,6 +8,8 @@ export class Input {
   locked = false
   strike = 0
   guard = 0
+  sheath = 0
+  onLearn = () => {}
   jump = 0
   onPause = () => {}
   onDebug = () => {}
@@ -24,7 +26,7 @@ export class Input {
         return
       }
       if (!this.active) return
-      if (e.code === 'KeyQ' && (e.metaKey || e.ctrlKey || e.altKey)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
       if (
         [
           'KeyW',
@@ -32,6 +34,9 @@ export class Input {
           'KeyS',
           'KeyD',
           'KeyQ',
+          'KeyR',
+          'KeyE',
+          'Tab',
           'Space',
           'Escape',
           'ArrowUp',
@@ -42,6 +47,11 @@ export class Input {
       )
         e.preventDefault()
       if (!e.repeat) {
+        if (e.code === 'KeyR') this.sheath = 1
+        if (e.code === 'KeyE' || e.code === 'Tab') {
+          this.onLearn()
+          return
+        }
         if (e.code === 'KeyQ') this.guard = 1
         if (e.code === 'Space') this.jump++
         if (e.code === 'Escape') this.onPause()
@@ -108,7 +118,7 @@ export class Input {
   }
   clear() {
     this.keys.clear()
-    this.jump = this.strike = this.guard = 0
+    this.jump = this.strike = this.guard = this.sheath = 0
     this.dragged = false
   }
   direction() {

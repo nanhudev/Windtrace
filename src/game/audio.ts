@@ -118,6 +118,31 @@ export class Sound {
     )
     this.tone(235 + stage * 21, 58, 0.09, 0.14, 'triangle')
   }
+  metal(beat: 'draw' | 'slide' | 'seat' | 'flick') {
+    if (beat === 'draw') {
+      this.air(2400, 6700, 0.13, 0.18, 1.8)
+      this.tone(1740, 2380, 0.13, 0.11)
+    }
+    if (beat === 'slide') this.air(3500, 1070, 0.235, 0.22, 2.4)
+    if (beat === 'seat') {
+      this.tone(1030, 430, 0.055, 0.19, 'triangle')
+      this.tone(2940, 2590, 0.085, 0.09)
+    }
+    if (beat === 'flick') this.air(1250, 2900, 0.065, 0.15)
+  }
+  absorb(level = false) {
+    const notes = level ? [392, 494, 659] : [622, 831]
+    notes.forEach((f, i) =>
+      this.tone(
+        f,
+        f * 0.998,
+        level ? 0.32 : 0.19,
+        level ? 0.115 : 0.065,
+        'sine',
+        i * 0.06,
+      ),
+    )
+  }
   hit(heavy = false) {
     this.air(2500, 370, 0.12, 0.54)
     this.tone(117, 37, heavy ? 0.21 : 0.13, 0.54)

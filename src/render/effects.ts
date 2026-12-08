@@ -1,3 +1,4 @@
+import { groundSun } from './daylight'
 import * as T from 'three'
 import { clamp } from '../core/config'
 const V = () => new T.Vector3(),
@@ -6,6 +7,7 @@ const V = () => new T.Vector3(),
   tmp = new T.Object3D(),
   col = new T.Color()
 type Particle = {
+  home?: { from: T.Vector3; phase: number; last: boolean }
   p: T.Vector3
   v: T.Vector3
   t: number
@@ -22,6 +24,12 @@ type Trail = {
   gold: boolean
 }
 export class Effects {
+  player = new T.Vector3()
+  onAbsorb = () => {}
+  private halo: T.LineLoop
+  private haloTime = 0
+  private highlight: T.Sprite
+  private shineTime = 0
   private ring: T.LineLoop
   private ringTime = 0
   particles: Particle[] = []
@@ -152,6 +160,33 @@ export class Effects {
       c.closePath()
       c.fill()
     })
+    this.highlight = new T.Sprite(
+      new T.SpriteMaterial({
+        map: this.flare,
+        color: new T.Color(2.4, 2.8, 3.3),
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      }),
+    )
+    this.highlight.visible = false
+    this.highlight.renderOrder = 5
+    scene.add(this.highlight)
+    this.halo = new T.LineLoop(
+      new T.BufferGeometry().setFromPoints(
+        Array.from({ length: 84 }, (_, i) => {
+          const a = (i * 2 * Math.PI) / 84
+          return new T.Vector3(Math.cos(a), 0.13 * Math.sin(a * 3), Math.sin(a))
+        }),
+      ),
+      new T.LineBasicMaterial({
+        color: new T.Color(2.5, 1.7, 0.42),
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      }),
+    )
+    this.halo.visible = false
+    scene.add(this.halo)
     this.debug = new T.LineSegments(
       this.debugGeo,
       new T.LineBasicMaterial({ color: 0x38ffff, depthTest: false }),
@@ -164,14 +199,17 @@ export class Effects {
   shadow(id: number, p: T.Vector3, ground: number, size: number) {
     let m = this.shadows.get(id)
     if (!m) {
-      m = new T.Mesh(this.quad, this.shadowMat)
+      m = new T.Mesh(this.quad, this.shadowMat.clone())
       m.rotation.x = -Math.PI / 2
       m.renderOrder = 1
       this.scene.add(m)
       this.shadows.set(id, m)
     }
     m.position.set(p.x, ground + 0.047, p.z)
-    m.scale.set(size, size * 0.82, 1)
+    const air = clamp(p.y - ground, 0, 2)
+    ;(m.material as T.MeshBasicMaterial).opacity =
+      (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
+    m.scale.set(size * (1 + 0.18 * air), size * 0.82 * (1 + 0.18 * air), 1)
     m.visible = p.y - ground < 2.4
   }
   warn(id: number, p: T.Vector3, strength: number) {
@@ -197,6 +235,10 @@ export class Effects {
       m.material.opacity = clamp(strength, 0, 1)
     }
   }
+  hideShadow(id: number) {
+    const m = this.shadows.get(id)
+    if (m) m.visible = false
+  }
   remove(id: number) {
     const mark = this.marks.get(id)
     if (mark) {
@@ -204,7 +246,11 @@ export class Effects {
       mark.material.dispose()
       this.marks.delete(id)
     }
-    this.shadows.get(id)?.removeFromParent()
+    const contact = this.shadows.get(id)
+    if (contact) {
+      ;(contact.material as T.Material).dispose()
+      contact.removeFromParent()
+    }
     this.shadows.delete(id)
   }
   burst(p: T.Vector3, n: number, power: number, gold: boolean) {
@@ -242,7 +288,53 @@ export class Effects {
     this.ring.rotation.set(-0.33, yaw + 0.28, -0.49)
     this.ring.visible = true
   }
+  glint(p: T.Vector3, seat: boolean) {
+    this.shineTime = 0.12
+    this.highlight.position.copy(p)
+    this.highlight.material.color.setRGB(
+      seat ? 2.8 : 2.1,
+      seat ? 1.8 : 2.7,
+      seat ? 0.75 : 3.4,
+    )
+  }
+  absorb(from: T.Vector3, count: number) {
+    for (let i = 0; i < count; i++) {
+      const max = 0.48 + 0.06 * i
+      this.particles.push({
+        p: from.clone(),
+        v: new T.Vector3(0, 1, 0),
+        t: max,
+        max,
+        size: 0.068,
+        color:
+          i % 2 ? new T.Color(1.7, 1.24, 0.38) : new T.Color(0.36, 1.93, 1.54),
+        home: { from: from.clone(), phase: i * 2.4, last: i === count - 1 },
+      })
+    }
+  }
+  levelUp() {
+    this.haloTime = 0.66
+  }
+  resetField() {
+    this.haloTime = this.shineTime = this.ringTime = 0
+    this.update(0)
+  }
   update(dt: number) {
+    this.shineTime = Math.max(0, this.shineTime - dt)
+    this.highlight.visible = this.shineTime > 0
+    if (this.highlight.visible) {
+      this.highlight.scale.setScalar(0.07 + (0.28 * this.shineTime) / 0.12)
+      this.highlight.material.opacity = this.shineTime / 0.12
+    }
+    this.haloTime = Math.max(0, this.haloTime - dt)
+    this.halo.visible = this.haloTime > 0
+    if (this.halo.visible) {
+      const u = 1 - this.haloTime / 0.66
+      this.halo.position.copy(this.player)
+      this.halo.position.y += 0.22 + u * 0.86
+      this.halo.scale.setScalar(0.36 + 1.44 * Math.sqrt(u))
+      ;(this.halo.material as T.LineBasicMaterial).opacity = 1 - u
+    }
     this.ringTime = Math.max(0, this.ringTime - dt)
     this.ring.visible = this.ringTime > 0
     if (this.ring.visible) {
@@ -256,7 +348,23 @@ export class Effects {
       const s = this.particles[i]
       s.t -= dt
       if (s.t <= 0) {
+        if (s.home?.last) this.onAbsorb()
         this.particles.splice(i, 1)
+        continue
+      }
+      if (s.home) {
+        const u = 1 - s.t / s.max,
+          arc = Math.sin(Math.PI * u),
+          a = s.home.phase + u * 2
+        scratch.copy(s.p)
+        s.p.lerpVectors(s.home.from, this.player, u * u)
+        s.p.y += u * u * 1.0 + arc * (0.5 + 0.12 * Math.sin(a))
+        s.p.x += arc * 0.54 * Math.cos(a)
+        s.p.z += arc * 0.54 * Math.sin(a)
+        s.v
+          .subVectors(s.p, scratch)
+          .multiplyScalar(1 / Math.max(0.01, dt))
+          .clampLength(0.1, 5)
         continue
       }
       s.p.addScaledVector(s.v, dt)

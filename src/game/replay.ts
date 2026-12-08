@@ -1,62 +1,129 @@
-// Development entry only. The normal challenge replay sends keyboard/mouse/UI events;
-// phase-specific fixture tests are kept separate from that play-through.
+// Only loaded in the development build. Normal-path runs deliver keyboard, pointer and menu inputs.
+import { Vector3, type PerspectiveCamera } from 'three'
 import type { Run } from './run'
 import type { Interface } from '../ui/interface'
 import type { Film } from '../render/film'
-import type { Enemy } from '../actors/enemy'
 import { report, screenshot } from '../core/capture'
 import { deltaAngle } from '../core/config'
-let scenario = '',
-  wall = 0,
-  phase = 'title',
-  modeTime = 0,
-  lastMode = '',
+import { walkingRoute } from './replay-route'
+let mode = '',
+  done = false,
+  clock = 0,
   guardAt = -1,
-  tapAt = -1,
-  attackAt = 0,
-  stageAt = 0,
-  sampleTime = 0,
-  lastSnapshot = 0
-let rounds = 0,
-  benchMS = 0,
-  maxDraws = 0,
-  maxTriangles = 0
-const benchRuns: unknown[] = []
-let ready = false,
-  finished = false,
-  parryShot = false,
-  eliteShot = false,
-  thirdShot = false,
-  earlyGuard = false,
-  lastJump = 0,
-  paused = false,
-  unpaused = false
-let checksStarted = false
-let snapCount = 0,
-  playingFrames: number[] = [],
-  held = new Set<string>(),
-  log: unknown[] = [],
-  observed = new Set<string>(),
-  perWave: unknown[] = [],
-  runSeed = 0
-const key = (code: string, value: boolean) => {
-  if (value === held.has(code)) return
-  if (value) held.add(code)
+  strikeAt = -1,
+  nextCut = 0,
+  nextLearn = 0
+let frames = 0,
+  shot = 0,
+  lastReport = 0,
+  frameSum = 0,
+  maxCalls = 0,
+  maxTris = 0,
+  lastMove = 0,
+  sideUntil = 0
+let lastSever = -10,
+  maxMove = 0,
+  began = false
+let waypoints: Vector3[] = [],
+  routeId = -1,
+  nextRoute = 0
+let guardSerial = 0,
+  recorded = false,
+  nextShot = false
+const held = new Set<string>(),
+  visited = new Set<number>(),
+  kills: unknown[] = [],
+  cuts: unknown[] = [],
+  claimed: unknown[] = [],
+  timings: number[] = []
+const saved = new Set<string>(),
+  lastPos = new Vector3(),
+  aimDir = new Vector3(),
+  probe = new Vector3()
+const order = [0, 1, 4, 3, 2, 5]
+let observed: Run | undefined
+const filmFocus = new Vector3(),
+  filmView = new Vector3(),
+  filmTarget = new Vector3(),
+  up = new Vector3(0, 1, 0)
+let filmCamera: PerspectiveCamera | undefined
+const filmSamples: unknown[] = []
+let firstContact = -1
+const shots = [
+  { name: 'road', at: [1.5, 2.4, 9.8], look: [-1.7, 1.5, -6], t: 3 },
+  { name: 'grove', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 3 },
+  { name: 'grove-cloud', at: [-3, 2.45, -6], look: [-17, 5, -15], t: 36 },
+] as const
+export function review(camera: PerspectiveCamera, p: Vector3, t: number) {
+  if (mode === 'film' && observed?.mode === 'play') {
+    const g = observed,
+      player = g.physics.pos
+    const near = g.enemies
+      .filter((e) => e.state !== 'dead')
+      .sort(
+        (a, b) =>
+          a.pos.distanceToSquared(player) - b.pos.distanceToSquared(player),
+      )[0]
+    filmCamera = camera
+    const pair = g.fragments.pieces.slice(0, 2)
+    if (
+      firstContact >= 0 &&
+      g.elapsed - firstContact < 2.7 &&
+      pair.length === 2
+    ) {
+      filmFocus.copy(pair[0].mesh.position).lerp(pair[1].mesh.position, 0.56)
+    } else {
+      filmFocus.copy(player)
+      filmFocus.y += 0.94
+      if (near && near.pos.distanceToSquared(player) < 22) {
+        filmTarget.copy(near.pos)
+        filmTarget.y += 0.94
+        filmFocus.lerp(filmTarget, 0.52)
+      }
+    }
+    if (firstContact < 0 || g.elapsed - firstContact > 2.7) {
+      if (near) {
+        filmView.subVectors(near.pos, player)
+        filmView.y = 0
+        filmView.normalize().applyAxisAngle(up, 1.08)
+      } else filmView.set(0.85, 0, -0.53)
+      filmView.y = 0.52
+      filmView.normalize()
+    }
+    const d = g.physics.cameraDistance(filmFocus, filmView, 3.85)
+    camera.position
+      .copy(filmFocus)
+      .addScaledVector(filmView, Math.max(0.3, d - 0.05))
+    camera.lookAt(filmFocus)
+    camera.updateMatrixWorld()
+    p.copy(filmFocus)
+    return t
+  }
+  if (mode !== 'light') return t
+  const s = shots[Math.min(shot, shots.length - 1)]
+  camera.position.set(...(s.at as readonly [number, number, number]))
+  camera.lookAt(...(s.look as readonly [number, number, number]))
+  p.set(s.look[0], 1, s.look[2])
+  return s.t
+}
+function key(code: string, on: boolean) {
+  if (held.has(code) === on) return
+  if (on) held.add(code)
   else held.delete(code)
   document.dispatchEvent(
-    new KeyboardEvent(value ? 'keydown' : 'keyup', {
+    new KeyboardEvent(on ? 'keydown' : 'keyup', {
       code,
       bubbles: true,
       cancelable: true,
     }),
   )
 }
-function click(op: string) {
-  document.querySelector<HTMLElement>('[data-action="' + op + '"]')?.click()
+function press(code: string) {
+  key(code, true)
+  key(code, false)
 }
 function tap(g: Run, button: number) {
-  const canvas = g.input.canvas
-  canvas.dispatchEvent(
+  g.input.canvas.dispatchEvent(
     new PointerEvent('pointerdown', {
       button,
       bubbles: true,
@@ -68,354 +135,364 @@ function tap(g: Run, button: number) {
 function release() {
   for (const code of [...held]) key(code, false)
 }
-function aim(g: Run, e: Enemy) {
-  const dx = e.pos.x - g.physics.pos.x,
-    dz = e.pos.z - g.physics.pos.z,
-    wanted = Math.atan2(-dx, -dz),
-    d = deltaAngle(g.input.yaw, wanted)
-  if (Math.abs(d) > 0.017)
+export function initReplay(g: Run, _ui: Interface, _film: Film) {
+  mode = new URLSearchParams(location.search).get('qa') || 'acceptance'
+  observed = g
+  g.input.grab = () => {}
+  g.onEvent = (name) => {
+    const event = g.events.at(-1)!
+    if (name === 'cue') {
+      const e = g.enemies.find((e) => e.id === event.id)
+      const delay =
+        e?.kind === 'guardian'
+          ? 0.12
+          : e?.kind === 'beast'
+            ? 0.055
+            : e?.kind === 'duelist'
+              ? 0.058
+              : 0.079
+      guardAt = g.elapsed + delay
+    }
+    if (name === 'parry') strikeAt = g.elapsed + 0.088
+    if (name === 'kill')
+      kills.push({ id: event.id, time: g.elapsed, area: g.area })
+    if (name === 'sever') {
+      if (firstContact < 0) firstContact = g.elapsed
+      lastSever = g.elapsed
+      nextShot = true
+      cuts.push({
+        time: g.elapsed,
+        kind: g.enemies.find((e) => e.id === event.id)?.kind,
+        ...g.fragments.last,
+      })
+    }
+  }
+}
+export function beforeTick(g: Run) {
+  if (
+    done ||
+    !['acceptance', 'benchmark', 'film'].includes(mode) ||
+    g.mode !== 'play'
+  )
+    return
+  if (
+    g.ending > 0 ||
+    (mode === 'film' && firstContact >= 0 && g.elapsed - firstContact < 2.55)
+  ) {
+    release()
+    return
+  }
+  const p = g.physics.pos,
+    live = g.enemies.filter((e) => e.state !== 'dead')
+  const sector = order.find((c) => live.some((e) => e.camp === c))
+  const priority = live.filter(
+    (e) => e.alert && (e.kind !== 'duelist' || sector === 5),
+  )
+  const pool = priority.length
+    ? priority
+    : live.filter((e) => g.practice || e.camp === sector)
+  const enemy = pool.sort(
+    (a, b) => a.pos.distanceToSquared(p) - b.pos.distanceToSquared(p),
+  )[0]
+  if (!enemy) {
+    release()
+    return
+  }
+  if (enemy.alert) visited.add(enemy.camp)
+  const dist = p.distanceTo(enemy.pos)
+  aimDir.subVectors(enemy.pos, p)
+  aimDir.y = 0
+  aimDir.normalize()
+  if (dist > 4.6) {
+    if (routeId !== enemy.id || g.elapsed > nextRoute) {
+      waypoints = walkingRoute(g.physics, p, enemy.pos)
+      routeId = enemy.id
+      nextRoute = g.elapsed + 1.75
+    }
+    while (
+      waypoints.length &&
+      Math.hypot(waypoints[0].x - p.x, waypoints[0].z - p.z) < 0.95
+    )
+      waypoints.shift()
+    if (waypoints.length) {
+      aimDir.subVectors(waypoints[0], p)
+      aimDir.y = 0
+      aimDir.normalize()
+    }
+  } else {
+    routeId = -1
+    waypoints = []
+  }
+  if (dist > 3.7 && !waypoints.length) {
+    const base = Math.atan2(aimDir.x, aimDir.z)
+    probe.copy(p)
+    probe.y += 0.74
+    for (const a of [0, 0.4, -0.4, 0.76, -0.76, 1.14, -1.14, 1.49, -1.49]) {
+      aimDir.set(Math.sin(base + a), 0, Math.cos(base + a))
+      if (!g.physics.blocked(probe, aimDir, 1.56)) break
+    }
+  }
+  const wanted = Math.atan2(-aimDir.x, -aimDir.z),
+    dy = deltaAngle(g.input.yaw, wanted)
+  if (Math.abs(dy) > 0.018)
     g.input.canvas.dispatchEvent(
       new MouseEvent('mousemove', {
         bubbles: true,
         movementX:
-          -Math.max(-0.16, Math.min(0.16, d)) / 0.00235 / g.input.sensitivity,
+          -Math.max(-0.14, Math.min(0.14, dy)) / 0.00235 / g.input.sensitivity,
       }),
     )
-}
-function startNormal(g: Run) {
-  g.start(77331 + rounds * 341, false)
-  runSeed = g.seed
-  phase = 'challenge'
-  attackAt = guardAt = tapAt = -1
-  modeTime = 0
-}
-export function initReplay(g: Run, _ui: Interface, _film: Film) {
-  scenario = new URLSearchParams(location.search).get('qa') || 'acceptance'
-  g.input.grab = () => {}
-  ready = true
-  g.onEvent = (name) => {
-    if (name === 'cue') {
-      const e = g.enemies.find((e) => e.flash)
-      guardAt =
-        g.elapsed +
-        (e?.kind === 'beast'
-          ? 0.055
-          : e?.kind === 'guardian'
-            ? 0.122
-            : e?.kind === 'duelist'
-              ? 0.058
-              : 0.086)
+  if (g.elapsed - lastMove > 1.4) {
+    maxMove = Math.max(maxMove, p.distanceTo(lastPos))
+    if (dist > 3.4 && p.distanceTo(lastPos) < 0.6) {
+      sideUntil = g.elapsed + 0.72
+      press('Space')
     }
-    if (name === 'parry') tapAt = g.elapsed + 0.115
-    if (
-      name === 'kill' ||
-      name === 'parry' ||
-      name === 'hurt' ||
-      name === 'riposte-hit' ||
-      name === 'wave'
-    )
-      log.push({ phase, t: +g.elapsed.toFixed(3), name, w: g.wave, hp: g.hp })
-    if (name === 'swing-2') thirdShot = true
+    lastPos.copy(p)
+    lastMove = g.elapsed
   }
-}
-export function beforeTick(g: Run) {
-  if (!ready || finished || g.mode !== 'play') return
-  for (const e of g.enemies) observed.add(e.kind)
-  if (phase === 'death') {
-    if (
-      !earlyGuard &&
-      g.enemies.some((e) => e.state === 'windup' && e.phase < 0.25)
-    ) {
-      tap(g, 2)
-      earlyGuard = true
-    }
-    return
-  }
-  if (phase !== 'challenge' && phase !== 'retry') return
-  const e = g.enemies
-    .filter((e) => e.state !== 'dead')
-    .sort(
-      (a, b) =>
-        a.pos.distanceToSquared(g.physics.pos) -
-        b.pos.distanceToSquared(g.physics.pos),
-    )[0]
-  if (!e) {
-    release()
-    return
-  }
-  aim(g, e)
-  const dist = e.pos.distanceTo(g.physics.pos),
-    busy = g.enemies.some((x) => x.state === 'windup' || x.state === 'swing')
-  // Let the first opponent in each wave present its attack, then pursue wounded opponents.
-  key('KeyW', dist > (g.parries >= g.wave ? 1.83 : 2.3))
-  if (dist < 1.36 && !busy) key('KeyS', true)
-  else key('KeyS', false)
+  key('KeyA', sideUntil > g.elapsed)
+  key(
+    'KeyW',
+    dist > (g.sword.counterLeft > 0 ? 1.38 : 1.68) && Math.abs(dy) < 0.85,
+  )
   if (guardAt >= 0 && g.elapsed >= guardAt) {
-    if (g.wave % 2 === 1) {
-      key('KeyQ', true)
-      key('KeyQ', false)
-    } else tap(g, 2)
+    if (++guardSerial % 2) press('KeyQ')
+    else tap(g, 2)
     guardAt = -1
   }
-  if (tapAt >= 0 && g.elapsed >= tapAt) {
+  if (strikeAt >= 0 && g.elapsed >= strikeAt) {
     tap(g, 0)
-    tapAt = -1
-    attackAt = g.elapsed + 0.25
+    strikeAt = -1
+    nextCut = g.elapsed + 0.31
   }
+  const warning = live.some(
+    (e) =>
+      e.alert &&
+      (e.state === 'windup' || e.state === 'swing') &&
+      e.pos.distanceToSquared(p) < 20,
+  )
   if (
-    g.parries >= g.wave &&
-    g.elapsed >= attackAt &&
-    dist < 2.65 &&
-    !busy &&
-    g.sword.guardCD < 0.17
+    g.elapsed > nextCut &&
+    dist < 2.35 &&
+    !warning &&
+    (enemy.state === 'recover' || enemy.state === 'stagger' || g.parries > 1) &&
+    g.sword.guardCD < 0.16
   ) {
     tap(g, 0)
-    attackAt = g.elapsed + 0.125
+    nextCut = g.elapsed + 0.115
   }
-  if (g.elapsed - lastJump > 11 && dist > 4.3) {
-    key('Space', true)
-    key('Space', false)
-    lastJump = g.elapsed
+  if (
+    g.growth.pending > 0 &&
+    !warning &&
+    g.elapsed >= nextLearn &&
+    !g.sword.active
+  ) {
+    nextLearn = g.elapsed + 1
+    press('KeyE')
   }
 }
-function perf(f: Film) {
-  const a = [...playingFrames].sort((a, b) => a - b)
-  return {
-    samples: a.length,
-    seconds: +(a.reduce((n, v) => n + v, 0) / 1000).toFixed(2),
-    meanFPS: +((1000 * a.length) / a.reduce((n, v) => n + v, 0)).toFixed(2),
-    p50ms: a[Math.floor(a.length * 0.5)],
-    p95ms: a[Math.floor(a.length * 0.95)],
-    p99ms: a[Math.floor(a.length * 0.99)],
-    above33ms: a.filter((t) => t > 33.34).length,
-    resolution: [f.canvas.width, f.canvas.height],
-    pixelRatio: devicePixelRatio,
-    viewport: [innerWidth, innerHeight],
-    userAgent: navigator.userAgent,
-    draws: f.lastDraws,
-    triangles: f.lastTriangles,
-  }
+function capture(f: Film, name: string) {
+  if (saved.has(name)) return
+  saved.add(name)
+  void screenshot(f.canvas, 'V02-' + name)
 }
 export function afterFrame(
   g: Run,
   ui: Interface,
   f: Film,
   raw: number,
-  frames: number,
+  _frames: number,
 ) {
-  if (!ready || finished) return
-  wall += Math.max(0, raw)
-  if (g.mode !== lastMode) {
-    modeTime = 0
-    lastMode = g.mode
-  } else modeTime += Math.min(0.1, Math.max(0, raw))
-  if (scenario === 'mechanics') {
-    if (!checksStarted && wall > 0.8) {
-      checksStarted = true
-      finished = true
-      void import('./fixtures').then((m) => m.mechanics(g))
-    }
-    return
-  }
-  if (scenario === 'film') {
-    if (phase === 'title' && g.mode === 'play') {
-      phase = 'challenge'
-      void import('./recording').then((m) => m.record(g, f))
-    }
-    if (g.mode === 'reward' && modeTime > 0.35)
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { code: 'Digit1', bubbles: true }),
+  if (done) return
+  clock += Math.max(0, raw)
+  frames++
+  if (mode === 'light') {
+    if (frames % 20 === 0) {
+      const prefix =
+        new URLSearchParams(location.search).get('mark') === 'before'
+          ? 'before'
+          : 'after'
+      const saving = screenshot(
+        f.canvas,
+        'light-' + prefix + '-' + shots[shot].name,
       )
+      if (++shot >= shots.length) {
+        done = true
+        void saving.finally(() => location.replace(location.pathname))
+      }
+    }
     return
   }
-  if (scenario === 'benchmark') {
-    if (g.mode === 'title' && wall > 1.1) {
-      startNormal(g)
-      return
+  if (mode === 'mechanics' || mode === 'systems') {
+    if (!began && clock > 1) {
+      began = true
+      done = true
+      if (mode === 'mechanics')
+        void import('./fixtures').then((m) => m.mechanics(g))
+      else
+        void import('./field-fixtures')
+          .then((m) => m.fieldChecks(g))
+          .catch((err) =>
+            report('V02-system-error', {
+              error: String(err),
+              stack: err?.stack,
+            }),
+          )
     }
-    if (g.mode === 'play' && raw > 0 && g.elapsed > 1.2) {
-      playingFrames.push(raw * 1000)
-      benchMS += raw * 1000
-      maxDraws = Math.max(maxDraws, f.lastDraws)
-      maxTriangles = Math.max(maxTriangles, f.lastTriangles)
-    }
-    if (g.mode === 'reward' && modeTime > 0.32)
-      document.dispatchEvent(
-        new KeyboardEvent('keydown', { code: 'Digit1', bubbles: true }),
+    return
+  }
+  if (mode === 'film' && g.mode === 'play' && !recorded) {
+    recorded = true
+    began = true
+    void import('./recording').then((m) => m.record(g, f))
+  }
+  if (mode !== 'film' && g.mode === 'title' && clock > 1.3 && !began) {
+    began = true
+    if (mode === 'acceptance') capture(f, 'title')
+    g.start(77331)
+    return
+  }
+  if (g.mode === 'reward') {
+    if (
+      !claimed.some(
+        (x: any) =>
+          x.level === g.growth.level && x.pending === g.growth.pending,
       )
-    if (g.mode === 'won' || g.mode === 'lost') {
-      benchRuns.push({
-        seed: g.seed,
-        result: g.mode,
-        wave: g.wave,
-        parries: g.parries,
-        seconds: g.elapsed,
+    )
+      claimed.push({
+        level: g.growth.level,
+        pending: g.growth.pending,
+        cards: g.choices.map((c) => c.id),
       })
-      release()
-      rounds++
-      startNormal(g)
-    }
-    if (benchMS >= 60000 || wall > 125) {
-      const gl = f.renderer.getContext(),
-        ext = gl.getExtension('WEBGL_debug_renderer_info')
-      void report('P6-benchmark', {
-        ...perf(f),
-        maxDraws,
-        maxTriangles,
-        runs: benchRuns,
-        currentWave: g.wave,
-        renderer: ext
-          ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
-          : gl.getParameter(gl.RENDERER),
-      })
-      finished = true
-      g.title()
-    }
+    release()
+    press('Digit1')
     return
   }
-  if (phase === 'title' && wall > 1.4) {
-    void screenshot(f.canvas, 'V01-title-world')
-    startNormal(g)
-    return
-  }
-  if (phase === 'challenge' && g.mode === 'play') {
-    if (raw > 0 && g.elapsed > 1.2) playingFrames.push(raw * 1000)
-    if (g.elapsed > 2.3 && !paused) {
-      paused = true
-      key('Escape', true)
-      key('Escape', false)
+  if (g.mode === 'play') {
+    if (raw > 0 && g.elapsed > 1) {
+      timings.push(raw * 1000)
+      frameSum += raw
+      maxCalls = Math.max(maxCalls, f.lastDraws)
+      maxTris = Math.max(maxTris, f.lastTriangles)
     }
-    if (!parryShot && g.film > 0.94) {
-      parryShot = true
-      void screenshot(f.canvas, 'V01-perfect-parry')
+    if (mode === 'acceptance' && g.film > 0.88) capture(f, 'parry')
+    if (mode === 'acceptance' && nextShot && g.elapsed - lastSever > 0.67) {
+      capture(f, 'cut')
+      nextShot = false
     }
     if (
-      thirdShot &&
-      g.sword.stage === 2 &&
-      g.sword.phase > 0.34 &&
-      snapCount < 1
-    ) {
-      snapCount++
-      void screenshot(f.canvas, 'V01-spin-cut')
-    }
-    if (g.wave === 4 && !eliteShot && g.waveIntro < 1.15) {
-      eliteShot = true
-      void screenshot(f.canvas, 'V01-elite')
-    }
-    if (wall - lastSnapshot > 5) {
-      lastSnapshot = wall
-      void report('live-playtest', {
-        phase,
-        wall,
-        g: g.elapsed,
+      mode === 'acceptance' &&
+      g.enemies.some((e) => e.kind === 'duelist' && e.alert)
+    )
+      capture(f, 'tower')
+    if (mode === 'acceptance' && clock - lastReport > 4) {
+      lastReport = clock
+      void report('V02-live', {
+        t: g.elapsed,
         mode: g.mode,
-        hp: g.hp,
-        wave: g.wave,
-        parries: g.parries,
         kills: g.kills,
+        hp: g.hp,
+        parries: g.parries,
+        cuts: cuts.length,
+        level: g.growth.level,
+        area: g.area,
         position: g.physics.pos.toArray(),
-        enemies: g.enemies.map((e) => [
-          e.kind,
-          e.state,
-          e.hp,
-          e.pos.distanceTo(g.physics.pos),
-        ]),
-        recent: g.events.slice(-12),
+        enemies: g.enemies
+          .filter((e) => e.state !== 'dead')
+          .map((e) => [e.kind, e.state, e.hp, e.pos.toArray()]),
       })
     }
   }
-  if (g.mode === 'pause' && paused && !unpaused && modeTime > 0.3) {
-    unpaused = true
-    click('resume')
-  }
-  if (phase === 'challenge' && g.mode === 'reward' && modeTime > 0.4) {
-    perWave.push({
-      wave: g.wave,
-      hp: g.hp,
-      choices: g.choices.map((c) => c.id),
-    })
-    document.dispatchEvent(
-      new KeyboardEvent('keydown', { code: 'Digit1', bubbles: true }),
-    )
+  if (mode === 'film') {
+    if (recorded && g.mode === 'pause') done = true
+    if (firstContact >= 0 && filmCamera) {
+      const age = g.elapsed - firstContact,
+        index = filmSamples.length
+      if (index < 3 && age > [0.16, 0.63, 1.58][index]) {
+        capture(f, ['detail-early', 'detail-flight', 'detail-ground'][index])
+        filmSamples.push({
+          age,
+          focus: filmFocus.toArray(),
+          pieces: g.fragments.pieces.map((p) => ({
+            center: p.mesh.position.toArray(),
+            rotation: p.mesh.quaternion.toArray(),
+            velocity: p.body.linvel(),
+            angular: p.body.angvel(),
+            ndc: p.mesh.position.clone().project(filmCamera!).toArray(),
+            tris: p.mesh.geometry.attributes.position.count / 3,
+            groups: p.mesh.geometry.groups.length,
+            materials: (Array.isArray(p.mesh.material)
+              ? p.mesh.material
+              : [p.mesh.material]
+            ).map((m) => m.name),
+          })),
+        })
+        if (index === 2)
+          void report('V02-physical-view', { samples: filmSamples })
+      }
+    }
     return
   }
   if (
-    phase === 'challenge' &&
-    (g.mode === 'won' || g.mode === 'lost' || wall > 150)
+    mode === 'benchmark' &&
+    (g.mode === 'won' || g.mode === 'lost') &&
+    frameSum < 60
   ) {
     release()
-    void report('P4-challenge', {
-      seed: runSeed,
-      result: g.mode,
-      wave: g.wave,
-      parries: g.parries,
-      counters: g.counters,
-      kills: g.kills,
-      hits: g.hits,
-      hp: g.hp,
-      seconds: g.elapsed,
-      enemies: [...observed],
-      rewards: perWave,
-      chosen: [...g.owned],
-      pauseResume: unpaused,
-      events: log,
-      performance: perf(f),
-      frames,
-    })
-    if (g.mode !== 'won') {
-      finished = true
-      return
-    }
-    phase = 'death'
-    modeTime = 0
-    click('retry')
+    g.start(g.seed + 1)
+    routeId = -1
+    lastMove = nextLearn = nextCut = sideUntil = 0
+    guardAt = strikeAt = -1
     return
   }
-  if (phase === 'death' && g.mode === 'lost' && modeTime > 0.35) {
-    const before = {
-      hp: g.hp,
+  if (
+    g.mode === 'won' ||
+    g.mode === 'lost' ||
+    clock > 200 ||
+    (mode === 'benchmark' && frameSum >= 60)
+  ) {
+    const sorted = timings.slice().sort((a, b) => a - b),
+      pct = (q: number) =>
+        sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
+    const ext = f.renderer
+      .getContext()
+      .getExtension('WEBGL_debug_renderer_info')
+    void report(mode === 'benchmark' ? 'V02-performance' : 'V02-journey', {
+      result: g.mode,
+      time: g.elapsed,
+      seed: g.seed,
+      spawned: g.fieldCount,
+      uniqueKills: [...g.defeated],
+      kills,
+      cuts,
+      claimed,
+      visited: [...visited],
+      level: g.growth.level,
+      xp: g.growth.earned,
       parries: g.parries,
-      taken: g.taken,
-      wave: g.wave,
-      elapsed: g.elapsed,
-      earlyGuard,
-    }
-    click('retry')
-    phase = 'retry'
-    stageAt = g.elapsed
-    void report('P4-death-retry', {
-      before,
-      after: {
-        mode: g.mode,
-        hp: g.hp,
-        wave: g.wave,
-        upgrades: [...g.owned],
-        kills: g.kills,
-        parries: g.parries,
+      counters: g.counters,
+      hp: g.hp,
+      performance: {
+        seconds: frameSum,
+        frames: timings.length,
+        fps: timings.length / frameSum,
+        p50: pct(0.5),
+        p95: pct(0.95),
+        p99: pct(0.99),
+        worst: pct(1),
+        over33ms: timings.filter((v) => v > 33.34).length,
+        maxCalls,
+        maxTris,
+        resolution: [f.canvas.width, f.canvas.height],
+        renderer: ext
+          ? f.renderer.getContext().getParameter(ext.UNMASKED_RENDERER_WEBGL)
+          : '',
+        userAgent: navigator.userAgent,
       },
     })
-  }
-  if (phase === 'retry' && g.elapsed > stageAt + 1.1) {
-    g.pause()
     release()
-    finished = true
-    void import('./fixtures').then((m) => m.mechanics(g))
-    void report('P6-summary', {
-      scenario,
-      wall,
-      frames,
-      paused,
-      unpaused,
-      parryShot,
-      eliteShot,
-      spinShot: snapCount,
-      performance: perf(f),
-      phases: ['title', 'challenge', 'won', 'death', 'lost', 'retry'],
-      displayFPS: ui.fps,
-    })
+    done = true
   }
 }
-
-export function complete() {
-  return finished
-}
+export const complete = () => done

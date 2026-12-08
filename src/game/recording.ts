@@ -31,17 +31,18 @@ export async function record(g: Run, f: Film) {
   rec.onstop = async () => {
     const blob = new Blob(chunks, { type: rec.mimeType }),
       extension = type.includes('mp4') ? 'mp4' : 'webm'
-    await fetch('/__windtrace_capture?name=V01-gameplay.' + extension, {
+    await fetch('/__windtrace_capture?name=V02-gameplay.' + extension, {
       method: 'POST',
       body: blob,
     })
-    await report('P6-recording', {
+    await report('V02-recording', {
       bytes: blob.size,
       wallSeconds: (performance.now() - start) / 1000,
       type: rec.mimeType,
       audioState: ctx?.state,
       parries: g.parries,
       counters: g.counters,
+      kills: g.kills,
       source: 'live WebGL canvas and game audio bus',
     })
     if (audio && mix) mix.disconnect(audio)

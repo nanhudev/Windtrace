@@ -1,4 +1,6 @@
 import { Vector3 } from 'three'
+import { distantSilhouette } from './distant'
+import type { Mesh } from 'three'
 import { Rig, type Kind, type Pose } from './rig'
 import { height } from '../world/terrain'
 import { TUNE, clamp, deltaAngle, damp } from '../core/config'
@@ -55,6 +57,9 @@ export const foes = {
   },
 } as const
 export type State =
+  | 'idle'
+  | 'patrol'
+  | 'returning'
   | 'chase'
   | 'windup'
   | 'swing'
@@ -66,6 +71,51 @@ const probe = new Vector3(),
   dir = new Vector3()
 export class Enemy {
   rig: Rig
+  home = new Vector3()
+  camp = -1
+  patrolRadius = 0
+  severed = false
+  private distant?: Mesh
+  private dormantClock = 0
+  get alert() {
+    return (
+      this.state !== 'idle' &&
+      this.state !== 'patrol' &&
+      this.state !== 'returning' &&
+      this.state !== 'dead'
+    )
+  }
+  station(camp: number, patrol: number) {
+    this.camp = camp
+    this.patrolRadius = patrol
+    this.home.copy(this.pos)
+    this.enter(patrol ? 'patrol' : 'idle', 1)
+    this.face = this.kind === 'duelist' ? Math.PI * 0.08 : this.slot
+    this.rig.update(0, this.pos, this.face, 0, true, 0)
+    this.distant = distantSilhouette(this.kind, this.rig.root)
+  }
+  wake() {
+    if (
+      this.state !== 'idle' &&
+      this.state !== 'patrol' &&
+      this.state !== 'returning'
+    )
+      return
+    this.enter('chase', 1)
+    this.ready = 0.5
+    if (this.distant) {
+      this.distant.visible = false
+      this.rig.model.visible = true
+    }
+    this.rig.carry.draw('alert')
+  }
+  retreat() {
+    if (!this.alert) return
+    this.enter('returning', 1)
+    this.landed = true
+    this.warned = false
+    this.combo = 0
+  }
   spec
   hp: number
   state: State = 'chase'
@@ -73,6 +123,7 @@ export class Enemy {
   duration = 1
   pos = new Vector3()
   previous = new Vector3()
+  lastPoseStep = 0
   face = 0
   speed = 0
   ready = 0.55
@@ -130,6 +181,7 @@ export class Enemy {
   }
   take(n: number, kx: number, kz: number, power: number) {
     if (this.state === 'dead') return false
+    this.wake()
     this.hp = Math.max(0, this.hp - n)
     this.hitFlash = 0.11
     this.knock.set(kx * power, 0, kz * power)
@@ -145,7 +197,12 @@ export class Enemy {
     return false
   }
   break() {
-    this.enter('broken', this.kind === 'guardian' ? TUNE.combat.heavyBreakTime : TUNE.combat.breakTime)
+    this.enter(
+      'broken',
+      this.kind === 'guardian'
+        ? TUNE.combat.heavyBreakTime
+        : TUNE.combat.breakTime,
+    )
     this.landed = true
   }
   move(dx: number, dz: number, dt: number, physics: Physics) {
@@ -173,6 +230,7 @@ export class Enemy {
     physics: Physics,
   ) {
     this.previous.copy(this.pos)
+    this.lastPoseStep = dt
     this.flash = false
     this.timer += dt
     this.ready = Math.max(0, this.ready - dt)
@@ -183,6 +241,80 @@ export class Enemy {
       sx = dx / d,
       sz = dz / d
     let movement = 0
+    if (
+      this.state === 'idle' ||
+      this.state === 'patrol' ||
+      this.state === 'returning'
+    ) {
+      const returning = this.state === 'returning'
+      const angle = this.slot + this.timer * 0.31
+      const x =
+        this.home.x +
+        (returning || this.state === 'idle'
+          ? 0
+          : this.patrolRadius * Math.sin(angle))
+      const z =
+        this.home.z +
+        (returning || this.state === 'idle'
+          ? 0
+          : 0.7 * this.patrolRadius * Math.cos(angle))
+      const xDiff = x - this.pos.x,
+        zDiff = z - this.pos.z,
+        destination = Math.hypot(xDiff, zDiff)
+      if (destination > 0.13) {
+        movement = Math.min(returning ? 3.1 : 0.72, destination * 2)
+        this.face += clamp(
+          deltaAngle(this.face, Math.atan2(xDiff, zDiff)),
+          -dt * 3.3,
+          dt * 3.3,
+        )
+        this.move(
+          (movement * xDiff) / destination,
+          (movement * zDiff) / destination,
+          dt,
+          physics,
+        )
+      } else if (returning) {
+        this.enter(this.patrolRadius ? 'patrol' : 'idle', 1)
+        this.rig.carry.sheath(false)
+      }
+      const far = d > 22 && !returning && this.rig.carry.state === 'sheathed'
+      if (this.distant) {
+        this.distant.visible = far
+        this.rig.model.visible = !far
+      }
+      this.speed = damp(this.speed, movement, 9, dt)
+      if (far) {
+        this.rig.root.position.copy(this.pos)
+        this.rig.root.rotation.y = this.face
+      } else {
+        this.dormantClock += dt
+        if (d < 12 || this.dormantClock >= 1 / 30) {
+          this.rig.update(
+            this.dormantClock,
+            this.pos,
+            this.face,
+            this.speed,
+            true,
+            0,
+            this.speed > 0.21 ? 'walk' : 'idle',
+          )
+          if (this.kind === 'beast' && this.speed < 0.21)
+            this.rig.nodes.Head.rotation.x =
+              0.18 + 0.065 * Math.sin(this.timer * 1.7)
+          this.dormantClock = 0
+        }
+      }
+      return
+    }
+    if (this.severed) {
+      if (this.timer >= this.duration) this.removed = true
+      return
+    }
+    if (this.distant) {
+      this.distant.visible = false
+      this.rig.model.visible = true
+    }
     if (this.state === 'chase') {
       const face = Math.atan2(dx, dz)
       this.face += clamp(deltaAngle(this.face, face), -dt * 8, dt * 8)

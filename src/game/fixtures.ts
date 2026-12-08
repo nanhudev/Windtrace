@@ -21,11 +21,14 @@ export async function mechanics(g: Run) {
   const begin = (bonus?: Upgrade) => {
     g.start(12013)
     if (bonus) {
+      g.growth.pending = 1
       g.choices = [upgrades.find((u) => u.id === bonus)!]
       g.setMode('reward')
       g.select(bonus)
     }
     clean()
+    g.hero.carry.draw('alert')
+    g.hero.carry.advance(1)
     const sentinel = g.spawn('roamer', 22, 35)
     sentinel.enter('broken', 90)
   }
@@ -83,10 +86,20 @@ export async function mechanics(g: Run) {
   const pausedInput = g.input.guard
   record(
     'Q 与右键共用窗口和冷却，长按和暂停输入均不会追加防反',
-    qWindow === TUNE.combat.guardWindow && mouseWindow === qWindow &&
-      mouseDuringCooldown === 0 && qDuringCooldown === 0 &&
-      heldWindow === 0 && pausedInput === 0,
-    { qWindow, mouseWindow, mouseDuringCooldown, qDuringCooldown, heldWindow, pausedInput },
+    qWindow === TUNE.combat.guardWindow &&
+      mouseWindow === qWindow &&
+      mouseDuringCooldown === 0 &&
+      qDuringCooldown === 0 &&
+      heldWindow === 0 &&
+      pausedInput === 0,
+    {
+      qWindow,
+      mouseWindow,
+      mouseDuringCooldown,
+      qDuringCooldown,
+      heldWindow,
+      pausedInput,
+    },
   )
   begin('haste')
   const baseDuration = TUNE.combat.attacks[0].duration
@@ -316,7 +329,7 @@ export async function mechanics(g: Run) {
   } catch (error) {
     record('音频渲染', false, String(error))
   }
-  await report('P6-mechanics', {
+  await report('V02-combat', {
     passed: cases.filter((c) => c.pass).length,
     total: cases.length,
     cases,

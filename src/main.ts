@@ -120,9 +120,10 @@ async function boot() {
       position.lerpVectors(physics.previous, physics.pos, alpha)
       game.hero.root.position.copy(position)
       for (const e of game.enemies) {
-        e.rig.root.visible = true
+        e.rig.root.visible = !e.severed
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
+      game.fragments.render(game.mode === 'play' ? alpha : 1)
       const speed = Math.hypot(physics.vel.x, physics.vel.z)
       if (game.mode === 'play')
         visualTime +=
@@ -163,8 +164,9 @@ async function boot() {
       } else if (effects.debug.visible) effects.hitboxes([])
     }
     previousMode = game.mode
+    const sceneTime = qa?.review(active, position, visualTime) ?? visualTime
     world.update(
-      visualTime,
+      sceneTime,
       position,
       Math.hypot(physics.vel.x, physics.vel.z),
       active,

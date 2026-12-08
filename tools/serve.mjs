@@ -70,6 +70,6 @@ server.on('error', (err) => {
 })
 server.listen(port, '127.0.0.1', () =>
   console.log(
-    '风息之刃 V0.1.1  http://127.0.0.1:' + port + '/  ·  Ctrl+C 停止',
+    '风息之刃 V0.2.0  http://127.0.0.1:' + port + '/  ·  Ctrl+C 停止',
   ),
 )

@@ -6,7 +6,10 @@ import { Rig } from '../actors/rig'
 import { Enemy, type EnemyKind } from '../actors/enemy'
 import { height, track } from '../world/terrain'
 import { Sword, swordContact } from './combat'
-import { drawThree, waveKinds, type Upgrade } from './upgrades'
+import { camps, closestCamp, Growth, totalFoes } from './field'
+import { Fragments } from './fragments'
+import { findCut, type ContactPlane, type Sweep } from './cut-geometry'
+import { drawThree, type Upgrade } from './upgrades'
 import { Effects } from '../render/effects'
 import { Sound } from './audio'
 export type Mode = 'title' | 'play' | 'pause' | 'reward' | 'won' | 'lost'
@@ -31,7 +34,24 @@ export class Run {
   choices: ReturnType<typeof drawThree> = []
   random = Math.random
   seed = 0
-  wave = 0
+  growth = new Growth()
+  defeated = new Set<number>()
+  fragments: Fragments
+  fieldCount = totalFoes
+  lastKill = -99
+  lastXP = 0
+  xpNotice = 0
+  ending = 0
+  region = 0
+  get remaining() {
+    return this.fieldCount - this.defeated.size
+  }
+  get fighting() {
+    return this.enemies.some((e) => e.alert)
+  }
+  get area() {
+    return this.practice ? '防反试炼' : camps[this.region].name
+  }
   hp: number = TUNE.health
   kills = 0
   parries = 0
@@ -52,7 +72,6 @@ export class Run {
   charged = false
   foot = 0
   stepCount = 0
-  waveDelay = 0.4
   private uid = 0
   private lastFace = Math.PI
   private shotSeq = 0
@@ -64,7 +83,6 @@ export class Run {
   changed = () => {}
   onEvent = (_name: string) => {}
   modeBeforePause: Mode = 'play'
-  waveIntro = 0
   practice = false
   deathTime = 0
   constructor(
@@ -74,6 +92,19 @@ export class Run {
     public effects: Effects,
     public sound: Sound,
   ) {
+    this.fragments = new Fragments(scene, physics)
+    this.effects.player = physics.pos
+    this.effects.onAbsorb = () => this.sound.absorb()
+    this.input.onLearn = () => this.learn()
+    if (this.hero.scabbard)
+      this.hero.scabbard.onBeat = (beat) => {
+        if (this.mode !== 'play') return
+        this.sound.metal(beat)
+        if (beat === 'flick') this.effects.burst(this.hero.tip, 5, 0.44, false)
+        if (beat === 'draw' || beat === 'seat')
+          this.effects.glint(this.hero.scabbard!.mouth, beat === 'seat')
+        this.emit(beat)
+      }
     scene.add(this.hero.root)
     this.hero.update(0, physics.pos, physics.facing, 0, true, 0)
   }
@@ -100,7 +131,18 @@ export class Run {
     this.effects.particles = []
     this.effects.trails = []
     this.effects.hitboxes([])
+    this.fragments.clear()
     this.owned.clear()
+    this.defeated.clear()
+    this.growth.reset()
+    this.choices = []
+    this.hero.carry.reset()
+    this.uid = 0
+    this.ending = this.xpNotice = this.lastXP = 0
+    this.lastKill = -99
+    this.fieldCount = practice ? 1 : totalFoes
+    this.region = 0
+    this.effects.resetField()
     this.sword.reset()
     this.shotSeq = 0
     this.lastFace = Math.PI
@@ -109,7 +151,6 @@ export class Run {
     this.target = null
     this.elapsed =
       this.worldTime =
-      this.wave =
       this.kills =
       this.parries =
       this.counters =
@@ -133,55 +174,80 @@ export class Run {
     this.input.yaw = 0
     this.input.pitch = TUNE.camera.pitch
     this.sound.init()
-    this.nextWave()
+    if (practice) this.spawn('roamer', -0.45, 0.52)
+    else
+      camps.forEach((c, camp) =>
+        c.posts.forEach(([kind, x, z, patrol]) => {
+          let px = x,
+            pz = z
+          for (let i = 1; i <= 32 && !this.physics.freeSpawn(px, pz); i++) {
+            const r = 0.35 * Math.sqrt(i)
+            px = x + Math.cos(i * 2.39996) * r
+            pz = z + Math.sin(i * 2.39996) * r
+          }
+          this.spawn(kind, px, pz, camp, patrol)
+        }),
+      )
+    this.hero.update(0, this.physics.pos, this.physics.facing, 0, true, 0)
     this.setMode('play')
   }
-  spawn(kind: EnemyKind, x: number, z: number) {
-    const e = new Enemy(++this.uid, kind, x, z, this.random() * 6.28)
+  spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
+    const id = ++this.uid
+    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318)
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)
+    if (camp >= 0) e.station(camp, patrol)
+    else e.rig.carry.draw('alert')
     return e
   }
-  nextWave() {
-    this.wave++
-    this.waveIntro = 2.5
-    this.waveDelay = 0.38
-    const kinds = this.practice
-      ? (['roamer'] as EnemyKind[])
-      : waveKinds(this.wave, this.random)
-    const p = this.physics.pos,
-      rot = this.physics.facing
-    for (let i = 0; i < kinds.length; i++) {
-      const a =
-          rot +
-          (i === 0 ? -0.12 : (i % 2 ? 1 : -1) * (0.4 + this.random() * 0.75)),
-        d = this.practice
-          ? 4.5
-          : i === 0
-            ? 5.4 + this.random() * 1.9
-            : 9.0 + this.random() * 3
-      let x = clamp(p.x + Math.sin(a) * d, -82, 82),
-        z = clamp(p.z + Math.cos(a) * d, -82, 82)
-      for (let j = 0; j < 20 && !this.physics.freeSpawn(x, z); j++) {
-        const around = a + (j + 1) * 0.46
-        x = clamp(p.x + Math.sin(around) * d, -83, 83)
-        z = clamp(p.z + Math.cos(around) * d, -83, 83)
-      }
-      this.spawn(kinds[i], x, z)
-    }
-    this.emit('wave', this.wave)
-    this.changed()
+  learn() {
+    if (
+      this.mode !== 'play' ||
+      this.growth.pending === 0 ||
+      this.deathTime > 0 ||
+      this.ending > 0
+    )
+      return
+    if (!this.choices.length) this.choices = drawThree(this.owned, this.random)
+    this.setMode('reward')
   }
   select(id: Upgrade) {
-    if (this.mode !== 'reward' || !this.choices.some((c) => c.id === id)) return
+    if (
+      this.mode !== 'reward' ||
+      this.growth.pending < 1 ||
+      !this.choices.some((c) => c.id === id)
+    )
+      return
     this.owned.add(id)
+    this.growth.pending--
+    this.choices = []
     if (id === 'haste') this.sword.speed *= 1.18
     if (id === 'timing') this.sword.window += 0.04
-    this.hp = Math.min(TUNE.health, this.hp + 12)
     this.sound.choose()
-    this.nextWave()
     this.setMode('play')
+  }
+  private wakeCamp(camp: number) {
+    if (camp >= 0)
+      for (const e of this.enemies)
+        if (e.camp === camp && e.state !== 'returning') e.wake()
+  }
+  private watchPosts() {
+    const p = this.physics.pos
+    for (const e of this.enemies) {
+      if (e.camp < 0 || e.state === 'dead') continue
+      const c = camps[e.camp]
+      if (Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 26) {
+        if (e.alert) e.retreat()
+        continue
+      }
+      if (
+        (e.state === 'idle' || e.state === 'patrol') &&
+        e.pos.distanceToSquared(p) < c.sight * c.sight
+      )
+        this.wakeCamp(e.camp)
+    }
+    this.region = closestCamp(p.x, p.z)
   }
   title() {
     for (const e of this.enemies) {
@@ -189,6 +255,9 @@ export class Run {
       this.effects.remove(e.id)
     }
     this.enemies.length = 0
+    this.fragments.clear()
+    this.hero.carry.reset()
+    this.effects.resetField()
     this.effects.trails.length = this.effects.particles.length = 0
     this.effects.update(0)
     this.effects.hitboxes([])
@@ -215,11 +284,17 @@ export class Run {
     }
     return e
   }
-  private damage(e: Enemy, n: number, force: number) {
+  private damage(
+    e: Enemy,
+    n: number,
+    force: number,
+    cut: ContactPlane | null = null,
+  ) {
     if (e.state === 'dead') return
     vec.subVectors(e.pos, this.physics.pos)
     vec.y = 0
     vec.normalize()
+    this.wakeCamp(e.camp)
     const died = e.take(Math.round(n), vec.x, vec.z, force)
     mid.copy(e.pos)
     mid.y += e.spec.h * 0.58
@@ -228,11 +303,64 @@ export class Run {
     this.emit('hit', e.id)
     if (died) {
       this.kills++
+      this.defeated.add(e.id)
+      this.lastKill = this.elapsed
+      if (cut) {
+        const velocity = e.pos
+          .clone()
+          .sub(e.previous)
+          .multiplyScalar(e.lastPoseStep > 0 ? 1 / e.lastPoseStep : 0)
+        e.severed = this.fragments.sever(
+          e.rig.root,
+          cut,
+          velocity,
+          e.kind === 'guardian',
+        )
+        if (e.severed) {
+          e.rig.root.visible = false
+          this.effects.remove(e.id)
+          this.emit('sever', e.id)
+        }
+      }
+      if (!this.practice) {
+        const xp = this.growth.award(e.kind, !!cut)
+        this.lastXP = xp.value
+        this.xpNotice = 1.6
+        this.effects.absorb(mid, 3 + (e.id % 3))
+        if (xp.levels) {
+          this.hp = Math.min(TUNE.health, this.hp + 12 * xp.levels)
+          this.effects.levelUp()
+          this.sound.absorb(true)
+          this.emit('level')
+        }
+      }
+      if (this.practice || e.kind === 'duelist') this.ending = 2.05
       this.emit('kill', e.id)
       if (this.owned.has('heal')) this.hp = Math.min(TUNE.health, this.hp + 8)
     }
   }
-  private bladeHit(e: Enemy) {
+  private echoCut(from: Enemy, to: Enemy, origin: ContactPlane) {
+    const center = to.pos.clone()
+    center.y += to.spec.h * 0.54
+    const path = center.clone().sub(from.pos)
+    path.y *= 0.18
+    path.normalize()
+    const along = origin.normal.clone().cross(path)
+    if (along.lengthSq() < 0.06) along.set(0, 1, 0)
+    along.normalize().multiplyScalar(to.spec.h * 0.8)
+    const half = path.multiplyScalar(to.spec.r + 0.52)
+    const sweep = {
+      a0: center.clone().sub(half).sub(along),
+      b0: center.clone().sub(half).add(along),
+      a1: center.clone().add(half).sub(along),
+      b1: center.clone().add(half).add(along),
+    }
+    const id = 500000 + to.id
+    this.effects.trail(sweep.a0, sweep.b0, id, true)
+    this.effects.trail(sweep.a1, sweep.b1, id, true)
+    return findCut(to.rig.root, sweep, center)
+  }
+  private bladeHit(e: Enemy, cut: ContactPlane | null) {
     const s = this.sword
     this.damage(
       e,
@@ -240,6 +368,7 @@ export class Run {
         (this.frozenStride ? 1.65 : 1) *
         (s.stage === 3 && this.charged ? 2 : 1),
       s.stage >= 2 || this.frozenStride ? 8 : 3,
+      cut,
     )
     this.sound.hit(s.stage >= 2)
     this.stop = Math.max(this.stop, TUNE.combat.hitstop)
@@ -253,8 +382,10 @@ export class Run {
           o.pos.distanceTo(e.pos) < 3.8 &&
           !s.seen.has(o.id)
         ) {
+          const echo = cut && this.echoCut(e, o, cut)
+          if (!echo) continue
           s.seen.add(o.id)
-          this.damage(o, 38, 6)
+          this.damage(o, 38, 6, echo)
           this.effects.burst(o.rig.base, 10, 1, true)
         }
     if (this.owned.has('chain')) {
@@ -270,9 +401,10 @@ export class Run {
           (a, b) =>
             a.pos.distanceToSquared(e.pos) - b.pos.distanceToSquared(e.pos),
         )[0]
-      if (o) {
+      const echo = o && cut && this.echoCut(e, o, cut)
+      if (o && echo) {
         s.seen.add(o.id)
-        this.damage(o, 43, 5)
+        this.damage(o, 43, 5, echo)
         for (let j = 0; j < 10; j++) {
           mid.lerpVectors(e.rig.base, o.rig.base, j / 9)
           this.effects.burst(mid, 2, 0.45, true)
@@ -303,7 +435,7 @@ export class Run {
       this.emit('parry', e.id)
       return
     }
-    if (this.hurt > 0) return
+    if (this.hurt > 0 || this.ending > 0) return
     this.hp = Math.max(0, this.hp - e.spec.damage)
     this.taken++
     this.streak = 0
@@ -342,7 +474,8 @@ export class Run {
       if (this.deathTime === 0) this.setMode('lost')
       return
     }
-    this.waveIntro = Math.max(0, this.waveIntro - h)
+    this.watchPosts()
+    this.xpNotice = Math.max(0, this.xpNotice - h)
     this.guardFX = Math.max(0, this.guardFX - h)
     this.hurt = Math.max(0, this.hurt - h)
     this.pulse = Math.max(0, this.pulse - h * 5)
@@ -362,7 +495,24 @@ export class Run {
       s = this.sword,
       p = this.physics,
       oldStage = s.stage
-    s.tick(h, actor, i.strike > 0, i.guard > 0)
+    const pressedCut = i.strike > 0,
+      pressedGuard = i.guard > 0
+    s.tick(h, actor, pressedCut, pressedGuard)
+    const close = this.enemies.some(
+      (e) =>
+        e.alert && e.pos.distanceToSquared(p.pos) < TUNE.carry.alertRange ** 2,
+    )
+    this.hero.carry.intent(
+      h,
+      this.fighting,
+      close,
+      pressedCut || s.started,
+      pressedGuard,
+      !!i.sheath,
+      s.stage >= 0 || s.guardLeft > 0 || s.stun > 0,
+      this.elapsed - this.lastKill < 2.4,
+    )
+    i.sheath = 0
     i.strike = i.guard = 0
     if (s.started) {
       this.sound.swing(s.stage)
@@ -407,6 +557,7 @@ export class Run {
             : s.guardLeft > 0
               ? 5.6
               : TUNE.move.speed
+      this.fragments.beforeStep()
       p.tick(
         actor,
         dx,
@@ -415,7 +566,9 @@ export class Run {
         runSpeed,
         s.drive,
         s.stage >= 0 ? 8 : TUNE.move.turn,
+        world,
       )
+      this.fragments.step(world)
       i.jump = 0
       const speed = Math.hypot(p.vel.x, p.vel.z)
       this.hero.update(
@@ -468,7 +621,7 @@ export class Run {
       })
       this.shotSeq = 0
     }
-    if (s.active && !frozen) {
+    if (s.active && !frozen && this.hero.exposed) {
       this.effects.trail(this.hero.base, this.hero.tip, s.seq, s.stage === 3)
       for (const e of this.enemies) {
         if (
@@ -486,14 +639,29 @@ export class Run {
             e.pos,
             e.spec.r,
             e.spec.h,
+            0.09,
+            contact,
           )
         ) {
+          let cut: ContactPlane | null = null
+          if (s.stage === 3) {
+            e.rig.root.position.copy(e.pos)
+            const sweep: Sweep = {
+              a0: this.hero.prevBase,
+              b0: this.hero.prevTip,
+              a1: this.hero.base,
+              b1: this.hero.tip,
+            }
+            cut = findCut(e.rig.root, sweep, contact)
+            if (!cut) continue
+          }
           s.seen.add(e.id)
-          this.bladeHit(e)
+          this.bladeHit(e, cut)
         }
       }
     }
-    if (oldStage === 3 && s.stage !== 3) this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
+    if (oldStage === 3 && s.stage !== 3)
+      this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
     for (const a of this.arcs) {
       a.life -= world
       a.p.addScaledVector(a.dir, world * 22)
@@ -514,10 +682,17 @@ export class Run {
     let occupied = this.enemies.filter(
       (e) => e.state === 'windup' || e.state === 'swing',
     ).length
-    const tokens = this.wave >= 3 ? 2 : 1
+    const tokens =
+      !this.practice &&
+      this.enemies.some(
+        (e) => e.alert && (e.kind === 'guardian' || e.kind === 'duelist'),
+      )
+        ? 2
+        : 1
     for (const e of this.enemies) {
       const old = e.state
       e.tick(world, p.pos, this.enemies, occupied < tokens, this.physics)
+      if (e.severed) continue
       if (old === 'chase' && e.state === 'windup') occupied++
       if (e.flash) {
         this.sound.cue(
@@ -540,7 +715,9 @@ export class Run {
             ? 1 - e.phase * 1.6
             : 0
       this.effects.warn(e.id, e.rig.tip, warning)
-      this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
+      if (e.pos.distanceToSquared(p.pos) < 32 ** 2)
+        this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
+      else this.effects.hideShadow(e.id)
       if (
         e.active &&
         !frozen &&
@@ -571,18 +748,11 @@ export class Run {
     }
     this.effects.shadow(0, p.pos, height(p.pos.x, p.pos.z), 1.31)
     this.effects.update(frozen ? 0 : this.slow > 0 ? h * 0.55 : h)
-    if (this.mode === 'play' && this.enemies.length === 0) {
-      this.waveDelay -= h
-      if (this.waveDelay <= 0) {
-        if (this.practice) {
-          this.nextWave()
-        } else if (this.wave >= 4) {
-          this.emit('victory')
-          this.setMode('won')
-        } else {
-          this.choices = drawThree(this.owned, this.random)
-          this.setMode('reward')
-        }
+    if (this.ending > 0 && this.mode === 'play') {
+      this.ending = Math.max(0, this.ending - h)
+      if (this.ending === 0) {
+        this.emit('victory')
+        this.setMode('won')
       }
     }
   }

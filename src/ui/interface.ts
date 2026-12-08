@@ -9,9 +9,7 @@ const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys =
-  `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span>`
-const waves = ['', '旧道初逢', '追风群猎', '石阵回声', '末路剑士']
+const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 领悟</span>`
 type Settings = {
   sensitivity: number
   distance: number
@@ -94,6 +92,8 @@ export class Interface {
       if (e.code === 'Escape' && this.settings) {
         this.settings = false
         this.render()
+      } else if (e.code === 'Escape' && this.game.mode === 'reward') {
+        this.game.setMode('play')
       } else if (
         e.code === 'Escape' &&
         this.game.mode === 'pause' &&
@@ -213,7 +213,7 @@ export class Interface {
         arrow +
         '</button><button class="ghost" data-action="practice">防反试炼 <span>↗</span></button></div></main><footer><div class="keys">' +
         keys +
-        '</div><span class="version">V 0.1.1</span></footer>'
+        '</div><span class="version">V 0.2.0</span></footer>'
       return
     }
     let body = ''
@@ -242,33 +242,56 @@ export class Interface {
         )
         .join('')
       body =
-        '<p class="overline">WAYFARER’S GIFT</p><h2>择一式，继续前行</h2><p class="caption">第 ' +
-        g.wave +
-        ' 阵已破。选择强化，恢复 12 点生命。</p><div class="cards">' +
+        '<p class="overline">WAYFARER’S GIFT</p><h2>择一式，继续前行</h2><p class="caption">风息等级 ' +
+        g.growth.level +
+        '　·　按 Esc 可稍后领悟。</p><div class="cards">' +
         cards +
         '</div>'
     }
-    if (m === 'won' || m === 'lost')
+    if (m === 'won' || m === 'lost') {
+      const won = m === 'won',
+        heading = g.practice
+          ? won
+            ? '试炼已成'
+            : '再候刃光'
+          : won
+            ? '风又认得这条路'
+            : '止步于风中'
+      const stat = (name: string, value: string | number) =>
+        '<span>' + name + '<b>' + value + '</b></span>'
       body =
         '<p class="overline">' +
-        (m === 'won' ? 'THE ROAD REMEMBERS' : 'THE WIND RETURNS') +
+        (g.practice
+          ? 'PARRY PRACTICE'
+          : won
+            ? 'THE ROAD REMEMBERS'
+            : 'THE WIND RETURNS') +
         '</p><h2>' +
-        (m === 'won' ? '风又认得这条路' : '止步于风中') +
-        '</h2><p class="caption">' +
-        (m === 'won'
-          ? '断拱之下，一枚旧路标仍然指向故乡。'
-          : '草浪合拢，替行人收住了最后一声刀鸣。') +
-        '</p><div class="result"><span>击破 <b>' +
-        g.kills +
-        '</b></span><span>精准防反 <b>' +
-        g.parries +
-        '</b></span><span>用时 <b>' +
-        Math.floor(g.elapsed / 60) +
-        '′ ' +
-        Math.floor(g.elapsed % 60) +
-        '″</b></span></div><div class="menu-actions"><button class="action" data-action="retry">再走一次 ' +
+        heading +
+        '</h2>' +
+        '<p class="caption">' +
+        (g.practice
+          ? '风息古道仍在前方。'
+          : won
+            ? '残塔的风幡落下，一条旧路重新显现。'
+            : '古道还记得你的脚步。') +
+        '</p><div class="result">' +
+        stat('击破', g.kills + ' / ' + g.fieldCount) +
+        (g.practice
+          ? ''
+          : stat('清剿', Math.round((100 * g.kills) / g.fieldCount) + '%') +
+            stat('最高等级', g.growth.level)) +
+        stat('精准防反', g.parries) +
+        stat(
+          '用时',
+          Math.floor(g.elapsed / 60) + '′ ' + Math.floor(g.elapsed % 60) + '″',
+        ) +
+        '</div><div class="menu-actions"><button class="action" data-action="retry">' +
+        (g.practice ? '再练一次' : '再走一次') +
+        ' ' +
         arrow +
         '</button><button class="ghost" data-action="title">回到标题</button></div>'
+    }
     this.host.innerHTML =
       '<div class="scrim"></div><section class="box ' +
       (m === 'reward' ? 'wide' : '') +
@@ -284,17 +307,19 @@ export class Interface {
     this.hudTime = 0.07
     if (g.mode === 'play') {
       const alive = g.enemies.filter((e) => e.state !== 'dead'),
-        elite = alive.find((e) => e.kind === 'duelist'),
+        elite = alive.find((e) => e.kind === 'duelist' && e.alert),
         msg =
           g.guardFX > 0.05
             ? '<strong class="counter-text">精准防反</strong><span>左键反击</span>'
             : g.practice
               ? `<span>看见刃光，临近命中时按 ${guardKeys}</span>`
-              : g.wave === 1 && g.elapsed < 8
-                ? `<span><kbd>左键</kbd> 连斩　 ${guardKeys} 精准防反</span>`
-                : g.strideReady
-                  ? '<span>逐风已就绪</span>'
-                  : ''
+              : g.growth.pending
+                ? '<span>风息圆满　<kbd>E</kbd> / <kbd>Tab</kbd> 领悟一式</span>'
+                : g.kills === 0 && g.elapsed < 8
+                  ? `<span><kbd>左键</kbd> 连斩　 ${guardKeys} 精准防反</span>`
+                  : g.strideReady
+                    ? '<span>逐风已就绪</span>'
+                    : ''
       const html =
         '<div class="health"><div class="crest">' +
         sigil +
@@ -302,12 +327,25 @@ export class Interface {
         g.hp +
         ' <em>/ 100</em></b></div><div class="bar"><i style="width:' +
         g.hp +
-        '%"></i></div></div></div><div class="wave"><small>' +
+        '%"></i></div>' +
+        (g.practice
+          ? ''
+          : '<div class="xp-track"><i style="width:' +
+            (g.growth.next ? (100 * g.growth.xp) / g.growth.next : 100) +
+            '%"></i></div><small class="experience">Lv. ' +
+            g.growth.level +
+            '　' +
+            (g.growth.next
+              ? g.growth.xp + ' / ' + g.growth.next + ' XP'
+              : '圆满') +
+            (g.xpNotice > 0 ? '　+' + g.lastXP + ' XP' : '') +
+            '</small>') +
+        '</div></div><div class="wave"><small>' +
         (g.practice ? 'PARRY PRACTICE' : 'WINDSWEPT MEADOW') +
         '</small><strong>' +
-        (g.practice ? '防反试炼' : '第 ' + g.wave + ' 阵　' + waves[g.wave]) +
-        '</strong><span>敌影 ' +
-        alive.length +
+        g.area +
+        '</strong><span>残敌 ' +
+        g.remaining +
         '</span></div>' +
         (elite
           ? '<div class="elite"><span>草原剑士</span><div class="bar"><i style="width:' +
@@ -335,6 +373,8 @@ export class Interface {
         Math.round(this.film.lastTriangles / 1000) +
         'k\n动画 ' +
         g.hero.lastPose +
+        '　' +
+        g.hero.carry.state +
         '　刀段 ' +
         (s.stage + 1) +
         '　有效帧 ' +
@@ -351,6 +391,9 @@ export class Interface {
         g.seed +
         '\n' +
         g.enemies
+          .filter(
+            (e) => e.alert && e.pos.distanceToSquared(g.physics.pos) < 26 * 26,
+          )
           .map(
             (e) =>
               foes[e.kind].name +

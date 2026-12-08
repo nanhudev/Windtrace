@@ -1,0 +1,27 @@
+
+> windtrace@0.2.0 test
+> tsx --test tools/*.test.ts
+
+✔ sweep catches a target between successive blade poses and misses above it (1.813ms)
+✔ guard has a 150 ms window and cannot be refreshed by mashing (0.297959ms)
+✔ counter consumes its opening, even during a frozen actor frame (0.092292ms)
+✔ same attack retains per-target hit history, chaining clears it (0.128ms)
+✔ a buffered press just before landing triggers a fresh jump (117.89075ms)
+✔ walking off a platform permits exactly one coyote jump (30.251792ms)
+✔ static cover obstructs the camera and enemy spawn query (35.009084ms)
+✔ Posed mesh intersection uses the finite blade sweep and its actual angle (40.972791ms)
+✔ Cut caps close existing edge rings and preserve separate material islands (0.72525ms)
+✔ A fast kinematic lunge during slow motion cannot launch newly split parts (241.876542ms)
+✔ Two CCD fragments carry momentum, tumble and come to rest on a slope and a raised step (263.005542ms)
+ℹ {"surface":"slope","maxGap":1.7359666630165738,"worstPenetration":0.024346463064053747,"minRestGap":-0.00009824805590508134,"speed":0}
+ℹ {"surface":"step","maxGap":1.6591213057419687,"worstPenetration":0.00741031871527964,"minRestGap":-0.00008131338159711454,"speed":0}
+✔ reward offers are distinct, reproducible and avoid owned upgrades (6.56975ms)
+✔ fixed posts and experience thresholds persist independently of card randomness (10.553417ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3214.204084

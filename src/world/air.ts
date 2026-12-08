@@ -26,9 +26,9 @@ export class Air {
           const a = (6.283 * i) / 7,
             b = (6.283 * (i + 1)) / 7,
             point = (ang: number, u: number) => [
-              ax + (1 - u) * h * 0.78 + Math.cos(ang) * rad * (1.52 - u * 0.8),
+              ax + (1 - u) * h * 2 + Math.cos(ang) * rad * (1.52 - u * 0.8),
               y + h * u + 0.14,
-              az - (1 - u) * h * 0.49 + Math.sin(ang) * rad * (1.52 - u * 0.8),
+              az - (1 - u) * h * 1.055 + Math.sin(ang) * rad * (1.52 - u * 0.8),
             ]
           for (const [ang, v, w] of [
             [a, 0, 0],

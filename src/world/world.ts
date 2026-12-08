@@ -2,28 +2,36 @@ import * as T from 'three'
 import { height, groundGrid, track } from './terrain'
 import { Sculpt, surface } from './scenery'
 import { Meadow } from './meadow'
+import {
+  daylight,
+  daylightTime,
+  sunDirection,
+  sunOffset,
+} from '../render/daylight'
 import { Air } from './air'
 import { Physics } from '../core/physics'
 import { clamp, rng } from '../core/config'
 const skyFrag = `varying vec3 dir;uniform float time;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
 float fb(vec2 p){return noise(p)*.52+noise(p*2.13+1.2)*.265+noise(p*4.53+5.)*.142+noise(p*9.3)*.073;}
-void main(){vec3 d=normalize(dir);float h=clamp(d.y,0.,1.);vec3 sky=mix(vec3(.62,.73,.67),vec3(.058,.27,.37),pow(h,.44));vec3 sun=normalize(vec3(-24.,29.,15.));float sunNear=max(0.,dot(d,sun));
+void main(){vec3 d=normalize(dir);float h=clamp(d.y,0.,1.);vec3 sky=mix(vec3(.57,.69,.71),vec3(.052,.242,.365),pow(h,.44));vec3 sun=normalize(vec3(-36.,18.,19.));float sunNear=max(0.,dot(d,sun));
 sky+=vec3(.65,.35,.10)*pow(sunNear,13.);vec2 uv=d.xz/(max(.0,d.y)+.105);vec2 p=uv*vec2(1.6,3.35)+vec2(time*.0019,0);float field=fb(p*.87)+.07*sin(p.y*4.);float cloud=smoothstep(.55,.69,field)*smoothstep(.014,.12,h);vec3 cv=mix(vec3(.64,.72,.69),vec3(1.42,1.31,1.04),smoothstep(.51,.70,field));sky=mix(sky,cv,cloud*.69);sky+=vec3(1.45,.95,.49)*smoothstep(.9991,.9997,sunNear)*(1.-cloud*.55);gl_FragColor=vec4(sky,1.);}`
 export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffebc9, 2.25)
+  sun = new T.DirectionalLight(0xffe0ad, 3.28)
   sky: T.Mesh
   private skyMat: T.ShaderMaterial
   birds: T.Mesh[] = []
+  private forward = new T.Vector3()
+  private shadowFocus = new T.Vector3()
   private env: T.WebGLRenderTarget
   constructor(
     public scene: T.Scene,
     renderer: T.WebGLRenderer,
     physics: Physics,
   ) {
-    scene.fog = new T.FogExp2(0xb2c5b4, 0.0066)
+    scene.fog = null
     this.skyMat = new T.ShaderMaterial({
       uniforms: { time: { value: 0 } },
       vertexShader:
@@ -41,7 +49,7 @@ export class World {
     const w = 128,
       h = 64,
       data = new Float32Array(w * h * 4),
-      sunDir = new T.Vector3(-0.58, 0.71, 0.36).normalize(),
+      sunDir = sunDirection,
       d = new T.Vector3()
     for (let j = 0; j < h; j++)
       for (let i = 0; i < w; i++) {
@@ -57,9 +65,9 @@ export class World {
           glow = 1.5 * g ** 13 + 19 * g ** 140
         data.set(
           [
-            y > 0 ? 0.38 + 0.15 * y + glow : 0.115 + 0.034 * (1 + y),
-            y > 0 ? 0.52 + 0.14 * y + glow * 0.77 : 0.144 + 0.027 * (1 + y),
-            y > 0 ? 0.49 + 0.26 * y + glow * 0.47 : 0.08 + 0.046 * (1 + y),
+            y > 0 ? 0.25 + 0.16 * y + glow : 0.058 + 0.021 * (1 + y),
+            y > 0 ? 0.48 + 0.26 * y + glow * 0.72 : 0.063 + 0.02 * (1 + y),
+            y > 0 ? 0.66 + 0.36 * y + glow * 0.41 : 0.031 + 0.018 * (1 + y),
             1,
           ],
           (j * w + i) * 4,
@@ -71,22 +79,22 @@ export class World {
     const gen = new T.PMREMGenerator(renderer)
     this.env = gen.fromEquirectangular(t)
     scene.environment = this.env.texture
-    scene.environmentIntensity = 0.69
+    scene.environmentIntensity = 0.34
     t.dispose()
     gen.dispose()
     const sun = this.sun
-    sun.position.set(-24, 29, 15)
+    sun.position.copy(sunOffset)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
-    sun.shadow.camera.left = -24
-    sun.shadow.camera.right = 24
-    sun.shadow.camera.top = 24
-    sun.shadow.camera.bottom = -24
+    sun.shadow.camera.left = -29
+    sun.shadow.camera.right = 29
+    sun.shadow.camera.top = 25
+    sun.shadow.camera.bottom = -25
     sun.shadow.camera.near = 0.5
     sun.shadow.camera.far = 100
-    sun.shadow.bias = -0.00024
-    sun.shadow.normalBias = 0.036
-    sun.shadow.radius = 2.2
+    sun.shadow.bias = -0.00016
+    sun.shadow.normalBias = 0.025
+    sun.shadow.radius = 3.15
     scene.add(sun, sun.target)
     const g = groundGrid(),
       geo = new T.BufferGeometry(),
@@ -126,6 +134,12 @@ export class World {
     this.grass = new Meadow(scene)
     this.air = new Air(scene)
     this.flock()
+    scene.traverse((o) => {
+      if (!(o instanceof T.Mesh)) return
+      for (const mat of Array.isArray(o.material) ? o.material : [o.material])
+        if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
+          daylight(mat, o.name === 'distant' ? 'distant' : 'surface')
+    })
   }
   private mountains() {
     const sc = this.scenery,
@@ -215,10 +229,20 @@ export class World {
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera) {
     this.sky.position.copy(cam.position)
     this.skyMat.uniforms.time.value = t
-    const x = Math.round(p.x * 0.5) * 2,
-      z = Math.round(p.z * 0.5) * 2
-    this.sun.target.position.set(x, 1, z)
-    this.sun.position.set(x - 24, 30, z + 15)
+    daylightTime.value = t
+    cam.getWorldDirection(this.forward)
+    this.forward.y = 0
+    const focus = this.shadowFocus
+      .copy(p)
+      .addScaledVector(this.forward.normalize(), 6.5)
+    const texel = 58 / this.sun.shadow.mapSize.x
+    focus.set(
+      Math.round(focus.x / texel) * texel,
+      Math.round((p.y + 1) / texel) * texel,
+      Math.round(focus.z / texel) * texel,
+    )
+    this.sun.target.position.copy(focus)
+    this.sun.position.copy(focus).add(sunOffset)
     this.grass.update(t, p, speed)
     this.scenery.update(t)
     this.air.update(t, p)

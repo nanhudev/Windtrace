@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  BoxGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  Quaternion,
+  Scene,
+  Vector3,
+} from 'three'
+import { initPhysics, Physics } from '../src/core/physics'
+import {
+  bisect,
+  findCut,
+  type ContactPlane,
+  type Sweep,
+} from '../src/game/cut-geometry'
+import { Fragments } from '../src/game/fragments'
+import { height } from '../src/world/terrain'
+import { TUNE } from '../src/core/config'
+
+const exterior = new MeshStandardMaterial({ color: 0x637f70 })
+const v = (x = 0, y = 0, z = 0) => new Vector3(x, y, z)
+const quad = (y: number, tilt: number): Sweep => ({
+  a0: v(-1, y - tilt, -1),
+  b0: v(-1, y - tilt, 1),
+  a1: v(1, y + tilt, -1),
+  b1: v(1, y + tilt, 1),
+})
+function triangleGround(x: number, z: number) {
+  const { extent, segments } = TUNE.map,
+    cell = (2 * extent) / segments
+  const gx = (x + extent) / cell,
+    gz = (z + extent) / cell
+  const tx = gx - Math.floor(gx),
+    tz = gz - Math.floor(gz),
+    x0 = x - tx * cell,
+    z0 = z - tz * cell
+  const h10 = height(x0 + cell, z0),
+    h01 = height(x0, z0 + cell)
+  if (tx + tz <= 1) return (1 - tx - tz) * height(x0, z0) + tx * h10 + tz * h01
+  return (
+    (tx + tz - 1) * height(x0 + cell, z0 + cell) +
+    (1 - tz) * h10 +
+    (1 - tx) * h01
+  )
+}
+function actor() {
+  const root = new Group(),
+    part = new Group()
+  root.position.set(4, 1.2, -3)
+  root.rotation.y = 0.61
+  part.rotation.z = 0.12
+  part.add(new Mesh(new BoxGeometry(0.84, 1.32, 0.6, 1, 2, 1), exterior))
+  part.name = 'Chest'
+  root.add(part)
+  root.updateWorldMatrix(true, true)
+  return root
+}
+const worldSweep = (root: Group, s: Sweep) =>
+  Object.fromEntries(
+    Object.entries(s).map(([name, p]) => [name, root.localToWorld(p.clone())]),
+  ) as Sweep
+function capArea(
+  half: ReturnType<typeof bisect>[number],
+  cut: ContactPlane,
+  sign: number,
+) {
+  const attr = half.geometry.attributes,
+    p = attr.position
+  assert.equal(p.count, attr.normal.count)
+  assert.equal(p.count, attr.uv.count)
+  let area = 0
+  for (let i = 0; i < p.count; i++)
+    assert.ok(
+      sign *
+        v()
+          .fromBufferAttribute(p, i)
+          .add(half.center)
+          .sub(cut.point)
+          .dot(cut.normal) >
+        -1e-5,
+    )
+  for (const group of half.geometry.groups) {
+    if (half.materials[group.materialIndex!] === exterior) continue
+    for (let i = group.start; i < group.start + group.count; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((j) =>
+        v()
+          .fromBufferAttribute(p, i + j)
+          .add(half.center),
+      )
+      for (const q of [a, b, c])
+        assert.ok(Math.abs(q.clone().sub(cut.point).dot(cut.normal)) < 1e-5)
+      const cross = b.sub(a).cross(c.sub(a))
+      assert.ok(cross.dot(cut.normal) * sign < 0)
+      area += cross.length() / 2
+    }
+  }
+  return area
+}
+test('Posed mesh intersection uses the finite blade sweep and its actual angle', () => {
+  const root = actor()
+  const chosen = []
+  for (const slope of [-0.54, 0.37]) {
+    const sweep = worldSweep(root, quad(0.04, slope)),
+      hit = findCut(root, sweep, root.position)
+    assert.ok(hit)
+    const expected = sweep.b0
+      .clone()
+      .sub(sweep.a0)
+      .cross(sweep.b1.clone().sub(sweep.a0))
+      .normalize()
+    assert.ok(hit.normal.dot(expected) > 0.99999)
+    assert.ok(Math.abs(hit.point.clone().sub(sweep.a0).dot(expected)) < 1e-5)
+    assert.ok(
+      hit.direction.dot(sweep.b1.clone().sub(sweep.b0).normalize()) > 0.9999,
+    )
+    const halves = bisect(root, hit)
+    assert.equal(halves.length, 2)
+    assert.ok(halves[0].capTriangles > 0)
+    const area = capArea(halves[0], hit, 1)
+    assert.ok(area > 0.3)
+    assert.ok(Math.abs(area - capArea(halves[1], hit, -1)) < 1e-5)
+    chosen.push(hit.normal)
+  }
+  assert.ok(chosen[0].dot(chosen[1]) < 0.8)
+  const miss = quad(0, 0.3)
+  for (const p of Object.values(miss)) p.z += 3.4
+  assert.equal(findCut(root, worldSweep(root, miss), root.position), null)
+  const stopped = quad(0, 0.1)
+  stopped.a1.copy(stopped.a0)
+  stopped.b1.copy(stopped.b0)
+  assert.equal(findCut(root, worldSweep(root, stopped), root.position), null)
+})
+test('Cut caps close existing edge rings and preserve separate material islands', () => {
+  const root = new Group()
+  for (const x of [-0.65, 0.65]) {
+    const shell = new Mesh(new BoxGeometry(0.4, 1, 0.3, 1, 2, 1), exterior)
+    shell.position.x = x
+    root.add(shell)
+  }
+  const hit: ContactPlane = {
+    point: v(),
+    normal: v(0, 1, 0),
+    direction: v(1, 0, 0),
+  }
+  const halves = bisect(root, hit)
+  for (const [i, half] of halves.entries())
+    assert.ok(Math.abs(capArea(half, hit, i === 0 ? 1 : -1) - 0.24) < 1e-5)
+})
+test('A fast kinematic lunge during slow motion cannot launch newly split parts', async () => {
+  await initPhysics()
+  const physics = new Physics(),
+    effects = new Fragments(new Scene(), physics),
+    root = actor()
+  const foot = height(0, 5)
+  root.position.set(0, foot + 1.02, 4.3)
+  try {
+    const cut = findCut(root, worldSweep(root, quad(0, 0.31)), root.position)!
+    assert.ok(cut && effects.sever(root, cut, v(0, 0, -0.7), false))
+    const start = effects.pieces.map((p) => v().copy(p.body.translation()))
+    for (let i = 0; i < 54; i++) {
+      physics.body.setNextKinematicTranslation({
+        x: 0,
+        y: foot + 0.86,
+        z: 5 - i * 0.048,
+      })
+      physics.world.timestep = TUNE.step * 0.27
+      effects.beforeStep()
+      physics.world.step()
+      effects.step(physics.world.timestep)
+      for (const [j, p] of effects.pieces.entries()) {
+        assert.ok(v().copy(p.body.linvel()).length() < 4.7)
+        assert.ok(start[j].distanceTo(p.body.translation() as Vector3) < 0.7)
+      }
+    }
+  } finally {
+    effects.clear()
+    physics.world.free()
+  }
+})
+test('Two CCD fragments carry momentum, tumble and come to rest on a slope and a raised step', async (t) => {
+  await initPhysics()
+  const phys = new Physics(),
+    scene = new Scene(),
+    effects = new Fragments(scene, phys)
+  const baseline = phys.world.bodies.len()
+  try {
+    for (const step of [false, true]) {
+      const x = step ? 53 : -24,
+        z = step ? 39 : -22
+      const support = height(x, z) + (step ? 1.45 : 0)
+      if (step) phys.block(x, support - 0.38, z, 6, 0.38, 6)
+      const root = actor()
+      root.position.set(x, support + 1.96, z)
+      const cut = findCut(
+        root,
+        worldSweep(root, quad(0.04, 0.34)),
+        root.position,
+      )!
+      assert.ok(cut)
+      assert.ok(effects.sever(root, cut, v(0.35, 0, 0.2), false))
+      assert.equal(effects.pieces.length, 2)
+      const [a, b] = effects.pieces.map((p) => p.body)
+      assert.notEqual(a.handle, b.handle)
+      assert.ok(
+        a.isDynamic() && b.isDynamic() && a.isCcdEnabled() && b.isCcdEnabled(),
+      )
+      const rel = v().copy(a.linvel()).sub(b.linvel())
+      assert.ok(rel.dot(cut.normal) > 2.25)
+      assert.ok(
+        v().copy(a.angvel()).length() + v().copy(b.angvel()).length() > 0.02,
+      )
+      let worstPenetration = 0,
+        minRestGap = 99,
+        maxGap = 0
+      const quat = new Quaternion(),
+        point = v(),
+        origin = v()
+      const minGaps = [Infinity, Infinity]
+      for (let i = 0; i < 460; i++) {
+        effects.beforeStep()
+        phys.world.timestep = TUNE.step
+        phys.world.step()
+        effects.step(TUNE.step)
+        effects.render(1)
+        maxGap = Math.max(
+          maxGap,
+          v()
+            .copy(a.translation())
+            .distanceTo(b.translation() as Vector3),
+        )
+        for (const [side, p] of effects.pieces.entries()) {
+          let bottom = Infinity
+          const points = p.mesh.geometry.attributes.position
+          quat.copy(p.body.rotation())
+          origin.copy(p.body.translation())
+          for (let j = 0; j < points.count; j++) {
+            point
+              .fromBufferAttribute(points, j)
+              .applyQuaternion(quat)
+              .add(origin)
+            const gap =
+              point.y - (step ? support : triangleGround(point.x, point.z))
+            bottom = Math.min(gap, bottom)
+          }
+          worstPenetration = Math.max(worstPenetration, -bottom)
+          if (i > 435) minGaps[side] = Math.min(minGaps[side], bottom)
+        }
+      }
+      minRestGap = Math.max(...minGaps)
+      const speed = Math.max(
+        v().copy(a.linvel()).length(),
+        v().copy(b.linvel()).length(),
+      )
+      t.diagnostic(
+        JSON.stringify({
+          surface: step ? 'step' : 'slope',
+          maxGap,
+          worstPenetration,
+          minRestGap,
+          speed,
+        }),
+      )
+      assert.ok(
+        maxGap > 0.45 &&
+          worstPenetration < 0.05 &&
+          minRestGap < 0.05 &&
+          speed < 0.18,
+      )
+      for (let i = 0; i < 370; i++) {
+        effects.beforeStep()
+        phys.world.step()
+        effects.step(TUNE.step)
+      }
+      assert.equal(phys.world.bodies.len(), baseline)
+      assert.equal(scene.children.length, 0)
+    }
+  } finally {
+    effects.clear()
+    phys.world.free()
+  }
+})

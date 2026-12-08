@@ -1,0 +1,354 @@
+import { Vector3 } from 'three'
+import type { Run } from './run'
+import { TUNE } from '../core/config'
+import { report } from '../core/capture'
+import { height } from '../world/terrain'
+import { camps, totalFoes } from './field'
+
+export async function fieldChecks(g: Run) {
+  const cases: { name: string; pass: boolean; detail: unknown }[] = []
+  const expect = (name: string, pass: boolean, detail: unknown) =>
+    cases.push({ name, pass, detail })
+  const tick = (n: number, cb?: (i: number) => void) => {
+    for (let i = 0; i < n && g.mode === 'play'; i++) {
+      cb?.(i)
+      g.tick(TUNE.step)
+    }
+  }
+  const key = (code: string) => {
+    for (const type of ['keydown', 'keyup'])
+      document.dispatchEvent(
+        new KeyboardEvent(type, { code, bubbles: true, cancelable: true }),
+      )
+  }
+  const tap = (button: number) => {
+    g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button }))
+    window.dispatchEvent(new PointerEvent('pointerup', { button }))
+  }
+  const start = () => g.start(20208)
+  start()
+  const initial = g.enemies.map((e) => [e.id, e.kind, e.home.x, e.home.z])
+  tick(100)
+  expect(
+    '固定驻点与开局警戒',
+    g.enemies.length === totalFoes &&
+      !g.fighting &&
+      g.enemies.every((e) => g.physics.freeSpawn(e.home.x, e.home.z)),
+    initial,
+  )
+  g.start(33317)
+  expect(
+    '换种子时驻点与编号一致',
+    JSON.stringify(initial) ===
+      JSON.stringify(g.enemies.map((e) => [e.id, e.kind, e.home.x, e.home.z])),
+    { sites: camps.length, total: totalFoes },
+  )
+  const post = g.enemies.find((e) => e.camp === 4)!
+  g.physics.reset(post.home.x, post.home.z + 0.7)
+  tick(2)
+  const calm = g.enemies.filter((e) => e.camp === 5).every((e) => !e.alert)
+  expect(
+    '同一驻点唤醒并隔离远处敌人',
+    calm && g.enemies.filter((e) => e.camp === 4).every((e) => e.alert),
+    g.enemies.filter((e) => e.alert).map((e) => e.camp),
+  )
+  post.take(12, 0, 0, 0)
+  const wounded = post.hp
+  g.physics.reset(57, 48)
+  tick(700)
+  expect(
+    '脱战回位保留伤势',
+    !post.alert && post.hp === wounded && post.pos.distanceTo(post.home) < 1.6,
+    {
+      state: post.state,
+      distance: post.pos.distanceTo(post.home),
+      hp: post.hp,
+    },
+  )
+  start()
+  g.physics.reset(0, 31)
+  tick(3)
+  const mouth = g.hero.nodes.Mouth,
+    weapon = g.hero.nodes.Weapon,
+    guard = new Vector3(0, 0, 0.129)
+  const fit = weapon
+    .localToWorld(guard)
+    .distanceTo(mouth.getWorldPosition(new Vector3()))
+  expect(
+    '归鞘刀镡贴合鞘口',
+    g.hero.carry.state === 'sheathed' &&
+      weapon.parent === g.hero.nodes.Sheath &&
+      fit < 0.003,
+    { fit },
+  )
+  tap(0)
+  tick(1)
+  const first = { state: g.hero.carry.state, stage: g.sword.stage }
+  tick(12)
+  expect(
+    '归鞘左键同一步启动居合',
+    first.state === 'drawing' &&
+      first.stage === 0 &&
+      g.hero.carry.state === 'drawn' &&
+      weapon.parent === g.hero.nodes.HandR,
+    first,
+  )
+  tick(44)
+  key('KeyR')
+  tick(1)
+  const at = g.physics.pos.clone()
+  g.input.keys.add('KeyW')
+  key('Space')
+  let peak = 0,
+    slideError = 0
+  tick(112, () => {
+    peak = Math.max(peak, g.physics.pos.y - at.y)
+    if (
+      g.hero.carry.state === 'sheathing' &&
+      g.hero.carry.phase > 0.55 &&
+      g.hero.carry.phase < 0.84
+    )
+      slideError = Math.max(
+        slideError,
+        Math.hypot(weapon.position.x, weapon.position.z),
+      )
+  })
+  g.input.keys.clear()
+  expect(
+    '收刀中跑跳和鞘轴滑入',
+    at.distanceTo(g.physics.pos) > 3 &&
+      peak > 0.8 &&
+      slideError < 0.002 &&
+      g.hero.carry.state === 'sheathed',
+    { meters: at.distanceTo(g.physics.pos), peak, slideError },
+  )
+  const cancels = []
+  for (const [phase, button] of [
+    [0.08, 0],
+    [0.38, 2],
+    [0.67, 0],
+    [0.94, 2],
+  ]) {
+    g.sword.reset()
+    g.hero.carry.draw('alert')
+    tick(40)
+    key('KeyR')
+    tick(1 + Math.floor(phase * 0.64 * 120))
+    const prior = g.hero.carry.state
+    if (button === 2) key('KeyQ')
+    else tap(0)
+    tick(1)
+    cancels.push({
+      prior,
+      state: g.hero.carry.state,
+      live: button === 2 ? g.sword.guardLeft > 0 : g.sword.stage === 0,
+    })
+    tick(78)
+  }
+  expect(
+    '四个收刀相位即时取消',
+    cancels.every(
+      (c) => c.prior === 'sheathing' && c.state === 'drawing' && c.live,
+    ),
+    cancels,
+  )
+  tick(570)
+  expect('闲置自动归鞘', g.hero.carry.state === 'sheathed', {
+    state: g.hero.carry.state,
+  })
+  start()
+  const enemy = g.enemies[0]
+  enemy.pos.set(0, height(0, 3.34), 3.34)
+  enemy.face = 0
+  enemy.camp = -1
+  enemy.wake()
+  enemy.rig.carry.advance(0.26)
+  enemy.wind()
+  let defend = -1,
+    after = -1
+  const physicalPath: { age: number; pieces: unknown[] }[] = []
+  let contactTime = -1
+  tick(380, () => {
+    if (g.fragments.last && contactTime < 0) contactTime = g.elapsed
+    const age = g.elapsed - contactTime
+    if (
+      contactTime >= 0 &&
+      physicalPath.length < 5 &&
+      age >= [0, 0.13, 0.39, 0.82, 1.58][physicalPath.length]
+    ) {
+      physicalPath.push({
+        age,
+        pieces: g.fragments.pieces.map((p) => ({
+          pos: p.body.translation(),
+          vel: p.body.linvel(),
+          angular: p.body.angvel(),
+          mass: p.body.mass(),
+          bounds: p.mesh.geometry.boundingSphere?.radius,
+          visible: p.mesh.visible,
+        })),
+      })
+    }
+    if (enemy.flash) defend = g.elapsed + 0.078
+    if (defend >= 0 && g.elapsed >= defend) {
+      key('KeyQ')
+      defend = -1
+    }
+    if (g.parries && after < 0) after = g.elapsed + 0.09
+    if (after >= 0 && after < 800 && g.elapsed >= after) {
+      tap(0)
+      after = 999
+    }
+  })
+  const struck = g.fragments.last && { ...g.fragments.last }
+  const bonus = g.growth.earned
+  expect(
+    '真实防反反击击杀、截面与双刚体',
+    g.parries > 0 &&
+      g.kills === 1 &&
+      !!struck &&
+      struck.caps > 0 &&
+      struck.shapes.every((n) => n > 0) &&
+      bonus === 30,
+    {
+      struck,
+      bonus,
+      parries: g.parries,
+      kills: g.kills,
+      counters: g.counters,
+      physicalPath,
+    },
+  )
+  g.physics.reset(63, 49)
+  tick(330)
+  g.physics.reset(-3.5, -7.6)
+  tick(12)
+  expect(
+    '重访驻点不刷新、不重复发经验',
+    g.defeated.has(enemy.id) &&
+      !g.enemies.includes(enemy) &&
+      g.enemies.length === totalFoes - 1 &&
+      g.growth.earned === bonus,
+    { remaining: g.remaining, bonus },
+  )
+  const profiles = []
+  for (const kind of ['roamer', 'beast', 'guardian', 'duelist'] as const) {
+    start()
+    const foe = g.enemies.find((e) => e.kind === kind)!
+    foe.camp = -1
+    foe.wake()
+    foe.pos.set(0, height(0, 3.48), 3.48)
+    foe.previous.copy(foe.pos)
+    foe.face = 0
+    foe.hp = 1
+    foe.enter('broken', 8)
+    g.target = foe
+    g.sword.parry()
+    tick(4)
+    tap(0)
+    tick(155)
+    const parts = g.fragments.pieces
+    profiles.push({
+      kind,
+      caps: g.fragments.last?.caps ?? 0,
+      parts: parts.length,
+      colliders: parts.map((p) => p.body.numColliders()),
+      travel: parts.map((p) =>
+        Math.hypot(
+          p.body.translation().x - foe.pos.x,
+          p.body.translation().z - foe.pos.z,
+        ),
+      ),
+    })
+  }
+  expect(
+    '四种原始 GLB 的反击切面与落点',
+    profiles.every(
+      (p) => p.parts === 2 && p.caps > 0 && p.travel.every((d) => d < 6),
+    ),
+    profiles,
+  )
+  start()
+  const ordinary = g.enemies[0]
+  ordinary.pos.set(0, height(0, 3.42), 3.42)
+  ordinary.hp = 1
+  ordinary.camp = -1
+  ordinary.enter('broken', 10)
+  tap(0)
+  tick(85)
+  expect(
+    '普通斩击采用屈膝倒地并给基础经验',
+    g.kills === 1 &&
+      !ordinary.severed &&
+      g.fragments.pieces.length === 0 &&
+      g.growth.earned === 25,
+    { kills: g.kills, xp: g.growth.earned, severed: ordinary.severed },
+  )
+  const other = g.enemies[0]
+  other.pos.set(0, height(0, 3.35), 3.35)
+  other.hp = 1
+  other.camp = -1
+  other.enter('broken', 10)
+  g.physics.reset(0, 5)
+  tap(0)
+  tick(70)
+  const stayed = g.mode === 'play' && g.growth.pending === 1
+  key('Tab')
+  const options = g.choices.map((c) => c.id)
+  key('Escape')
+  key('KeyE')
+  const same =
+    JSON.stringify(options) === JSON.stringify(g.choices.map((c) => c.id))
+  key('Digit1')
+  expect(
+    '升级在战斗中排队，重新开启保留原牌',
+    stayed &&
+      same &&
+      g.mode === 'play' &&
+      g.owned.size === 1 &&
+      g.growth.pending === 0,
+    { level: g.growth.level, options, same },
+  )
+  start()
+  const boss = g.enemies.find((e) => e.kind === 'duelist')!
+  g.physics.reset(boss.home.x, boss.home.z + 1.52)
+  boss.hp = 1
+  boss.enter('broken', 12)
+  tap(0)
+  tick(350)
+  expect(
+    '直取残塔触发部分清剿胜利',
+    g.mode === 'won' && g.kills === 1 && g.remaining === 12,
+    {
+      mode: g.mode,
+      kills: g.kills,
+      remaining: g.remaining,
+      level: g.growth.level,
+    },
+  )
+  start()
+  expect(
+    '新挑战恢复固定名册并归零成长',
+    g.remaining === 13 &&
+      g.growth.level === 1 &&
+      g.growth.pending === 0 &&
+      g.owned.size === 0 &&
+      g.fragments.pieces.length === 0,
+    { remaining: g.remaining, level: g.growth.level },
+  )
+  g.start(571, true)
+  tick(3700)
+  const died = g.mode === 'lost'
+  if (died)
+    document.querySelector<HTMLElement>('[data-action="retry"]')?.click()
+  expect(
+    '试炼死亡与重新挑战',
+    died && g.mode === 'play' && g.hp === 100 && g.fieldCount === 1,
+    { died, mode: g.mode, hp: g.hp },
+  )
+  g.title()
+  await report('V02-systems', {
+    passed: cases.filter((t) => t.pass).length,
+    total: cases.length,
+    cases,
+  })
+}

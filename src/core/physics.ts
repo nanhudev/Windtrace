@@ -38,7 +38,9 @@ export class Physics {
       RAPIER.RigidBodyDesc.kinematicPositionBased(),
     )
     this.collider = this.world.createCollider(
-      RAPIER.ColliderDesc.capsule(0.53, 0.33),
+      // The kinematic controller moves on the responsive actor clock during slow motion.
+      // Keep it out of the debris solver so it cannot impart unbounded momentum.
+      RAPIER.ColliderDesc.capsule(0.53, 0.33).setCollisionGroups(0x00040001),
       this.body,
     )
     this.character.enableAutostep(0.32, 0.23, true)
@@ -59,6 +61,7 @@ export class Physics {
     const t = { x, y: this.pos.y + 0.88, z }
     this.body.setTranslation(t, true)
     this.body.setNextKinematicTranslation(t)
+    this.world.timestep = TUNE.step
     this.world.step()
   }
   rock(x: number, z: number, r: number, h: number, y = height(x, z)) {
@@ -94,6 +97,7 @@ export class Physics {
     speed: number,
     drive: number,
     turn: number,
+    worldDt = dt,
   ) {
     this.previous.copy(this.pos)
     this.land = Math.max(0, this.land - dt)
@@ -152,7 +156,7 @@ export class Physics {
       { x: mx, y: this.vel.y * dt, z: mz },
       undefined,
       undefined,
-      (c) => c.handle !== this.collider.handle,
+      (c) => c.handle !== this.collider.handle && !c.parent()?.isDynamic(),
     )
     const d = this.character.computedMovement(),
       t = this.body.translation()
@@ -165,6 +169,7 @@ export class Physics {
       y: t.y + d.y,
       z: t.z + d.z,
     })
+    this.world.timestep = worldDt
     this.world.step()
     const b = this.body.translation()
     this.pos.set(b.x, b.y - 0.86, b.z)
@@ -178,6 +183,7 @@ export class Physics {
       undefined,
       this.collider,
       this.body,
+      (c) => !c.parent()?.isDynamic(),
     )
     return hit ? hit.timeOfImpact : length
   }
@@ -194,6 +200,7 @@ export class Physics {
       undefined,
       this.collider,
       this.body,
+      (c) => !c.parent()?.isDynamic(),
     )
     return hit ? hit.time_of_impact : length
   }

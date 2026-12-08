@@ -6,14 +6,14 @@ const film = `
 uniform sampler2D frame,depthMap;uniform vec2 pixel;uniform float time,mono,vignette,quality,nearZ,farZ,impact;varying vec2 v;
 float luma(vec3 a){return dot(a,vec3(.2126,.7152,.0722));}
 float depth(vec2 uv){float d=texture2D(depthMap,uv).r;return nearZ*farZ/(farZ-d*(farZ-nearZ));}
-vec3 glow(vec2 uv){vec3 c=texture2D(frame,uv).rgb;return c*smoothstep(1.25,3.4,luma(c));}
+vec3 glow(vec2 uv){vec3 c=texture2D(frame,uv).rgb;return c*smoothstep(.94,2.65,luma(c));}
 vec3 filmic(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 vec3 srgb(vec3 x){return mix(12.92*x,1.055*pow(max(x,0.),vec3(1./2.4))-.055,step(.0031308,x));}
 void main(){vec3 c=texture2D(frame,v).rgb;float z=depth(v);float occ=0.;
- if(quality>.5&&z<37.){float radius=clamp(48./max(1.,z),2.,13.);for(int i=0;i<6;i++){float a=float(i)*1.0472+.37;vec2 d=vec2(cos(a),sin(a))*pixel*radius;float dz=z-depth(v+d);occ+=smoothstep(.036,.26,dz)*(1.-smoothstep(.64,1.45,dz));}c*=1.-.20*occ/6.;}
- if(quality>.5){vec2 k=pixel*3.4;c+=.043*(glow(v+vec2(k.x,k.y))+glow(v+vec2(-k.x,k.y))+glow(v+vec2(k.x,-k.y))+glow(v-k));}
+ if(quality>.5&&z<37.){float radius=clamp(48./max(1.,z),2.,13.);for(int i=0;i<8;i++){float rotation=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));float a=float(i)*.785398+rotation*6.28318;vec2 d=vec2(cos(a),sin(a))*pixel*radius;float dz=z-depth(v+d);occ+=smoothstep(.036,.26,dz)*(1.-smoothstep(.64,1.45,dz));}c*=1.-.30*occ/8.;}
+ if(quality>.5){vec2 k=pixel*3.4;c+=.047*(glow(v+vec2(k.x,k.y))+glow(v+vec2(-k.x,k.y))+glow(v+vec2(k.x,-k.y))+glow(v-k));}
  float lum=luma(c);vec3 graded=mix(vec3(lum),c,1.03)*vec3(1.025,1.,.963);graded+=vec3(.002,.005,.006)*exp(-lum*3.);
- float hot=smoothstep(.60,1.12,c.r)*smoothstep(.27,.83,c.r-c.b)*smoothstep(.18,.55,c.g/max(.01,c.r));
+ float hot=smoothstep(1.18,2.45,c.r)*smoothstep(.43,1.18,c.r-c.b)*smoothstep(.18,.55,c.g/max(.01,c.r));
  float grey=.008+pow(max(0.,lum),1.13)*1.12;vec3 bw=mix(vec3(grey*.96,grey*.985,grey),vec3(1.82,.51,.055)*min(2.3,lum+.20),hot*.94);
  c=mix(graded,bw,mono);float edge=pow(clamp(16.*v.x*v.y*(1.-v.x)*(1.-v.y),0.,1.),.32);c*=mix(1.,edge,vignette+mono*.17);
  c=srgb(filmic(c*.93));float grain=fract(sin(dot(gl_FragCoord.xy+floor(time*24.)*.49,vec2(12.9898,78.233)))*43758.5453)-.5;c+=grain*(.011+mono*.011);
