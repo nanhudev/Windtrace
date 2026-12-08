@@ -7,6 +7,7 @@ export class CinematicScreen {
   private pressed = new Set<string>()
   private caption: HTMLElement
   private ink: HTMLElement
+  private subtitleShade: HTMLElement
   private skip: HTMLButtonElement
   private progress: HTMLElement
 
@@ -15,16 +16,21 @@ export class CinematicScreen {
     this.root.setAttribute('aria-label', '开场动画')
     this.root.innerHTML = `
       <div class="cinematic-matte top"></div><div class="cinematic-matte bottom"></div>
+      <div class="cinematic-subtitle-shade" aria-hidden="true"></div>
       <div class="cinematic-ink"></div>
       <p class="cinematic-caption" aria-live="polite" hidden></p>
       <button class="cinematic-skip" type="button">
-        <span class="cinematic-progress" aria-hidden="true"></span>
+        <svg class="cinematic-progress" viewBox="0 0 24 24" aria-hidden="true">
+          <circle class="ring-track" cx="12" cy="12" r="9.5"/>
+          <circle class="ring-fill" cx="12" cy="12" r="9.5" pathLength="100" transform="rotate(-90 12 12)"/>
+        </svg>
         <span>长按 <kbd>Space</kbd> 或 <kbd>Esc</kbd> 跳过</span>
       </button>`
     this.caption = this.root.querySelector('.cinematic-caption')!
     this.ink = this.root.querySelector('.cinematic-ink')!
+    this.subtitleShade = this.root.querySelector('.cinematic-subtitle-shade')!
     this.skip = this.root.querySelector('button')!
-    this.progress = this.root.querySelector('.cinematic-progress')!
+    this.progress = this.root.querySelector('.ring-fill')!
   }
 
   get holding() {
@@ -65,7 +71,8 @@ export class CinematicScreen {
     this.root.dataset.shot = String(frame.shot + 1)
     this.ink.style.opacity = String(frame.ink)
     this.skip.hidden = frame.handoff
-    this.progress.style.setProperty('--hold-angle', frame.hold * 360 + 'deg')
+    this.progress.style.strokeDashoffset = String(100 - frame.hold * 100)
+    this.subtitleShade.style.opacity = String(frame.caption && !frame.caption.chapter ? frame.caption.opacity : 0)
     this.caption.hidden = !frame.caption
     if (frame.caption) {
       if (this.caption.textContent !== frame.caption.text) this.caption.textContent = frame.caption.text

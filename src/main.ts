@@ -164,6 +164,12 @@ async function boot() {
       effects.shadow(0, heroTitle, height(0, 5), 1.31)
       effects.update(0)
       titleView(t)
+      const titleFov = game.flow.state.mode === 'title' && game.flow.state.panel === 'settings'
+        ? 48 + (camera.fov - TUNE.camera.fov) * 0.72 : 48
+      if (titleCam.fov !== titleFov) {
+        titleCam.fov = titleFov
+        titleCam.updateProjectionMatrix()
+      }
       sceneryTime = visualTime
       active = titleCam
       position.copy(heroTitle)
@@ -212,7 +218,8 @@ async function boot() {
       sceneryTime = visualTime
       scenerySpeed = Math.hypot(physics.vel.x, physics.vel.z)
       if (session.settings.reducedFlash) camera.impact = 0
-      else if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
+      else if (game.mode === 'play')
+        camera.impact = Math.max(camera.impact, game.pulse * session.settings.cameraShake)
       camera.update(
         dt,
         position,

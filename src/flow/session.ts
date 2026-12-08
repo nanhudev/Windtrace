@@ -1,18 +1,11 @@
 import type { Run } from '../game/run'
-import {
-  JourneyStore,
-  availableStorage,
-  loadSettings,
-  normalizeSettings,
-  saveSettings,
-  type Settings,
-} from './persistence'
+import { JourneyStore, availableStorage, type Settings } from './persistence'
+import { SettingsManager } from './settings'
 
 export class Session {
   private storage = availableStorage()
   readonly saves = new JourneyStore(this.storage)
-  settings = loadSettings(this.storage)
-  canSaveSettings = !!this.storage
+  readonly preferences = new SettingsManager(this.storage)
   private ownsJourney = false
   private replacing = false
   private saveClock = 0
@@ -20,6 +13,8 @@ export class Session {
 
   constructor(readonly game: Run) {
     game.flow.subscribe((state, previous) => {
+      if (state.mode !== 'opening' && state.panel === 'settings') this.preferences.begin()
+      else if (state.mode !== 'opening') this.preferences.cancel()
       if (!this.ownsJourney) return
       if (state.mode !== previous.mode && (state.mode === 'play' || state.mode === 'pause')) this.save()
       if (state.mode === 'won' || state.mode === 'lost') {
@@ -35,14 +30,24 @@ export class Session {
     window.addEventListener('pagehide', () => this.save())
   }
 
-  updateSettings(change: Partial<Settings>) {
-    this.settings = normalizeSettings({ ...this.settings, ...change })
-    this.canSaveSettings = saveSettings(this.storage, this.settings)
+  get settings() {
+    return this.preferences.value
   }
 
-  resetSettings() {
-    this.settings = normalizeSettings(null)
-    this.canSaveSettings = saveSettings(this.storage, this.settings)
+  updateSettings(change: Partial<Settings>) {
+    this.preferences.update(change)
+  }
+
+  closeSettings(save: boolean) {
+    if (save) this.preferences.save()
+    else this.preferences.cancel()
+    this.game.flow.panel('home')
+  }
+
+  clearJourney() {
+    if (!this.saves.clear()) return false
+    this.ownsJourney = this.replacing = false
+    return true
   }
 
   newJourney(confirmed = false) {
@@ -79,6 +84,14 @@ export class Session {
   retry() {
     if (this.game.practice) this.practice()
     else this.newJourney(true)
+  }
+
+  continueField() {
+    if (this.game.mode !== 'won' || this.game.practice || this.game.remaining <= 0) return
+    this.saves.refresh()
+    this.ownsJourney = !this.saves.checkpoint
+    this.replacing = false
+    this.game.flow.go('play')
   }
 
   replayOpening() {

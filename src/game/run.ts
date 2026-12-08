@@ -411,7 +411,7 @@ export class Run {
           this.emit('level')
         }
       }
-      if (this.practice || e.kind === 'duelist') this.ending = 2.05
+      if (this.practice || e.kind === 'duelist' || this.remaining === 0) this.ending = 2.05
       this.emit('kill', e.id)
     }
   }

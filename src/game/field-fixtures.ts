@@ -389,6 +389,14 @@ export async function fieldChecks(g: Run) {
       level: g.growth.level,
     },
   )
+  const positionAtVictory = g.physics.pos.clone()
+  document.querySelector<HTMLElement>('[data-action="continue-field"]')?.click()
+  expect(
+    '部分清剿结算后继续留图',
+    g.flow.state.mode === 'play' && g.kills === 1 && g.remaining === 12 &&
+      g.physics.pos.distanceTo(positionAtVictory) === 0,
+    { mode: g.mode, kills: g.kills, remaining: g.remaining },
+  )
   start()
   expect(
     '新挑战恢复固定名册并归零成长',

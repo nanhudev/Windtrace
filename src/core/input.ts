@@ -13,6 +13,7 @@ export class Input {
   firstPerson = false
   sensitivity = 1
   invertY = false
+  pointerMode: 'lock' | 'drag' = 'lock'
   active = false
   locked = false
   strike = 0
@@ -138,6 +139,7 @@ export class Input {
     return clamp(pitch, view.minPitch, view.maxPitch)
   }
   grab() {
+    if (this.pointerMode === 'drag') return
     try {
       const q = this.canvas.requestPointerLock?.()
       if (q && 'catch' in q) q.catch(() => {})

@@ -2,6 +2,7 @@ import { type PerspectiveCamera, Vector3 } from 'three'
 import type { Enemy } from '../actors/enemy'
 import { TUNE, clamp, damp } from '../core/config'
 import type { Run } from '../game/run'
+import type { Settings } from '../flow/persistence'
 
 type Health = { hp: number; trail: number; wait: number }
 export const freshMeter = (hp: number): Health => ({ hp, trail: hp, wait: 0 })
@@ -43,7 +44,11 @@ export class EnemyHealth {
     this.meters.clear()
   }
 
-  update(game: Run, camera: PerspectiveCamera, dt: number) {
+  update(game: Run, camera: PerspectiveCamera, dt: number, strategy: Settings['enemyHealth'] = 'auto') {
+    if (strategy === 'off') {
+      if (this.meters.size) this.reset()
+      return
+    }
     this.coverTime -= dt
     const checkCover = this.coverTime <= 0
     if (checkCover) this.coverTime = .07
@@ -59,7 +64,7 @@ export class EnemyHealth {
         this.meters.delete(enemy)
         continue
       }
-      if (!root.visible || (!enemy.alert && fraction >= 1)) {
+      if (!root.visible || (strategy === 'auto' && !enemy.alert && fraction >= 1)) {
         if (existing) existing.box.hidden = true
         continue
       }

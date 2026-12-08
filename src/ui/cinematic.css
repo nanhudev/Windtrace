@@ -21,6 +21,13 @@
   background: radial-gradient(ellipse at 55% 44%, #101411 0%, #070a08 75%);
   opacity: 0;
 }
+.cinematic-subtitle-shade {
+  position: absolute;
+  inset: auto 0 calc(var(--bar-height) * var(--letterbox)) 0;
+  height: clamp(86px, 28dvh, 260px);
+  background: linear-gradient(0deg, #0b110ec2 0%, #0b110e96 26%, #0b110e34 68%, transparent 100%);
+  opacity: 0;
+}
 .cinematic-caption {
   position: absolute;
   bottom: calc(max(32px, 7dvh) + var(--bar-height) * var(--letterbox));
@@ -34,7 +41,7 @@
   line-height: 1.6;
   text-align: center;
   text-wrap: balance;
-  text-shadow: 0 2px 12px #080d09, 0 1px 3px #080d09;
+  text-shadow: 0 1px 4px #080d09, 0 0 13px #080d09, 0 2px 26px #080d09a0;
 }
 .cinematic-caption.chapter {
   bottom: 48%;
@@ -49,8 +56,8 @@
   align-items: center;
   gap: 10px;
   border: 0;
-  border-radius: 2px;
-  background: #090e0abb;
+  background: transparent;
+  text-shadow: 0 1px 4px #070c09, 0 0 11px #070c09;
   color: #eaddbf;
   padding: 7px 10px;
   font: 12px 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -59,9 +66,17 @@
   user-select: none;
 }
 .cinematic-progress {
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: conic-gradient(#e4bb6f var(--hold-angle, 0deg), #b8a48563 0);
-  mask-image: radial-gradient(transparent 57%, #000 62%);
+  width: 23px;
+  height: 23px;
+  fill: none;
+  filter: drop-shadow(0 1px 3px #0c120d);
 }
+.ring-track { stroke: #e6c6886b; stroke-width: .85px; }
+.ring-fill {
+  stroke: #f2d295;
+  stroke-width: 1.45px;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+.cinematic-skip:is(:hover, :focus-visible) .ring-track { stroke: #e6c688b0; }
