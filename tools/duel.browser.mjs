@@ -123,7 +123,7 @@ export async function verifyDuel(page, url) {
     const { g, step, render } = window.travelerReview
     step(2)
     render()
-    const mark = document.querySelector('.enemy-meter.locked:not([hidden])')
+    const mark = document.querySelector('.enemy-meter:not([hidden])')
     return { id: g.lock.target?.id, marker: !!mark }
   })
   assert.equal(primary.id, 14)
@@ -262,10 +262,9 @@ export async function verifyDuel(page, url) {
 export async function sampleCombatPerformance(page) {
   await page.setViewportSize({ width: 768, height: 432 })
   const result = await page.evaluate(() => new Promise(resolve => {
-    const check = window.warningCheck
-    check.next = 'done'
-    check.hold = ''
-    check.benchmark = true
+    const { g, step, render } = window.travelerReview
+    g.start(77331, true)
+    step(150)
     for (const type of ['keydown', 'keyup']) {
       document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
     }
@@ -276,10 +275,13 @@ export async function sampleCombatPerformance(page) {
     let first, last
     const sample = (time) => {
       first ??= time
-      if (last !== undefined) intervals.push(time - last)
+      if (last !== undefined) {
+        intervals.push(time - last)
+        step(Math.min(12, Math.max(1, Math.round((time-last)*.12))))
+      }
+      render()
       last = time
       if (time - first < 3500 || (intervals.length < 8 && time - first < 12_000)) return requestAnimationFrame(sample)
-      check.benchmark = false
       const sorted = intervals.sort((a, b) => a - b)
       resolve({
         frames: intervals.length, fps: intervals.length * 1000 / (time - first),

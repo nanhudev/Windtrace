@@ -328,6 +328,8 @@ export async function fieldChecks(g: Run) {
   ordinary.pos.set(0, height(0, 3.42), 3.42)
   ordinary.hp = 1
   ordinary.camp = -1
+  ordinary.previous.copy(ordinary.pos)
+  ordinary.wake()
   ordinary.enter('broken', 10)
   tap(0)
   tick(137)
@@ -349,6 +351,8 @@ export async function fieldChecks(g: Run) {
     foe.pos.set(0, height(0, 3.42), 3.42)
     foe.hp = stage === 1 ? 24 : 51
     foe.camp = -1
+    foe.previous.copy(foe.pos)
+    foe.wake()
     foe.enter('broken', 10)
     tap(0)
     let finisher = -1
