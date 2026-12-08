@@ -19,7 +19,7 @@ export async function verifyDuel(page, url) {
       attacked ||= foe.attackLive
     }
     render()
-    const stats = document.querySelector('.trial-stats')
+    const stats = document.querySelector('.duel-breath')
     return { ...init, attacked, elapsed: g.elapsed, wrap: getComputedStyle(stats).whiteSpace }
   })
   assert.equal(start.distance, 7.5)

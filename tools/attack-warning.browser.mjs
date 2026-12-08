@@ -120,7 +120,10 @@ try {
     assert.equal(result.parries, parries.length, JSON.stringify(result))
     assert.ok(result.delay >= 220 && result.delay <= 250 && result.window === .21 && result.stop >= .074, JSON.stringify(result))
     assert.ok((parries.length === 3 || result.posture > .9) && result.timing.startsWith('完美'), JSON.stringify(result))
-    if (parries.length === 1) await capture('steel-parry')
+    if (parries.length === 1) {
+      await capture('steel-parry')
+      assert.equal(await page.locator('.parry-clock').isVisible(), true)
+    }
   }
   const next = await page.evaluate(() => {
     const { game, step } = window.steelCheck
@@ -128,7 +131,7 @@ try {
     return { tier: game.trial.tier, kind: game.trialEnemy.kind, hp: game.hp }
   })
   assert.deepEqual(next, { tier: 1, kind: 'beast', hp: 100 })
-  assert.equal(await page.locator('.trial-stats').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap')
+  assert.equal(await page.locator('.duel-breath').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap')
 
   console.log('Checking the first patrol and posture finisher')
   await key('Escape')
@@ -177,7 +180,8 @@ try {
   assert.ok(execution.health > 62 && execution.reward > 0 && execution.events.includes('riposte-finisher'), JSON.stringify(execution))
   assert.equal(execution.feedback, 'execute')
   await capture('field-cleared')
-  assert.equal(await page.locator('.weapon-hud, .insight-hint, .growth, .parry-clock').count(), 0)
+  assert.equal(await page.locator('.weapon-hud, .insight-hint, .growth, .trial-stats').count(), 0)
+  assert.equal(await page.locator('.parry-clock').isVisible(), false)
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ trial: { initial, whitePixels: white.pixels, parries, next }, field, opening, execution, errors }))
 } finally {

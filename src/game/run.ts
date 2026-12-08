@@ -113,7 +113,7 @@ export class Run {
   }
   get sheathCinema() {
     const focus = sheathFocus(this.hero.carry)
-    return focus > 0 && !this.fighting ? focus : 0
+    return focus > 0 && !this.fighting && this.defense.breathing === 0 ? focus : 0
   }
   get worldRate() {
     return this.slow > 0
@@ -195,7 +195,7 @@ export class Run {
 
   get attackTokens() { return this.director }
   get finishTarget() {
-    if (!this.sword.canFinish || this.dodgeTime > 0 ||
+    if (!this.sword.canFinish || this.dodgeTime > 0 || this.defense.breathing > 0 ||
         this.defense.broken > 0 || this.deathTime > 0 || this.ending > 0) return null
     const p = this.physics.pos
     let nearest: Enemy | null = null, best = Infinity
@@ -283,7 +283,7 @@ export class Run {
     this.resetField()
     this.defeated.clear()
     this.completed = saved?.completed ?? false
-    this.defense.reset()
+    this.defense.reset(saved?.breath)
     this.dodgeSlow = this.timingLeft = this.finisherFocus = 0
     this.contactFeedback.clear()
     this.rewardTime = this.rewardHealth = 0
@@ -413,6 +413,7 @@ export class Run {
       parries: this.parries,
       counters: this.counters,
       tutorialReleased: this.openingReleased,
+      breath: this.defense.snapshot(),
       defeated: [...this.defeated].filter((id) => id <= totalFoes).sort((a, b) => a - b),
 
       foes,
@@ -610,6 +611,7 @@ export class Run {
       this.hero.carry.kill()
       if (e.camp === 0 && e.id === 1) this.openingReleased = true
       if (!this.practice) {
+        this.defense.kill()
         if (!this.groveReward && e.camp === 1 && this.defeated.has(3) && this.defeated.has(4)) {
           this.groveReward = true
           this.hp = Math.min(TUNE.health, this.hp + duelRules.groveHeal)
@@ -907,6 +909,7 @@ export class Run {
     const damage = blocked && !heavy ? 0
       : Math.round(e.spec.damage * weight * (blocked ? TUNE.combat.blockDamage : 1))
     this.trialStreak = 0
+    this.defense.breathing = 0
     this.hp = Math.max(0, this.hp - damage)
     if (damage > 0) this.taken++
     this.hero.carry.hurt()
@@ -1065,6 +1068,20 @@ export class Run {
       }
     }
   }
+  private startBreathing() {
+    const p = this.physics, s = this.sword
+    if (this.hp >= TUNE.health || !p.grounded || s.stun > 0 || s.stage >= 0 ||
+        this.defense.broken > 0 || this.dodgeTime > 0 || this.ending > 0 || !this.defense.begin()) return
+    s.lowerGuard()
+    s.counterLeft = 0
+    this.input.strike = 0
+    this.dodgeBuffer = 0
+    p.vel.x = p.vel.z = 0
+    if (this.hero.carry.sheath(true, false)) this.hero.carry.duration = duelRules.breatheTime
+    this.sound.breathe()
+    this.emit('breathe-start')
+  }
+
   tick(h: number) {
     if (this.mode !== 'play') return
     const i = this.input
@@ -1105,6 +1122,10 @@ export class Run {
     this.input.targetLocked = !!this.lock.target
     this.input.lockToggle = false
     this.input.lockStep = 0
+    if (i.breathe) this.startBreathing()
+    i.breathe = false
+    if (this.defense.breathing > 0 && (i.strike > 0 || i.guard > 0 || i.sheath > 0 || i.dodge > 0 || i.jump > 0))
+      this.defense.breathing = 0
     this.safeClock += h
     if (this.safeClock >= 0.25) {
       this.safeClock = 0
@@ -1122,6 +1143,7 @@ export class Run {
     const [mx, mz] = i.direction()
     const engaged = this.fighting
     const finishing = this.finishTarget
+    const breathing = this.defense.breathing > 0
     const frozen = this.stop > 0
     this.stop = Math.max(0, this.stop - h)
     if (!frozen) this.slow = Math.max(0, this.slow - h)
@@ -1146,18 +1168,18 @@ export class Run {
       if (carrying.state === 'sheathing') carrying.draw('manual')
     }
     if (this.dodgeBuffer > 0 && this.dodgeCooldown === 0 && this.dodgeTime === 0 &&
-        this.defense.broken === 0 && s.canStep)
+        !breathing && this.defense.broken === 0 && s.canStep)
       this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
-    const pressedCut = !dodging && s.buffer === 0 && i.takeStrike()
-    const pressedGuard = i.guard > 0 && this.defense.broken === 0
+    const pressedCut = !breathing && !dodging && s.buffer === 0 && i.takeStrike()
+    const pressedGuard = !breathing && i.guard > 0 && this.defense.broken === 0
     s.tick(h, actor, pressedCut, pressedGuard, {
       sheathed: carrying.readyForIai,
-      holdGuard: !dodging && !this.defense.broken && i.guardHeld,
-      stepping: dodging || this.defense.broken > 0,
+      holdGuard: !breathing && !dodging && !this.defense.broken && i.guardHeld,
+      stepping: breathing || dodging || this.defense.broken > 0,
       guardDelay: s.pendingGuard || pressedGuard ? this.guardDelay() : 0,
       finisher: !!finishing,
-      primaryHeld: i.primaryHeld && p.grounded,
+      primaryHeld: !breathing && i.primaryHeld && p.grounded,
     })
     if (this.practice) {
       if (s.guardOpened) this.trialAttempts++
@@ -1170,7 +1192,7 @@ export class Run {
       !dodging && (pressedCut || s.started),
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
-      s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
+      s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep || breathing,
     )
     i.sheath = 0
     i.guard = i.dodge = 0
@@ -1231,7 +1253,7 @@ export class Run {
         }
       }
       const dodgePhase = 1 - this.dodgeTime / TUNE.dodge.duration
-      const runSpeed = dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
+      const runSpeed = breathing ? 0 : dodging ? TUNE.dodge.speed * (0.88 - 0.46 * dodgePhase ** 2) * (this.backstep ? 0.73 : 1)
         : s.stun > 0 ? 2.1
         : s.stage >= 0 ? 2.5
         : s.guarding ? 3.65
@@ -1239,7 +1261,7 @@ export class Run {
       const wasGrounded = p.grounded
       this.fragments.beforeStep()
       p.tick(
-        actor, moveX, moveZ, !dodging && i.jump > 0,
+        actor, moveX, moveZ, !breathing && !dodging && i.jump > 0,
         runSpeed, drive, turn, world,
       )
       if (!p.grounded && p.vel.y >= TUNE.move.jump - 0.01) this.lastJumpAt = this.elapsed
@@ -1400,6 +1422,11 @@ export class Run {
       if (this.mode !== 'play') break
     }
     this.advanceArrows(world)
+    if (!frozen && this.defense.breathe(h)) {
+      this.hp = Math.min(TUNE.health, this.hp + duelRules.heal)
+      this.emit('breathe-heal')
+      if (!this.practice) this.onCheckpointChange()
+    }
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j]
       if (e.removed) {

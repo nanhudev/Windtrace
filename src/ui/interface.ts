@@ -12,7 +12,7 @@ import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
 const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
-const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, .arsenal-scroll'
+const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'
 
 export class Interface {
   host = document.getElementById('ui')!
@@ -183,7 +183,7 @@ export class Interface {
   private dismissOverlay() {
     this.overlay = undefined
     this.render(this.session.saves.checkpoint || this.session.saves.result
-        ? '[data-action="clear-save"]' : '[aria-selected="true"]')
+      ? '[data-action="clear-save"]' : '[aria-selected="true"]')
   }
 
   private navigate(event: KeyboardEvent) {
@@ -363,7 +363,7 @@ export class Interface {
         (g.stop > 0 ? '0' : g.worldRate.toFixed(2)) +
         '　种子 ' +
         g.seed +
-        '\n架势 ' + Math.round(g.defense.posture * 100) + '%' +
+        '\n架势 ' + Math.round(g.defense.posture * 100) + '%　调息 ' + g.defense.charges +
         '\n令牌　近战 ' + g.attackTokens.activeMelee + ' / 1　远程 ' + g.attackTokens.activeRanged + ' / 1' +
         (g.lock.target ? '　锁定 #' + g.lock.target.id : '') +
         (g.duelArena ? '　决斗圈' : '') +
