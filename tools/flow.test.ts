@@ -4,7 +4,7 @@ import { CutsceneDirector, type Timeline } from '../src/cinematic/director'
 import { GameFlow } from '../src/flow/flow'
 import { decodeJourney, introKey, JourneyStore, saveKey, type JourneySave } from '../src/flow/persistence'
 import { normalizeSettings, preferencesKey, SettingsManager } from '../src/flow/settings'
-import { bossId, totalFoes } from '../src/game/field'
+import { bossId, fixedPosts, totalFoes } from '../src/game/field'
 
 const timeline: Timeline<string> = {
   duration: 2,
@@ -196,6 +196,24 @@ test('old saves migrate with fixed IDs and the parry skill, and bad envelopes ar
   assert.equal(new JourneyStore(storage).checkpoint, null)
   storage.setItem(saveKey, '{invalid')
   assert.equal(new JourneyStore(storage).checkpoint, null)
+})
+
+test('the 15-enemy format keeps its scout defeats and victory when reopening the 13-enemy field', () => {
+  const scoutIds = fixedPosts.flatMap(({ post }, index) => post[0] === 'wisp' ? [index + 1] : [])
+  assert.equal(scoutIds.length, 2)
+  const storage = memoryStorage()
+  const oldFoes = [...checkpoint.foes, 0, 12]
+  oldFoes[bossId - 1] = 0
+  storage.setItem(saveKey, JSON.stringify({
+    version: 1,
+    checkpoint: { ...checkpoint, foes: oldFoes, completed: true, defeated: [1, bossId, totalFoes + 1] },
+    result: { outcome: 'won', elapsed: 85, kills: totalFoes + 2, parries: 9 },
+  }))
+  const store = new JourneyStore(storage)
+  assert.equal(store.checkpoint?.completed, true)
+  assert.deepEqual(store.checkpoint?.defeated, [1, scoutIds[0], bossId])
+  assert.equal(store.checkpoint?.foes.length, totalFoes)
+  assert.deepEqual(store.result, { outcome: 'won', elapsed: 85, kills: totalFoes, parries: 9 })
 })
 
 test('a checkpoint keeps unique learned techniques and the independent best trial streak', () => {

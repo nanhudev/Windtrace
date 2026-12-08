@@ -52,6 +52,7 @@ export type JourneyResult = {
 
 const trialBestKey = 'windtrace.parry.best.v1'
 const previousThresholds = [50, 80, 110, 150] as const
+const legacyAppendedScouts = 2
 
 function numberIn(value: unknown, low: number, high: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high
@@ -78,7 +79,7 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
     !whole(xp) || !whole(totalXp) || xp > totalXp ||
     (level <= storedCurve.length && xp >= storedCurve[level - 1]) ||
     !whole(parries) || !whole(counters) ||
-    !Array.isArray(foes) || (foes.length !== totalFoes && foes.length !== totalFoes + 2) || !foes.every((n: unknown) => whole(n, 10000))
+    !Array.isArray(foes) || (foes.length !== totalFoes && foes.length !== totalFoes + legacyAppendedScouts) || !foes.every((n: unknown) => whole(n, 10000))
   ) return null
   const currentFoes = foes.slice(0, totalFoes)
   if (foes.length > totalFoes) {
@@ -123,8 +124,8 @@ function decodeResult(value: unknown): JourneyResult | null {
   const { outcome, elapsed, kills, parries } = record(value)
   if ((outcome !== 'won' && outcome !== 'lost') ||
       !numberIn(elapsed, 0, Number.MAX_SAFE_INTEGER) ||
-      !whole(kills, totalFoes) || !whole(parries)) return null
-  return { outcome, elapsed, kills, parries }
+      !whole(kills, totalFoes + legacyAppendedScouts) || !whole(parries)) return null
+  return { outcome, elapsed, kills: Math.min(kills, totalFoes), parries }
 }
 
 export class JourneyStore {
