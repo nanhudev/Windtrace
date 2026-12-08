@@ -30,6 +30,29 @@ test('the generated traveler and held weapons meet the live model budget', () =>
   assert.equal(cape.geometry.attributes.position.count,(travelerPanels.cape[0]+1)*(travelerPanels.cape[1]+1))
 })
 
+test('tailored sleeves meet along a smooth seam through the elbow and knee poses', () => {
+  const n = makeRig()
+  const batch = new TravelerBatch(n.Scene, n.Scene)
+  for (const [upper, lower] of [['ArmR','ForeR'],['ArmL','ForeL'],['ThighR','ShinR'],['ThighL','ShinL']]) {
+    n[upper].rotation.set(.53,-.34,.29)
+    n[lower].rotation.set(-1.51,.18,-.36)
+    batch.sync()
+    const a = (n[upper+'Tailoring'] as Mesh).geometry.attributes
+    const b = (n[lower+'Tailoring'] as Mesh).geometry.attributes
+    const p = new Vector3(), q = new Vector3()
+    for (let i = 0; i <= 16; i++) {
+      const end = a.position.count - 17 + i
+      n[upper].localToWorld(p.fromBufferAttribute(a.position,end))
+      n[lower].localToWorld(q.fromBufferAttribute(b.position,i))
+      assert.ok(p.distanceTo(q)<1e-5, upper+' open seam')
+      p.fromBufferAttribute(a.normal,end).transformDirection(n[upper].matrixWorld)
+      q.fromBufferAttribute(b.normal,i).transformDirection(n[lower].matrixWorld)
+      assert.ok(p.dot(q)>.999, upper+' shading break')
+    }
+  }
+  batch.dispose()
+})
+
 const point = new Vector3(), nearest = new Vector3(), normal = new Vector3(), ray = new Ray()
 const tri = new Triangle()
 const along = new Vector3(), edge = new Vector3(), from = new Vector3()

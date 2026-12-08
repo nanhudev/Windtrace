@@ -2,6 +2,7 @@ import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Matrix3, Matrix4, Mesh,
   Sphere, Vector3, type Material, type Object3D,
 } from 'three'
+import { poseJointFlex } from './traveler-skin'
 
 type Part = { mesh:Mesh; vertex:number; count:number }
 type Packet = { mesh:Mesh; parts:Part[] }
@@ -74,6 +75,7 @@ export class TravelerBatch {
       const position=mesh.geometry.attributes.position, normals=mesh.geometry.attributes.normal
       for(const part of parts){
         const source=part.mesh
+        poseJointFlex(source)
         const src=source.geometry.attributes
         const morph=source.geometry.morphAttributes
         this.transform.multiplyMatrices(this.inverse,source.matrixWorld)

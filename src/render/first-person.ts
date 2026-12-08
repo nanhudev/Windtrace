@@ -1,5 +1,6 @@
 import { CylinderGeometry, Group, Matrix4, Mesh, Vector3, type Object3D } from 'three'
 import type { Rig } from '../actors/rig'
+import { poseJointFlex } from '../actors/traveler-skin'
 import { TravelerBatch } from '../actors/traveler-batch'
 import { tailorUV, travelerSurface } from '../actors/traveler-material'
 
@@ -56,6 +57,7 @@ export class FirstPersonRig {
     this.worldToBody.copy(this.hero.root.matrixWorld).invert()
     const armed = this.hero.carry.state !== 'sheathed'
     for (const [source, { copy, weapon }] of this.parts) {
+      poseJointFlex(source)
       copy.visible = source.visible && (!weapon || armed)
       copy.matrix.multiplyMatrices(this.worldToBody, source.matrixWorld)
       copy.matrixWorldNeedsUpdate = true
