@@ -13,7 +13,7 @@ import type { VolumeSetting } from '../game/audio'
 import { formatSetting, menuMarkup, rangeFill, settingsTabs, type MenuOverlay, type SettingsTab } from './menu'
 
 const volumeKeys = new Set<string>(['volume', 'effectsVolume', 'ambienceVolume', 'uiVolume'])
-const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary'
+const focusable = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, .arsenal-scroll'
 
 export class Interface {
   host = document.getElementById('ui')!
@@ -79,7 +79,7 @@ export class Interface {
           break
         case 'techniques':
           this.overlay = 'techniques'
-          this.render('[data-action="dismiss-overlay"]')
+          this.render('.arsenal-scroll')
           break
         case 'dismiss-overlay':
           this.dismissOverlay()
@@ -230,6 +230,7 @@ export class Interface {
     }
     if (!inSettings && !inInsight && !this.overlay && state.panel !== 'replace') return
     const target = document.activeElement
+    if (target?.classList.contains('arsenal-scroll') && event.code !== 'Tab') return
     const tab = target instanceof HTMLElement && target.dataset.tab
     const direction = event.code === 'ArrowLeft' || event.code === 'ArrowUp' ? -1 : 1
     const horizontal = event.code === 'ArrowLeft' || event.code === 'ArrowRight'

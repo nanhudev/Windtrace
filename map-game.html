@@ -9,11 +9,16 @@
     <title>风息之刃 · 场景接入测试</title>
   </head>
   <body>
-    <canvas id="game" aria-label="风息之刃测试地图"></canvas>
+    <canvas id="game" aria-label="风息之刃测试地图" aria-busy="true"></canvas>
     <div id="hud" hidden></div>
     <div id="ui"></div>
     <pre id="debug" hidden></pre>
-    <div id="loading"><b>风息之刃</b><span>正在载入地图…</span></div>
+    <div id="loading">
+      <div class="loading-note" role="status">
+        <span class="loading-seal" aria-hidden="true">風</span>
+        <div class="loading-copy"><b>实机预热</b><span data-loading-status>正在载入地图…</span></div>
+      </div>
+    </div>
     <script type="module" src="/src/map-lab/game-entry.ts"></script>
   </body>
 </html>

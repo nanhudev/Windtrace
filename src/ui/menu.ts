@@ -11,9 +11,10 @@ const gear =
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
-  ['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'],
-  ['Q / 右键', '防反'], ['E / F / C / X', '风息剑技'], ['Tab', '领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停'],
-].map(([key, label]) => `<span><kbd>${key}</kbd>${label}</span>`).join('')
+  [['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'], ['Q / 右键', '防反']],
+  [['E / F / C / X', '风息剑技'], ['Tab', '领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停']],
+].map(group => `<div class="keys-group">${group.map(([key, label]) =>
+  `<span><kbd>${key}</kbd>${label}</span>`).join('')}</div>`).join('')
 export const settingsTabs = {
   video: { label: '画面与性能', keys: ['quality', 'resolutionScale', 'shadowQuality', 'cloudShadows', 'contactAO', 'autoResolution', 'vignette', 'showFps', 'reducedFlash'] },
   input: { label: '镜头与操控', keys: ['sensitivity', 'distance', 'fov', 'lookMode', 'invertY', 'shake', 'guardBinding'] },
@@ -140,11 +141,14 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   if (state.mode === 'insight') {
     const cards = g.insightChoices.map((id, index) => {
       const card = techniques[id]
+      const school = styles[card.style]
       const rank = g.growth.rank(id) + 1
       return `
         <button class="insight-card" data-action="learn" data-technique="${id}" data-style="${card.style}">
-          <span class="insight-card-mark" aria-hidden="true">${card.mark}</span>
-          <span class="insight-card-style">${styles[card.style].name} · ${rank}/${maxTechniqueRank(id)} 层</span>
+          <span class="insight-card-school">
+            <span class="insight-card-mark" aria-hidden="true">${school.mark}</span>
+            <span class="insight-card-style">${school.name} · ${rank}/${maxTechniqueRank(id)} 层</span>
+          </span>
           <strong>${card.name}</strong>
           <span class="insight-card-detail">${card.description}</span>
           <kbd>${index + 1}</kbd>
@@ -180,9 +184,11 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     }).join('')
     return box(`
       <h2 id="panel-heading">风息剑技</h2>
-      <p class="caption">轻击 +8 · 末段 +14 · 完美风步 +28 · 精准防反 +35 · 击杀 +20。脱战恢复至 34。</p>
-      <ul class="learned-deck">${arts}</ul>
-      ${cards ? `<ul class="learned-deck">${cards}</ul>` : ''}
+      <div class="arsenal-scroll" role="region" aria-label="剑技与已习秘技" tabindex="0">
+        <p class="caption">轻击 +8 · 末段 +14 · 完美风步 +28 · 精准防反 +35 · 击杀 +20。脱战恢复至 34。</p>
+        <ul class="learned-deck">${arts}</ul>
+        ${cards ? `<ul class="learned-deck">${cards}</ul>` : ''}
+      </div>
       <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
     `, 'arsenal-panel')
   }

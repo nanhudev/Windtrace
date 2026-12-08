@@ -2,10 +2,14 @@
   position: fixed;
   inset: 0;
   z-index: 5;
-  --bar-height: max(0px, calc((100dvh - 100vw / 2.35) / 2));
+  --bar-limit: 18dvh;
+  --bar-height: clamp(0px, calc((100dvh - 100vw / 2.35) / 2), var(--bar-limit));
   --letterbox: 0;
   pointer-events: none;
   overflow: hidden;
+}
+@media (max-aspect-ratio: 4/3) {
+  .cinematic { --bar-limit: 12dvh; }
 }
 .cinematic-matte {
   position: absolute;

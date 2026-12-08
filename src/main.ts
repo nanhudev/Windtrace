@@ -23,20 +23,26 @@ import { Opening } from './cinematic/opening'
 import type { MapMount } from './maps/mount'
 import { ordinaryMotion } from './maps/types'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
-export async function boot(sound: Sound, createMap?: (renderer: T.WebGLRenderer, scene: T.Scene) => MapMount) {
+type BootOptions = {
+  createMap?: (renderer: T.WebGLRenderer, scene: T.Scene) => MapMount
+  status?: (message: string) => void
+}
+
+export async function boot(sound: Sound, { createMap, status }: BootOptions = {}) {
+  status?.('正在初始化场景…')
   const film = new Film(canvas), scene = new T.Scene()
   let mount: MapMount | undefined
   try {
     await Promise.all([initPhysics(), loadActors()])
     mount = createMap?.(film.renderer, scene)
-    await startMountedGame(sound, film, scene, mount)
+    await startMountedGame(sound, film, scene, mount, status)
   } catch (error) {
     try { mount?.dispose() } finally { film.renderer.dispose() }
     throw error
   }
 }
 
-async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?: MapMount) {
+async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?: MapMount, status?: BootOptions['status']) {
   const gameplay = new T.Group(), camera = new ChaseCamera(), input = new Input(canvas)
   scene.add(gameplay)
   const map = mount?.map
@@ -103,7 +109,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     else if (lensChanged) titleCam.updateProjectionMatrix()
   }
   titleView(0)
-  film.warmEffects(scene, titleCam, effects.wind.group)
   game.flow.subscribe((state, previous) => {
     wake()
     if (state.mode !== previous.mode) budget.reset()
@@ -151,14 +156,13 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     qa = await import('./game/replay')
     qa.initReplay(game, ui, film)
   }
-  document.getElementById('loading')!.hidden = true
   if (inspectTraveler && world) return
   let running = false, closing = false
   let frameTime = 0
   const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
   const frame = (stamp: number) => {
-    if (!qa && game.mode === 'title' && stamp - prev < 15) return
+    if (frames > 0 && !qa && game.mode === 'title' && stamp - prev < 15) return
     const started = performance.now()
     film.profile = game.debug
     const raw = (stamp - prev) / 1000
@@ -404,8 +408,12 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     }
     wake()
   })
+  status?.('正在预热场景光影…')
   game.hero.batch.sync()
+  film.warmEffects(scene, titleCam, effects.wind.group)
   effects.warmTextures(film.renderer)
-  void film.warm(scene, titleCam)
+  await film.warm(scene, titleCam)
+  prev = performance.now()
+  frame(prev)
   wake()
 }

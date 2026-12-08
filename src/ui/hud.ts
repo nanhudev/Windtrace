@@ -106,6 +106,9 @@ export class HUD {
     this.parryClock = element('.parry-clock')
     this.parryRing = this.parryClock.querySelector('.countdown-fill')!
     this.weapons = new WeaponHUD(element('.weapon-hud'))
+    new ResizeObserver(([entry]) => {
+      if (entry.contentRect.height > 0) root.style.setProperty('--weapon-height', entry.contentRect.height + 'px')
+    }).observe(element('.weapon-hud'))
     this.boss = element('.boss-line')
     this.enemies = new EnemyHealth(element('.enemy-meters'))
   }
@@ -139,7 +142,7 @@ export class HUD {
     this.posture.classList.toggle('broken', g.defense.broken > 0)
     this.breath.textContent = g.defense.breathing > 0
       ? '调息中　' + Math.ceil(g.defense.breathing * 10) / 10 + ' s'
-      : 'H / 4　调息 ' + g.defense.charges + ' / ' + duelRules.maxBreaths + '　风息 ' + Math.floor(g.defense.wind) + '%'
+      : 'H / 4　调息 ' + g.defense.charges + ' / ' + duelRules.maxBreaths
     this.breath.classList.toggle('charging', g.defense.breathing > 0)
     this.timing.hidden = g.timingLeft <= 0
     if (!this.timing.hidden && this.timing.textContent !== g.timingText) this.timing.textContent = g.timingText
@@ -155,6 +158,8 @@ export class HUD {
     this.counter.textContent = g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
     this.clock.textContent = seconds(g.elapsed)
     this.markZone(g, dt, entry)
+    this.region.classList.toggle('announcement-visible',
+      !this.zone.hidden && this.zoneTitle.textContent === this.region.textContent)
     this.markWayfinding(g, camera)
     this.markEnemies(g, camera, dt, settings.enemyBars)
 
@@ -243,8 +248,11 @@ export class HUD {
 
     const dx = destination[0] - pos.x, dz = destination[1] - pos.z
     const distance = Math.round(Math.hypot(dx, dz))
-    const caption = label + ' · ' + distance + ' m'
+    const range = distance + ' m'
+    const caption = next === g.region ? range : label + ' · ' + range
     if (this.guidance.textContent !== caption) this.guidance.textContent = caption
+    const description = '前往' + label + '，' + distance + ' 米'
+    if (this.guidance.getAttribute('aria-label') !== description) this.guidance.setAttribute('aria-label', description)
     camera.getWorldDirection(this.heading)
     const angle = Math.atan2(dx, -dz) - Math.atan2(this.heading.x, -this.heading.z)
     this.direction.style.transform = `rotate(${angle.toFixed(3)}rad)`

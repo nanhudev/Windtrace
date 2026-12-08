@@ -2,20 +2,20 @@ import './ui/style.css'
 import { Sound } from './game/audio'
 import { JourneyStore, summarizeJourney } from './flow/persistence'
 import { titleMarkup } from './ui/menu'
+import { failLoading, revealFirstFrame, setLoadingStatus } from './ui/loading'
 
-const loading = document.getElementById('loading')!
 const ui = document.getElementById('ui')!
 const sound = new Sound()
 let requested: string | undefined
 let runtime: Promise<void> | undefined
 
 function enter() {
-  return runtime ??= import('./main').then(({ boot }) => boot(sound)).then(() => {
+  return runtime ??= import('./main').then(({ boot }) => boot(sound, { status: setLoadingStatus })).then(() => {
+    revealFirstFrame()
     ui.removeEventListener('click', open, true)
     if (requested) ui.querySelector<HTMLButtonElement>('[data-action="' + requested + '"]')?.click()
   }).catch((error) => {
-    loading.hidden = false
-    loading.querySelector('span')!.textContent = '未能启动游戏：' + String(error?.message ?? error)
+    failLoading('未能启动游戏：' + String(error?.message ?? error))
     console.error(error)
   })
 }
@@ -26,7 +26,6 @@ function open(event: MouseEvent) {
   if (requested) return
   sound.init()
   requested = button.dataset.action
-  loading.hidden = false
   requestAnimationFrame(() => { void enter() })
 }
 
@@ -36,7 +35,6 @@ else {
   ui.className = 'mode-title'
   ui.innerHTML = titleMarkup(summarizeJourney(save.checkpoint), save.result)
   ui.addEventListener('click', open, true)
-  loading.hidden = true
   performance.mark('windtrace:title-ready')
   // Prepare the animated backdrop after the title can accept input.
   setTimeout(() => { void enter() }, 1200)

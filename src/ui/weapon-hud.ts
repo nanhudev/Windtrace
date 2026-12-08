@@ -42,7 +42,7 @@ export class WeaponHUD {
     root.innerHTML = `
       <div class="weapon-passives" hidden></div>
       <div class="weapon-energy" hidden></div>
-      <div class="wind-meter" role="meter" aria-label="风息" aria-valuemin="0" aria-valuemax="100">
+      <div class="wind-meter" role="meter" aria-label="风息" aria-valuemin="0" aria-valuemax="${windTune.max}">
         <span>风息</span>
         <div class="wind-pips" aria-hidden="true"><span><i></i></span><span><i></i></span><span><i></i></span></div>
         <output></output>
@@ -75,8 +75,9 @@ export class WeaponHUD {
     const state = game.windHud
     const energy = Math.floor(state.windEnergy)
     this.energy.setAttribute('aria-valuenow', String(energy))
-    this.energyText.textContent = energy + '/100'
-    this.energy.classList.toggle('full', state.windPips === 3)
+    this.energyText.textContent = energy + '/' + windTune.max
+    const full = state.windPips === this.pips.length
+    this.energy.classList.toggle('full', full)
     const bounds = [0, windTune.floor, windTune.twoPips, windTune.max]
     this.pips.forEach((pip, i) => {
       const fill = Math.max(0, Math.min(1, (state.windEnergy - bounds[i]) / (bounds[i + 1] - bounds[i])))
@@ -93,6 +94,7 @@ export class WeaponHUD {
       frame.classList.toggle('locked', !skill.unlocked)
       frame.classList.toggle('ready', skill.isReady)
       frame.classList.toggle('enhanced', skill.isParryEnhanced)
+      frame.classList.toggle('release-ready', skill.id === 'release' && full && skill.isReady)
       frame.classList.toggle('recharging', cooling)
       const label = !skill.unlocked ? 'Lv.' + skill.unlockLevel : skill.isParryEnhanced ? '零耗' :
         cooling ? skill.cooldownRemaining.toFixed(1) + 's' : ''
