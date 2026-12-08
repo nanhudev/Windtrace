@@ -3,6 +3,7 @@ import type { Run } from './run'
 import { IAI_STAGE, TUNE } from '../core/config'
 import { sheathPhases } from '../actors/scabbard'
 import { report } from '../core/capture'
+import { spawnSite } from '../world/chapter'
 import { height } from '../world/terrain'
 import { camps, totalFoes } from './field'
 
@@ -31,12 +32,12 @@ export async function fieldChecks(g: Run) {
   const initial = g.enemies.map((e) => [e.id, e.kind, e.home.x, e.home.z])
   tick(240)
   expect(
-    '古道斥候距出生点 16–20 米，开局两秒安全',
+    '归风口俯瞰南段前哨，开局两秒安全',
     g.enemies.length === totalFoes &&
       !g.fighting && g.hp === TUNE.health &&
       g.enemies.filter(e => e.camp === 0).every(e => {
-        const distance = Math.hypot(e.home.x, e.home.z - 5)
-        return distance >= 16 && distance <= 20
+        const distance = Math.hypot(e.home.x - spawnSite.x, e.home.z - spawnSite.z)
+        return distance >= 42 && distance <= 65
       }) &&
       g.enemies.every((e) => g.physics.enemySpawn(e.home.x, e.home.z, e.spec.r)),
     initial,
@@ -79,7 +80,7 @@ export async function fieldChecks(g: Run) {
     },
   )
   start()
-  g.physics.reset(0, 31)
+  g.physics.reset(spawnSite.x, spawnSite.z)
   tick(3)
   const mouth = g.hero.nodes.Mouth,
     weapon = g.hero.nodes.Weapon,
@@ -195,7 +196,7 @@ export async function fieldChecks(g: Run) {
     cancels,
   )
   start()
-  g.physics.reset(0, 31)
+  g.physics.reset(spawnSite.x, spawnSite.z)
   key('KeyR')
   tick(Math.ceil(TUNE.carry.alertDraw / TUNE.step) + 1)
   const untilSheath = Math.ceil((TUNE.carry.idle - g.hero.carry.quiet) / TUNE.step - 1e-7)
@@ -209,6 +210,7 @@ export async function fieldChecks(g: Run) {
     beforeAuto, quiet, auto, final: g.hero.carry.state,
   })
   start()
+  g.physics.reset(0, 5)
   const enemy = g.enemies[0]
   enemy.pos.set(0, height(0, 3.34), 3.34)
   enemy.face = 0
@@ -269,7 +271,7 @@ export async function fieldChecks(g: Run) {
   )
   g.physics.reset(63, 49)
   tick(330)
-  g.physics.reset(-3.5, -7.6)
+  g.physics.reset(enemy.home.x, enemy.home.z + 4)
   tick(12)
   expect(
     '重访驻点不刷新已击败的敌人',
@@ -281,6 +283,7 @@ export async function fieldChecks(g: Run) {
   const profiles = []
   for (const kind of ['roamer', 'beast', 'guardian', 'duelist'] as const) {
     start()
+    g.physics.reset(0, 5)
     const foe = g.enemies.find((e) => e.kind === kind)!
     foe.camp = -1
     foe.wake()
@@ -320,6 +323,7 @@ export async function fieldChecks(g: Run) {
   start()
   g.hero.carry.draw('manual')
   g.hero.carry.advance(1)
+  g.physics.reset(0, 5)
   const ordinary = g.enemies[0]
   ordinary.pos.set(0, height(0, 3.42), 3.42)
   ordinary.hp = 1
@@ -340,6 +344,7 @@ export async function fieldChecks(g: Run) {
     start()
     g.hero.carry.draw('manual')
     g.hero.carry.advance(1)
+    g.physics.reset(0, 5)
     const foe = g.enemies[0]
     foe.pos.set(0, height(0, 3.42), 3.42)
     foe.hp = stage === 1 ? 24 : 51

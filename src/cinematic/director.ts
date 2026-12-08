@@ -1,4 +1,5 @@
 import { CatmullRomCurve3, PerspectiveCamera, Vector3 } from 'three'
+import { chapterVistaDistance } from '../world/chapter'
 import { clamp } from '../core/config'
 
 export type Point = readonly [number, number, number]
@@ -81,7 +82,7 @@ export type CinematicFrame = {
 }
 
 export class CutsceneDirector<Event> {
-  readonly camera = new PerspectiveCamera(50, 1, 0.09, 320)
+  readonly camera = new PerspectiveCamera(50, 1, 0.09, chapterVistaDistance)
   time = 0
   private held = 0
   private exit: number | undefined

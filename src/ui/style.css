@@ -357,6 +357,7 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .zone i:last-child { margin: 10px auto 0; width: 54px; opacity: .58; }
 .zone strong { display: block; color: var(--paper); font: 600 clamp(22px,2.8vw,40px)/1 var(--song); letter-spacing: .24em; }
 .zone em { display: block; color: var(--gold); font: italic 16px/1.15 Georgia,serif; margin: 9px 0 0; letter-spacing: .045em; }
+.zone em:lang(zh-CN) { font: 14px/1.5 var(--song); letter-spacing: .12em; }
 .boss-line { top: 8.6%; left: 50%; width: min(260px,47vw); transform: translateX(-50%); text-align: center; }
 .boss-line > span { font: 700 15px/1.5 var(--song); color: #f2ad98; letter-spacing: .22em; }
 .boss-line .life-line { margin-top: 6px; }

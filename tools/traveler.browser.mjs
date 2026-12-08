@@ -156,6 +156,7 @@ try{
   }
   check('All six interrupted phases enter iai within one input tick',cancels.every(s=>s.before==='sheathing'&&s.after==='drawing'&&s.move===config.iai),cancels)
   await reset();await page.keyboard.press('r');await advance(35)
+  const chainStartZ=(await state()).p[2]
   const chain=[]
   for(let i=0;i<165;i++){
     const v=await evaluate(()=>{const {g}=travelerReview,n=g.hero.nodes,p=g.hero.base.clone(),q=p.clone();return {stage:g.sword.stage,phase:g.sword.phase,modelYaw:g.hero.model.rotation.y,grip:n.TsukaRear.getWorldPosition(p).distanceTo(n.HandL.getWorldPosition(q)),z:g.physics.pos.z,hip:n.Pelvis.rotation.y,chest:n.Chest.rotation.y}})
@@ -165,13 +166,14 @@ try{
     await advance(1)
   }
   const active=chain.filter(v=>v.stage===2&&v.phase>.33&&v.phase<.60)
-  const chainStats={stages:[...new Set(chain.map(v=>v.stage))],advance:5-Math.min(...chain.map(v=>v.z)),yaw:Math.max(...chain.map(v=>Math.abs(v.modelYaw))),backHand:Math.max(...active.map(v=>v.grip)),hips:Math.max(...chain.map(v=>v.hip))-Math.min(...chain.map(v=>v.hip))}
+  const chainStats={stages:[...new Set(chain.map(v=>v.stage))],advance:chainStartZ-Math.min(...chain.map(v=>v.z)),yaw:Math.max(...chain.map(v=>Math.abs(v.modelYaw))),backHand:Math.max(...active.map(v=>v.grip)),hips:Math.max(...chain.map(v=>v.hip))-Math.min(...chain.map(v=>v.hip))}
   check('Three distinct grounded cuts, forward root motion and two hands on the finisher',chainStats.stages.length===3&&chainStats.advance>1.45&&chainStats.yaw<.1&&chainStats.backHand<.05&&chainStats.hips>.32,chainStats)
   const unlocked=await evaluate(()=>{const {g}=travelerReview;g.input.setActive(false);g.input.active=true;g.input.locked=false;const y=g.input.yaw;document.dispatchEvent(new MouseEvent('mousemove',{movementX:140,movementY:5,bubbles:true}));return {same:y===g.input.yaw,selection:getComputedStyle(document.body).userSelect}})
   check('Unlocked hover leaves the camera steady and text unselectable',unlocked.same&&unlocked.selection==='none',unlocked)
   await reset(); await page.keyboard.press('r'); await advance(38)
+  const dodgeStartZ=(await state()).p[2]
   await page.keyboard.down('w'); await page.keyboard.press('Shift'); await advance(23)
-  const dodge=await evaluate(()=>{const {g}=travelerReview;return {pose:g.hero.lastPose,advance:5-g.physics.pos.z,hips:g.hero.nodes.Pelvis.position.y}})
+  const dodge=await page.evaluate(startZ=>{const {g}=travelerReview;return {pose:g.hero.lastPose,advance:startZ-g.physics.pos.z,hips:g.hero.nodes.Pelvis.position.y}},dodgeStartZ)
   await page.keyboard.up('w')
   check('Shift performs a low evasive step forward',dodge.pose==='dodge'&&dodge.advance>.75&&dodge.hips<.83,dodge)
   check('WebGL programs link and the browser reports zero errors',errors.length===0,errors)

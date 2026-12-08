@@ -187,7 +187,7 @@ test('the old storage key migrates while ignoring removed combat progression', (
   assert.equal(store.seenOpening, true)
   assert.ok(store.save(store.checkpoint!))
   const written = JSON.parse(storage.getItem(saveKey)!)
-  assert.equal(written.version, 1)
+  assert.equal(written.version, 2)
   assert.deepEqual(Object.keys(written.checkpoint).sort(), Object.keys(checkpoint).sort())
   storage.setItem(saveKey, '{"version":99}')
   assert.equal(new JourneyStore(storage).checkpoint, null)
@@ -244,4 +244,16 @@ test('blocked browser storage leaves a usable in-memory checkpoint', () => {
   assert.equal(store.status, 'memory')
   store.refresh()
   assert.deepEqual(store.checkpoint, checkpoint)
+})
+
+test('old compact-map checkpoints resume beside the corresponding enlarged-map landmark only once', () => {
+  const storage = memoryStorage()
+  storage.setItem(saveKey, JSON.stringify({ version: 1, checkpoint: { ...checkpoint, position: [26, -42] } }))
+  const store = new JourneyStore(storage)
+  assert.deepEqual(store.checkpoint?.position, [12, -100])
+  assert.deepEqual(store.checkpoint?.foes, checkpoint.foes)
+  assert.ok(store.save({ ...store.checkpoint!, position: [12, -130], inscriptions: ['grove', 'bearings'] }))
+  const after = new JourneyStore(storage).checkpoint!
+  assert.deepEqual(after.position, [12, -130])
+  assert.deepEqual(after.inscriptions, ['grove', 'bearings'])
 })

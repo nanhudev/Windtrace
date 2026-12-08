@@ -5,20 +5,21 @@ import { Meadow } from './meadow'
 import {
   daylight,
   sunDirection,
-  sunOffset,
 } from '../render/daylight'
 import { Air } from './air'
 import { moveClouds } from './clouds'
 import { landscapeShadowLayer, WorldVisibility } from './visibility'
+import { FollowingSunShadow } from './sun-shadow'
 import { Physics } from '../core/physics'
 export class World {
   scenery: Sculpt
   grass: Meadow
   air: Air
-  sun = new T.DirectionalLight(0xffe4bd, 3.46)
+  sun = new T.DirectionalLight(0xffe6c2, 3.43)
   private env: T.WebGLRenderTarget
   private readonly visible = new WorldVisibility()
-  private shadowQuality = 1
+  private readonly occluders = new WorldVisibility()
+  private readonly shadows = new FollowingSunShadow(this.sun, sunDirection)
   constructor(
     public scene: T.Scene,
     renderer: T.WebGLRenderer,
@@ -47,8 +48,8 @@ export class World {
         data.set(
           [
             T.MathUtils.lerp(.122, .27, sky) + glow,
-            T.MathUtils.lerp(.107, .43, sky) + glow * .85,
-            T.MathUtils.lerp(.080, .66, sky) + glow * .63,
+            T.MathUtils.lerp(.111, .45, sky) + glow * .85,
+            T.MathUtils.lerp(.086, .69, sky) + glow * .63,
             1,
           ],
           (j * w + i) * 4,
@@ -63,30 +64,8 @@ export class World {
     scene.environmentIntensity = .60
     t.dispose()
     gen.dispose()
-    // Static geometry keeps a real sun shadow for the entire route. Moving
-    // actors and fragments use the contact shadow and near-field occlusion.
-    scene.traverse((o) => {
-      o.castShadow = false
-    })
-    const sun = this.sun
-    sun.target.position.set(1, 1, -19)
-    sun.position.copy(sun.target.position).addScaledVector(sunOffset, 2.5)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(3072, 3072)
-    sun.shadow.camera.layers.enable(landscapeShadowLayer)
-    sun.shadow.camera.left = -69
-    sun.shadow.camera.right = 69
-    sun.shadow.camera.top = 47
-    sun.shadow.camera.bottom = -47
-    sun.shadow.camera.near = 0.5
-    sun.shadow.camera.far = 218
-    sun.shadow.bias = -0.00011
-    sun.shadow.normalBias = 0.021
-    sun.shadow.radius = 2.2
-    sun.shadow.autoUpdate = false
-    sun.shadow.needsUpdate = true
-    scene.add(sun, sun.target)
-    scene.add(new T.HemisphereLight(0xb9dbff, 0xa89b7c, .62))
+    scene.add(this.sun, this.sun.target)
+    scene.add(new T.HemisphereLight(0xbfdeff, 0xb09f7b, .66))
     this.scenery = new Sculpt(scene, physics)
     this.scenery.build()
     scene.add(painterlyGround(this.scenery.contacts, this.scenery.solids))
@@ -100,24 +79,24 @@ export class World {
         if (mat.isMeshStandardMaterial || mat.isMeshLambertMaterial)
           daylight(mat, style)
     })
+    scene.traverse(o => {
+      if (o instanceof T.Mesh && o.castShadow && o.layers.isEnabled(landscapeShadowLayer))
+        this.occluders.add(o, 16)
+    })
+    // The moving cloth uses its current geometry whenever the light plate refreshes.
+    scene.getObjectByName('Windbanners')?.layers.enable(landscapeShadowLayer)
     for(const name of ['PaintedGround','AncientCanopies']) {
       const mesh=scene.getObjectByName(name)
-      if(mesh instanceof T.Mesh)this.visible.add(mesh,name==='PaintedGround'?19:12)
+      if(mesh instanceof T.Mesh)this.visible.add(mesh,name==='PaintedGround'?19:12, this.occluders)
     }
   }
   setShadowQuality(quality: number) {
-    if (quality === this.shadowQuality) return
-    this.shadowQuality = quality
-    const shadow = this.sun.shadow
-    const size = [1536, 3072, 4096][quality]
-    shadow.map?.dispose()
-    shadow.map = null
-    shadow.mapSize.set(size, size)
-    shadow.needsUpdate = true
+    this.shadows.setQuality(quality)
   }
 
   update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false, gust = 0) {
     this.visible.update(cam)
+    if (this.shadows.update(p, cam)) this.occluders.select(this.sun.shadow.getFrustum())
     moveClouds(t)
     this.grass.update(t + gust * 0.28, p, speed, cam, windStep)
     this.scenery.update(t + gust * 0.36)

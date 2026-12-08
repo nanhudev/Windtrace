@@ -4,9 +4,9 @@ const around = 220
 const cross = 14
 const turn = Math.PI * 2
 const ranges = [
-  { center: 132, width: 65, rise: 29, crest: '#76968f', valley: '#576f69' },
-  { center: 177, width: 72, rise: 50, crest: '#6e90a5', valley: '#57788b' },
-  { center: 232, width: 81, rise: 69, crest: '#819cb4', valley: '#658198' },
+  { center: 227, width: 77, rise: 36, crest: '#76968f', valley: '#576f69' },
+  { center: 305, width: 97, rise: 57, crest: '#6e90a5', valley: '#57788b' },
+  { center: 386, width: 108, rise: 76, crest: '#819cb4', valley: '#658198' },
 ]
 
 function ridgeNoise(angle: number, frequency: number, seed: number) {
@@ -37,7 +37,11 @@ export function distantRidges() {
         const furrow = ridgeNoise(u + .052 * slope + .02 * mass, 31, layer + 1)
         const fold = ridgeNoise(u - .034 * slope, 17, layer + 9)
         const spur = T.MathUtils.smoothstep(ridgeNoise(u + .011 * slope, 21, layer + 17), .35, .83)
-        const y = -12 + profile * (range.rise * (.25 + 1.28 * mass + .24 * spur) +
+        // A low saddle due north gives the cleft tower a sky backdrop from the
+        // return pass, then opens into three distinct ranges beyond the altar.
+        const bearing=u*turn
+        const northSaddle=T.MathUtils.smoothstep(Math.cos(bearing-Math.PI+.08*layer),.82,.995)
+        const y = -12 + profile * (range.rise * (1-.64*northSaddle) * (.25 + 1.28 * mass + .24 * spur) +
           6 * fold - 5.2 * (1 - furrow) ** 2)
         const rad = range.center + (slope - .54) * range.width +
           (fold - .5) * 13 + (furrow - .5) * 5

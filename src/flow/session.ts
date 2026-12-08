@@ -102,7 +102,7 @@ export class Session {
   }
 
   continueExploring() {
-    if (this.game.mode !== 'won' || this.game.practice || !this.game.completed || this.game.remaining <= 0) return false
+    if (this.game.mode !== 'won' || this.game.practice || !this.game.completed) return false
     this.ownsJourney = true
     this.saveClock = 0
     return this.game.flow.go('play')

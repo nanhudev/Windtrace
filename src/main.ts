@@ -18,6 +18,7 @@ import { HorizonSilhouettes } from './world/visibility'
 import { Fauna } from './world/fauna'
 import { Interface } from './ui/interface'
 import { boundaryWind, height } from './world/terrain'
+import { chapterVistaDistance, spawnSite } from './world/chapter'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 import type { MapMount } from './maps/mount'
@@ -46,6 +47,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   const gameplay = new T.Group(), camera = new ChaseCamera(), input = new Input(canvas)
   scene.add(gameplay)
   const map = mount?.map
+  if (!map) camera.camera.far = chapterVistaDistance
   const physics = mount ? new Physics({
     world: mount.physics, height: (x, z) => mount.map.height(x, z),
     spawn: mount.map.getSpawn().at, size: mount.map.size ?? 256, movement: input => mount.map.movement?.(input) ?? ordinaryMotion,
@@ -61,7 +63,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     enemyVisibility = new EnemyVisibility(),
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
-    titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
+    titleCam = new T.PerspectiveCamera(48, 1, 0.09, map ? 320 : chapterVistaDistance)
   if (fauna) game.onClash = (at) => fauna.startle(at)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
@@ -83,8 +85,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     acc = 0,
     previousMode = game.mode
   const position = new T.Vector3(),
-    heroTitle = map ? physics.pos.clone() : new T.Vector3(0, height(0, 5) + 0.02, 5),
-    openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
+    heroTitle = map ? physics.pos.clone() : new T.Vector3(spawnSite.x, height(spawnSite.x, spawnSite.z) + .02, spawnSite.z),
+    openingSpawn = new T.Vector3(spawnSite.x, height(spawnSite.x, spawnSite.z) + .04, spawnSite.z)
   let titleSpace = 0
   const titleView = (t: number, dt = 0) => {
     const state = game.flow.state
@@ -318,6 +320,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     }
     previousMode = game.mode
     const sceneTime = qa?.review(active, position, sceneryTime) ?? sceneryTime
+    world?.scenery.setWaymarksAwake(game.completed && !game.practice && game.mode !== 'title' && game.mode !== 'opening')
     world?.update(
       sceneTime,
       position,

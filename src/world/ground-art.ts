@@ -2,11 +2,12 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { TUNE } from '../core/config'
 import { vistaGrid, height, roadCenter, type GroundContact } from './terrain'
-import { meadowColors, meadowFinish, meadowWarmth } from './materials'
+import { altarClearing, grassWaveShader, grassWindTime, meadowColors, meadowFinish, meadowWarmth, roadEnds, roadHalfWidth } from './materials'
 import { distantRidges } from './ridges'
+import { meadowWind } from './clouds'
 
 function contactMap(contacts: readonly GroundContact[]) {
-  const size = 256, extent = TUNE.map.extent
+  const size = 512, extent = TUNE.map.extent
   const data = new Uint8Array(size * size)
   const meter = (extent * 2) / size
   for (const contact of contacts) {
@@ -37,11 +38,12 @@ const landscapeColor = `
   vec3 tint = landscapeTint;
   if (terrainShape.z < .5) {
     float z = fieldPos.z;
-    float shoulder = .18 * sin(z * .46) + .12 * sin(z * .84 + .8);
+    float shoulder = .083 * sin(z * .38) + .05 * sin(z * .64 + .8);
     float across = abs(terrainShape.x) + shoulder;
-    float feather = .23 + min(.85, fwidth(across));
-    road = (1. - smoothstep(1.26 - feather, 1.26 + feather, across))
-      * (1. - smoothstep(67., 77., abs(z)));
+    float feather = .18 + min(.58, fwidth(across));
+    road = (1. - smoothstep(1. - feather, 1. + feather, across))
+      * smoothstep(${roadEnds.north.toFixed(1)}, ${(roadEnds.north + roadEnds.fade).toFixed(1)}, z)
+      * (1. - smoothstep(${(roadEnds.south - roadEnds.fade).toFixed(1)}, ${roadEnds.south.toFixed(1)}, z));
     float clay = .48 + .36 * sin(z * .14 + fieldPos.x * .09) + .06 * clamp(across, 0., 2.);
     vec3 earth = mix(${linear('#b89570')}, ${linear('#cfae86')}, clay);
     rock = 1. - smoothstep(.61, .87, up + .055 * terrainShape.y);
@@ -95,16 +97,17 @@ function hillside() {
   const shape = new Float32Array(p.length)
   const colors = new Float32Array(p.length)
   const hollow = new T.Color(meadowColors.hollow), crest = new T.Color(meadowColors.sunlit)
-  const color = new T.Color()
+  const color = new T.Color(), wornTurf = new T.Color('#aa9d78')
   for (let i = 0; i < p.length; i += 3) {
     const x = p[i], y = p[i + 1], z = p[i + 2], d = 2.8
     const curvature = T.MathUtils.clamp(
       (y * 4 - height(x-d,z) - height(x+d,z) - height(x,z-d) - height(x,z+d)) * .82, -1, 1)
     const aspect = normals.getX(i / 3) * -.12 + normals.getZ(i / 3) * .07
     const light = T.MathUtils.clamp(meadowWarmth(x,y,z) + .13 * curvature + aspect, 0, 1)
-    shape[i] = x - roadCenter(z)
+    shape[i] = (x - roadCenter(z)) / roadHalfWidth(z)
     shape[i + 1] = curvature
-    color.copy(hollow).lerp(crest, light).multiplyScalar(.98 + .09 * curvature).toArray(colors, i)
+    color.copy(hollow).lerp(crest, light).lerp(wornTurf, .55 * altarClearing(x,z))
+      .multiplyScalar(.98 + .09 * curvature).toArray(colors, i)
   }
   geometry.setAttribute('terrainRelief', new T.BufferAttribute(shape, 3))
   geometry.setAttribute('landscapeColor', new T.BufferAttribute(colors, 3))
@@ -141,20 +144,32 @@ export function painterlyGround(
   material.addEventListener('dispose', () => stamps.dispose())
   material.onBeforeCompile = shader => {
     shader.uniforms.groundContacts = { value: stamps }
+    shader.uniforms.windTime = grassWindTime
+    shader.uniforms.windAxis = { value: meadowWind }
     shader.uniforms.groundExtent = { value: TUNE.map.extent }
-    shader.vertexShader = `attribute vec3 terrainRelief, landscapeColor;
+    shader.vertexShader = `${grassWaveShader}
+      attribute vec3 terrainRelief, landscapeColor;
       varying vec3 terrainShape, landscapeTint;\n` + shader.vertexShader
     shader.vertexShader = shader.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        terrainShape=terrainRelief; landscapeTint=landscapeColor;`)
+        terrainShape=terrainRelief; landscapeTint=landscapeColor;
+        if (terrainRelief.z < .5) {
+          float phase, weave;
+          float crest=meadowCrest(position.xz, phase, weave);
+          float distanceFade = 1. - smoothstep(145.,250.,distance(cameraPosition,position));
+          landscapeTint *= mix(vec3(1.),vec3(1.17,1.075,.96),crest*distanceFade);
+        }`)
       .replace('#include <project_vertex>', `#include <project_vertex>
-        if (terrainShape.z > 3.5) gl_Position.z=gl_Position.w*.99999;`)
+        if (terrainShape.z > 3.5) {
+          gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.);
+          gl_Position.z = gl_Position.w * .99999;
+        }`)
     shader.fragmentShader = `varying vec3 terrainShape, landscapeTint;
       uniform sampler2D groundContacts;
       uniform float groundExtent;\n` + shader.fragmentShader
       .replace('void main() {', skyColor + `void main() {
         if (terrainShape.z > 3.5) {
-          gl_FragColor=vec4(skyColor(normalize(fieldPos-cameraPosition),sunAxis),1.);
+          gl_FragColor=vec4(skyColor(normalize(fieldPos),sunAxis),1.);
           return;
         }`)
       .replace('#include <map_fragment>', landscapeColor)

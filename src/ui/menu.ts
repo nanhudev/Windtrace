@@ -166,9 +166,9 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   if (state.mode !== 'won' && state.mode !== 'lost') return ''
   const won = state.mode === 'won'
   const heading = g.practice ? won ? '试炼已成' : '再候刃光' : won ? '风又认得这条路' : '止步于风中'
-  const caption = g.practice ? '风息古道仍在前方。' : won ? '残塔的风幡落下，一条旧路重新显现。' : '古道还记得你的脚步。'
-  const canStay = won && !g.practice && g.remaining > 0
-  const rating = won ? g.practice ? '合格' : canStay ? '通关' : '全清' : '止步'
+  const caption = g.practice ? '风息古道仍在前方。' : won ? '断塔以北，三枚风标转向了远方。' : '古道还记得你的脚步。'
+  const canStay = won && !g.practice && g.completed
+  const rating = won ? g.practice ? '合格' : g.remaining > 0 ? '通关' : '全清' : '止步'
   const highlight = g.practice && g.trialBest >= 2 ? `一口气接住 ${g.trialBest} 次亮刃。`
     : g.counters > 0 ? '接刃之后仍有余势，反击已连上来招。'
     : g.parries > 0 ? '有一瞬等到了刃光转白。'
@@ -186,7 +186,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     </dl>
     <p class="round-highlight"><span>本局一笔</span>${highlight}</p>
     <div class="menu-actions">
-      ${canStay ? action('continue-field', '继续留图清剿') + ghost('retry', '再启新旅') : action('retry', g.practice ? '再练一次' : won ? '再启新旅' : '再走一次')}
+      ${canStay ? action('continue-field', '留步望北') + ghost('retry', '再启新旅') : action('retry', g.practice ? '再练一次' : won ? '再启新旅' : '再走一次')}
       ${ghost('title', '回到标题')}
     </div>
   `, 'result-box' + (won ? ' won' : ' lost'))

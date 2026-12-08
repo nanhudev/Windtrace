@@ -109,6 +109,7 @@ export async function verifyDuel(page, url) {
   await page.evaluate(() => {
     const { g, step } = window.travelerReview
     g.start(571)
+    g.physics.reset(0, 5)
     step(240)
     // Controlled line of sight and distance for the two input devices.
     g.spawn('roamer', 0, 1)
@@ -149,6 +150,7 @@ export async function verifyDuel(page, url) {
     const press = (code) => { key(code, 'keydown'); key(code, 'keyup') }
     const start = () => {
       g.start(571)
+      g.physics.reset(0, 5)
       for (const enemy of g.enemies) enemy.rig.dispose()
       g.enemies.length = 0
       g.hero.carry.draw('manual')

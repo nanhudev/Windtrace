@@ -126,7 +126,7 @@ export const TUNE = {
     sleepRetention: 4.2,
     lifetime: 6.5,
   },
-  map: { extent: 90, segments: 100 },
+  map: { extent: 144, segments: 128 },
   health: 100,
 } as const
 export function clamp(v: number, lo: number, hi: number) {

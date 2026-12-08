@@ -21,6 +21,7 @@ export async function mechanics(g: Run) {
   }
   const begin = () => {
     g.start(12013)
+    g.physics.reset(0, 5)
     g.input.clear()
     g.input.firstPerson = false
     clean()
@@ -417,7 +418,7 @@ export async function mechanics(g: Run) {
     Math.abs(aimChanges[0] - TUNE.combat.assistTurn * TUNE.step) < 0.0001 && Math.abs(aimChanges[1]) < 0.0001,
     { aimChanges },
   )
-  const cameraStart = new Vector3(-11, height(-11, -12) + 1.2, -8),
+  const cameraStart = new Vector3(-11, height(-11, 47) + 1.2, 51.5),
     dir = new Vector3(0, 0, -1)
   const distance = g.physics.cameraDistance(cameraStart, dir, 8)
   record('镜头球体在古树树干前收回', distance > 1.4 && distance < 4.5, {

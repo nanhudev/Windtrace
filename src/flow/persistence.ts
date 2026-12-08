@@ -1,5 +1,7 @@
 import { TUNE, deltaAngle } from '../core/config'
-import { bossId, camps, closestCamp, fixedPosts, totalFoes } from '../game/field'
+import { campSites, spawnSite } from '../world/chapter'
+import { chapterArea, inscriptions } from '../game/chapter-story'
+import { bossId, fixedPosts, totalFoes } from '../game/field'
 import { availableStorage, parse, read, record, write, type BrowserStorage } from './storage'
 
 
@@ -22,6 +24,7 @@ export type JourneySave = {
   tutorialReleased: boolean
   defeated: number[]
 
+  inscriptions?: string[]
   foes: number[]
   completed: boolean
 }
@@ -29,7 +32,7 @@ export type JourneySave = {
 export function summarizeJourney(save: JourneySave | null) {
   if (!save) return null
   return { kills: save.defeated.length, total: totalFoes,
-    region: camps[closestCamp(...save.position)].name, completed: save.completed }
+    region: chapterArea(...save.position).name, completed: save.completed }
 }
 
 export type JourneyResult = {
@@ -50,13 +53,28 @@ function whole(value: unknown, high = Number.MAX_SAFE_INTEGER): value is number 
   return numberIn(value, 0, high) && Number.isInteger(value)
 }
 
-export function decodeJourney(value: unknown, legacy = false): JourneySave | null {
+// Positions in version 1 belonged to a different landscape. Keep the player at
+// the equivalent landmark, on its clear approach, with foes and stats intact.
+const oldSites = [[0, 5], [0, -13], [-15, -14], [16, -12], [4.5, -27], [-27, -26], [26, -42]]
+function relocate(x: number, z: number): [number, number] {
+  let nearest = 0
+  for (let i = 1; i < oldSites.length; i++) {
+    const [cx, cz] = oldSites[i], [nx, nz] = oldSites[nearest]
+    if ((x-cx)**2 + (z-cz)**2 < (x-nx)**2 + (z-nz)**2) nearest = i
+  }
+  if (nearest === 0) return [spawnSite.x, spawnSite.z]
+  const site = campSites[nearest-1]
+  return [site.x, site.z + 8]
+}
+
+export function decodeJourney(value: unknown, legacy = false, oldLayout = false): JourneySave | null {
   const s = record(value)
   const { seed, position, yaw, facing, pitch, firstPerson, hp, elapsed, parries, counters, tutorialReleased, foes } = s
+  const limit = oldLayout ? 89 : TUNE.map.extent - 1
   if (
     !whole(seed, 0xffffffff) ||
     !Array.isArray(position) || position.length !== 2 ||
-    !numberIn(position[0], -89, 89) || !numberIn(position[1], -89, 89) ||
+    !numberIn(position[0], -limit, limit) || !numberIn(position[1], -limit, limit) ||
     !numberIn(yaw, -Math.PI, Math.PI) || !numberIn(pitch, -1.22, 1.22) ||
     (!legacy && !numberIn(facing, -Math.PI, Math.PI)) ||
     typeof firstPerson !== 'boolean' || !whole(hp, TUNE.health) || hp === 0 ||
@@ -81,7 +99,8 @@ export function decodeJourney(value: unknown, legacy = false): JourneySave | nul
       (!legacy && (typeof s.completed !== 'boolean' || s.completed !== completed))) return null
 
   return {
-    seed, position: [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
+    seed, position: oldLayout ? relocate(position[0], position[1]) : [position[0], position[1]], yaw, pitch, firstPerson, hp, elapsed,
+    ...(Array.isArray(s.inscriptions) ? { inscriptions: inscriptions.filter(mark => (s.inscriptions as unknown[]).includes(mark.id)).map(mark => mark.id) } : {}),
     facing: numberIn(facing, -Math.PI, Math.PI) ? facing : deltaAngle(0, yaw + Math.PI),
     parries, counters,
     tutorialReleased: tutorialReleased === true, defeated: killed, foes: [...currentFoes], completed,
@@ -127,8 +146,9 @@ export class JourneyStore {
     this.raw = current.raw
     this.legacy = current.legacy
     const data = parse(current.raw)
-    this.checkpoint = data.version === 1 ? decodeJourney(data.checkpoint, current.legacy) : null
-    this.result = data.version === 1 ? decodeResult(data.result) : null
+    const supported = data.version === 1 || data.version === 2
+    this.checkpoint = supported ? decodeJourney(data.checkpoint, current.legacy, data.version === 1) : null
+    this.result = supported ? decodeResult(data.result) : null
     if (this.storage) this.status = 'saved'
   }
 
@@ -184,7 +204,7 @@ export class JourneyStore {
         return false
       }
     }
-    const encoded = JSON.stringify({ version: 1, checkpoint, result })
+    const encoded = JSON.stringify({ version: 2, checkpoint, result })
     const written = write(this.storage, saveKey, encoded)
     this.checkpoint = checkpoint
     this.result = result

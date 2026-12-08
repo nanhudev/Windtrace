@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { TUNE } from '../core/config'
 import type { Physics } from '../core/physics'
 import { height } from '../world/terrain'
 
@@ -6,7 +7,8 @@ import { height } from '../world/terrain'
 export function walkingRoute(physics: Physics, from: Vector3, to: Vector3) {
   const tile = 1.5
   const ix = (x: number) => Math.round(x / tile)
-  const key = (x: number, z: number) => (x + 80) * 161 + z + 80
+  const limit = Math.floor((TUNE.map.extent - 1) / tile)
+  const key = (x: number, z: number) => (x + limit) * (2 * limit + 1) + z + limit
   const tx = ix(to.x),
     tz = ix(to.z),
     sx = ix(from.x),
@@ -48,8 +50,8 @@ export function walkingRoute(physics: Physics, from: Vector3, to: Vector3) {
         const x = cur.x + dx,
           z = cur.z + dz
         if (
-          Math.abs(x) > 57 ||
-          Math.abs(z) > 57 ||
+          Math.abs(x) > limit ||
+          Math.abs(z) > limit ||
           !clear(x, z) ||
           (dx && dz && (!clear(cur.x + dx, cur.z) || !clear(cur.x, cur.z + dz)))
         )

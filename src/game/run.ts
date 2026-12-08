@@ -6,6 +6,8 @@ import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
+import { spawnSite } from '../world/chapter'
+import { chapterArea } from './chapter-story'
 import { track } from '../world/terrain'
 import type { WorldMapModule } from '../maps/types'
 import { Sword, swordContact } from './combat'
@@ -87,6 +89,7 @@ export class Run {
   private aerialLeftGround = false
   private aerialAge = 0
   defeated = new Set<number>()
+  readonly inscriptions = new Set<string>()
   completed = false
   private safePosition = new Vector3()
   private safeClock = 0
@@ -121,7 +124,7 @@ export class Run {
       : this.dodgeSlow > 0 ? duelRules.perfectDodgeRate : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
-    return this.map?.name ?? (this.practice ? '防反试炼' : camps[this.region].name)
+    return this.map?.name ?? (this.practice ? '防反试炼' : chapterArea(this.physics.pos.x, this.physics.pos.z, this.region).name)
   }
   get cameraTarget() {
     if (this.lock.target) return this.lock.target.pos
@@ -273,6 +276,8 @@ export class Run {
     this.seed = saved?.seed ?? seed
     this.resetField()
     this.defeated.clear()
+    this.inscriptions.clear()
+    for (const id of saved?.inscriptions ?? []) this.inscriptions.add(id)
     this.completed = saved?.completed ?? false
     this.defense.reset()
     this.dodgeSlow = this.finisherFocus = 0
@@ -320,13 +325,13 @@ export class Run {
     this.deathTime = 0
     const spawn = this.map?.getSpawn()
     if (spawn) this.physics.reset(spawn.at[0], spawn.at[2], spawn.at[1])
-    else this.physics.reset(0, 5)
+    else this.physics.reset(spawnSite.x, spawnSite.z)
     if (saved) {
       const [x, z] = saved.position
       for (let i = 0; i <= 24; i++) {
         const radius = 0.24 * Math.sqrt(i)
-        const px = clamp(x + Math.cos(i * 2.39996) * radius, -88.7, 88.7)
-        const pz = clamp(z + Math.sin(i * 2.39996) * radius, -88.7, 88.7)
+        const px = clamp(x + Math.cos(i * 2.39996) * radius, -TUNE.map.extent + 1, TUNE.map.extent - 1)
+        const pz = clamp(z + Math.sin(i * 2.39996) * radius, -TUNE.map.extent + 1, TUNE.map.extent - 1)
         if (!this.physics.freeSpawn(px, pz)) continue
         this.physics.reset(px, pz)
         break
@@ -378,7 +383,7 @@ export class Run {
   }
   private rememberSafePosition() {
     const { pos, grounded } = this.physics
-    if (!grounded || Math.abs(pos.x) > 88.7 || Math.abs(pos.z) > 88.7 ||
+    if (!grounded || Math.abs(pos.x) > TUNE.map.extent - 1 || Math.abs(pos.z) > TUNE.map.extent - 1 ||
         Math.abs(pos.y - this.physics.height(pos.x, pos.z)) > 0.16 ||
         !this.physics.freeSpawn(pos.x, pos.z) ||
         this.enemies.some((enemy) => enemy.hp > 0 && enemy.pos.distanceToSquared(pos) < (enemy.spec.r + 0.7) ** 2)) return
@@ -407,6 +412,7 @@ export class Run {
 
       foes,
       completed: this.completed,
+      inscriptions: [...this.inscriptions],
     }
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
@@ -464,7 +470,7 @@ export class Run {
     for (const e of this.enemies) {
       if (e.camp < 0 || e.state === 'dead') continue
       const c = camps[e.camp]
-      if (this.duelArena && e.camp !== bossCamp || Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 28) {
+      if (this.duelArena && e.camp !== bossCamp || Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > c.sight + 15) {
         if (e.alert) e.retreat()
         continue
       }

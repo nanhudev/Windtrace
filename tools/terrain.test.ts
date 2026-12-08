@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
+import { Vector3 } from 'three'
 import { TUNE } from '../src/core/config'
 import { initPhysics, Physics } from '../src/core/physics'
-import { boundaryWind, groundGrid, vistaGrid } from '../src/world/terrain'
+import { archSites, campSites, overlookSite, spawnSite, towerSite } from '../src/world/chapter'
+import { boundaryWind, groundGrid, groundSurface, roadCenter, vistaGrid } from '../src/world/terrain'
 
 before(initPhysics)
 
@@ -33,13 +35,54 @@ test('every playable terrain edge shares a face with the outer landscape', () =>
 test('an outward sprint meets a gradual return wind before the terrain collider ends', () => {
   const physics = new Physics()
   try {
-    assert.equal(boundaryWind(58, 0), 0)
-    assert.ok(boundaryWind(79, 0) > 0 && boundaryWind(79, 0) < 1)
+    assert.equal(boundaryWind(126, 0), 0)
+    assert.ok(boundaryWind(135, 0) > 0 && boundaryWind(135, 0) < 1)
     assert.equal(boundaryWind(TUNE.map.extent, 0), 1)
-    physics.reset(70, 0)
+    physics.reset(125, 0)
     for (let i = 0; i < 600; i++) physics.tick(1 / 120, 1, 0, false, 9.4, 0, 12)
-    assert.ok(physics.pos.x > 75 && physics.pos.x < TUNE.map.extent - 1)
+    assert.ok(physics.pos.x > 132 && physics.pos.x < TUNE.map.extent - 1)
     assert.ok(physics.grounded)
+  } finally {
+    physics.world.free()
+  }
+})
+
+test('the grade through all three archways is runnable and the tower clears the terrain skyline', () => {
+  for (const p of [spawnSite, ...archSites, campSites[5], overlookSite]) {
+    assert.equal(roadCenter(p.z), p.x)
+    assert.equal(boundaryWind(p.x, p.z), 0)
+  }
+  const towerTop = groundSurface(towerSite.x, towerSite.z) + towerSite.crown
+  for (const site of [spawnSite, ...campSites]) {
+    const eye = groundSurface(site.x, site.z) + 1.65
+    for (let i = 1; i < 100; i++) {
+      const t = i / 100
+      const x = site.x + (towerSite.x - site.x) * t
+      const z = site.z + (towerSite.z - site.z) * t
+      assert.ok(eye + (towerTop - eye) * t > groundSurface(x, z))
+    }
+  }
+  const step = .5
+  for (let z: number = spawnSite.z; z > overlookSite.z; z -= step) {
+    const px = roadCenter(z), nx = roadCenter(z - step)
+    const rise = Math.abs(groundSurface(px, z) - groundSurface(nx, z - step))
+    assert.ok(rise < .45 * Math.hypot(step, nx - px), `steep road at ${z}`)
+  }
+})
+
+test('plant roots match the collision surface across the pass, wings and cliff', () => {
+  const physics = new Physics()
+  const point = new Vector3(), normal = new Vector3()
+  try {
+    for (const site of [spawnSite, ...campSites, overlookSite, { x: 124, z: 93 }]) {
+      for (const offset of [-.91, .31, 1.73]) {
+        const x = site.x + offset, z = site.z + offset * .5
+        const floor = groundSurface(x, z)
+        point.set(x, floor, z)
+        assert.ok(physics.footGround(point, normal, floor))
+        assert.ok(Math.abs(point.y - .008 - floor) < .002)
+      }
+    }
   } finally {
     physics.world.free()
   }

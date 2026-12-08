@@ -5,7 +5,8 @@ import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
 import { meadowFinish } from './materials'
 import { landscapeShadowLayer } from './visibility'
-import { height, roadCenter, towerSite, track, type GroundContact } from './terrain'
+import { height, roadCenter, track, type GroundContact } from './terrain'
+import { archSites, campSites, memorySite, overlookSite, spawnSite, towerSite } from './chapter'
 type P = [number, number, number]
 const flagColumns=6, flagRows=19
 type Batch = { p: number[]; col: number[] }
@@ -40,7 +41,17 @@ export class Sculpt {
   readonly solids: { kind: string; geometry: T.BufferGeometry }[] = []
   private textile?: T.MeshStandardMaterial
   cloth: { m: T.Mesh; phase: number }[] = []
-  private clothMesh?: T.Mesh
+  private waymarks?: T.InstancedMesh
+  private waymarkTarget = 0
+  private waymarkLift = 0
+  private waymarkTime = NaN
+  private readonly vanePose = new T.Object3D()
+  private readonly vaneTone = new T.Color()
+  private readonly windBearings = [
+    { x: -4.2, z: 1.4, yaw: .91, color: '#bc7650' },
+    { x: 0, z: -2.7, yaw: -.12, color: '#d6bc7e' },
+    { x: 4.2, z: 1.0, yaw: -.76, color: '#a4c6c5' },
+  ]
   private crowns: { position: P; radii: P; tint: T.Color; angle: number }[] = []
   private readonly breeze = { value: 0 }
   readonly contacts: GroundContact[] = []
@@ -210,7 +221,7 @@ export class Sculpt {
       )
     }
     const radius = Math.max(...all.flat().map(([px, , pz]) => Math.hypot(px - x, pz - z)))
-    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + radius
+    const outsideSpawn = Math.hypot(x - spawnSite.x, z - spawnSite.z) >= 2.5 + radius
     for (let j = 0; j < layers.length - 1; j++)
       for (let i = 0; i < n; i++) {
         const shade = [0.82, 0.92, 0.89, 0.98][j] + 0.05 * this.rand()
@@ -240,7 +251,7 @@ export class Sculpt {
       base.push([px, level - .15, pz])
     }
     const surface: P = [x + .073, y + .095, z - .061]
-    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + Math.hypot(width, length) * .54
+    const outsideSpawn = Math.hypot(x - spawnSite.x, z - spawnSite.z) >= 2.5 + Math.hypot(width, length) * .54
     for (let i = 0; i < sides; i++) {
       const n = (i + 1) % sides
       const shade = .96 + this.rand() * .05
@@ -416,7 +427,7 @@ export class Sculpt {
     depth: number,
     partial = false,
   ) {
-    const outer = r + 0.69,
+    const outer = r + .37 + r * .12,
       stones = ['#a9ab93', '#b6b59c', '#a0a48d', '#bcb8a1', '#aaa991'],
       pick = () => stones[(this.rand() * stones.length) | 0]
     for (const side of [-1, 1]) {
@@ -625,303 +636,298 @@ export class Sculpt {
         radii:[thin,.07+random()*.08,.034],angle:random()*Math.PI,tint:new T.Color(i%3?'#667a43':'#87924b')})
     }
   }
-  build() {
-    const rr = this.rand
-    this.tree(-11, -12, 1.62, true)
-    this.tree(17, -22, 1.3, true)
-    this.tree(27, 13, 1.18)
-    this.tree(-28, 13, 1.08)
-    this.tree(-29, -27, 1.31)
-    this.tree(34, -38, 1.5)
-    for (let i = 0; i < 39; i++) {
-      const a = i * 2.399 + rr() * 0.27,
-        d = 39 + rr() * 42
-      this.tree(Math.cos(a) * d, Math.sin(a) * d, 0.57 + rr() * 0.64)
+  private stele(x: number, z: number, s: number, yaw: number, broken = false) {
+    const y = height(x, z)
+    this.block(x,y-.19*s,z,1.62*s,.46*s,1.18*s,yaw,'#9b9c86')
+    // A split, oblique crown and a broad uninscribed face distinguish a boundary
+    // stone from the coursed pillars of the aqueduct.
+    const w = .55*s, d = .38*s, h = (broken ? 1.6 : 2.65)*s
+    const face = (dx: number, dy: number, dz: number): P => [
+      x+dx*Math.cos(yaw)+dz*Math.sin(yaw), y+dy, z-dx*Math.sin(yaw)+dz*Math.cos(yaw),
+    ]
+    const profile = [[-w, .2*s], [w,.2*s], [w*.76,h*.87], [w*.19,h], [-w*.79,h*.91]]
+    const front = profile.map(([px,py]) => face(px,py,d))
+    const back = profile.map(([px,py]) => face(px*.91,py-.06*s,-d))
+    for (let i=1;i<profile.length-1;i++){
+      this.tri('stone',front[0],front[i],front[i+1],'#a7aa93')
+      this.tri('stone',back[0],back[i+1],back[i],'#959e89')
     }
-    const z = -27,
-      base = height(9, z) - 0.08
-    for (const [j, cx] of [-2.8, 4.62, 12.04, 19.46].entries())
-      this.arch(cx, z, base, 3.35, 3.17, 1.46, j === 3)
-    this.rand = rng(7453)
-    for (const x of [-6.5,.9,8.35,15.75,23.2]) {
-      this.contacts.push({ x, z, radius: 2.7, strength: .84 })
-      const bed=Math.min(height(x-.75,z-.7),height(x+.75,z+.7),height(x,z))-.64
-      this.block(x,bed,z,1.61,Math.max(.31,base-bed+.15),1.86,.02,'#91917b',.1)
+    for (let i=0;i<profile.length;i++){
+      const j=(i+1)%profile.length
+      this.quad('stone',front[i],back[i],back[j],front[j],'#a6a28c')
     }
-    this.vines(-5.95,base+2.25,z+1.02,1.61)
-    this.vines(15.95,base+2.7,z+1.02,2.2)
-    this.rand = rr
-    for (let j = 0; j < 13; j++) {
-      const x = -6.6 + j * 1.86
-      if (j === 2 || j === 12) continue
-      this.block(
-        x,
-        base + 7.34,
-        z,
-        1.8,
-        0.54 + (j % 3) * 0.08,
-        1.73,
-        0,
-        '#a5a58c',
-        0.11,
-      )
-    }
-    this.banner(4.03, base + 6.62, z + 0.84, 1.08, 0)
-    this.banner(11.46, base + 6.56, z + 0.85, 1.28, 0)
-    for (const [x, zz, s] of [
-      [-8, -2, 1],
-      [9, -9, 0.91],
-      [-17, 2, 0.75],
-      [18, -15, 1.05],
-      [-5, -36, 0.97],
-      [25, -3, 0.73],
-    ]) {
-      let y = height(x, zz)
-      this.contacts.push({ x, z: zz, radius: s * 1.9, strength: 0.88 })
-      this.block(x, y - 0.1, zz, 1.27 * s, 0.32 * s, 1.04 * s, 0.12, '#aba78d')
-      this.block(
-        x,
-        y + 0.18 * s,
-        zz,
-        0.84 * s,
-        1.4 * s,
-        0.76 * s,
-        0.12,
-        '#9c9e88',
-      )
-      this.block(
-        x,
-        y + 1.55 * s,
-        zz,
-        0.98 * s,
-        0.2 * s,
-        0.86 * s,
-        0.12,
-        '#beb79d',
-      )
-      if (s > 0.89) {
-        this.block(
-          x,
-          y + 1.73 * s,
-          zz,
-          0.59 * s,
-          0.6 * s,
-          0.62 * s,
-          0.12,
-          '#a5a38b',
-        )
-        this.block(
-          x,
-          y + 2.3 * s,
-          zz,
-          0.65 * s,
-          0.24 * s,
-          0.66 * s,
-          0.12,
-          '#c2b99f',
-        )
+    this.physics.cameraHull([...front,...back])
+    this.physics.block(x,y+h*.47,z,w*.83,h*.47,d,yaw)
+    this.contacts.push({x,z,radius:1.9*s,strength:.80})
+    if (broken) return
+    const carve = (px:number, py:number) => face(px*s,py*s,d+.008*s)
+    this.quad('stone',carve(-.18,1.74),carve(.02,1.99),carve(.10,1.98),carve(-.09,1.73),'#7d846f')
+    this.quad('stone',carve(-.06,1.63),carve(.14,1.81),carve(.18,1.78),carve(.01,1.59),'#7d846f')
+  }
+
+  private standard(x: number, z: number, s: number, yaw = 0) {
+    const y = height(x,z), pole = 4.6*s
+    this.branch([[x,y-.18,z],[x+.03,y+.54*pole,z],[x+.15,y+pole,z-.08]],
+      [.13*s,.085*s,.052*s],'#786648')
+    this.block(x,y-.12,z,.65*s,.45*s,.67*s,.12,'#a7a58d')
+    const rightX = Math.cos(yaw), rightZ = -Math.sin(yaw)
+    this.branch([[x-.2*rightX,y+pole-.12,z-.2*rightZ],
+      [x+1.22*s*rightX,y+pole-.14,z+1.22*s*rightZ]],
+      [.064*s,.047*s],'#8f7554')
+    this.banner(x+.59*s*rightX,y+pole-.18,z+.59*s*rightZ,1.26*s,yaw)
+    this.physics.rock(x,z,.17*s,pole)
+    this.contacts.push({x,z,radius:1.22*s,strength:.64})
+  }
+
+  private plantGroves() {
+    // The far side of the return saddle is kept open. Grouping silhouettes
+    // along the western hollow and eastern terrace marks the two optional walks.
+    const trees = [
+      [-11,47,1.48], [-20,50,1.0], [20,38,.83], [-19,12,.93],
+      [-28,-13,1.57], [-52,-21,1.42], [-55,-38,1.61], [-67,-47,1.13],
+      [-47,-53,1.24], [-76,-66,1.32], [-69,-78,1.04],
+      [31,-14,.94], [59,-36,1.20], [68,-48,1.15], [40,-74,.94],
+      [-24,-91,.95], [38,-102,.97],
+    ]
+    trees.forEach(([x,z,s],i)=>this.tree(x,z,s,[0,4,6].includes(i)))
+    for(const [cx,cz,rx,rz,n] of [
+      [-64,-32,26,23,10],[-75,-80,24,16,7],[84,-54,22,28,6],
+      [-90,48,26,32,7],[74,54,32,30,6],[32,-85,17,13,3],
+    ]){
+      for(let i=0;i<n;i++){
+        const a=i*2.399+this.rand()*.48, r=.35+.65*this.rand()
+        const x=cx+Math.cos(a)*r*rx,z=cz+Math.sin(a)*r*rz
+        if(track(x,z)<14 || campSites.some(c=>Math.hypot(c.x-x,c.z-z)<11))continue
+        this.tree(x,z,.65+this.rand()*.37)
       }
-      this.physics.block(x, y + 1.1 * s, zz, 0.42 * s, 1.1 * s, 0.42 * s, 0.12)
-    }
-    for (let i = 0; i < 170; i++) {
-      const a = rr() * 6.283,
-        d = 11 + rr() * 75,
-        x = Math.cos(a) * d,
-        z = Math.sin(a) * d,
-        s = (rr() < 0.18 ? 1.65 : 0.35) + rr() * 1.05
-      if (track(x, z) < 2.15 + s * 0.6) continue
-      this.rock(
-        x,
-        z,
-        s,
-        ['#9d9c87', '#8b9481', '#b7b29b', '#889181'][i % 4],
-        s > 0.9,
-      )
-    }
-    for (let i = 0; i < 170; i++) {
-      const z = (rr() - 0.5) * 138,
-        x = roadCenter(z) + (rr() - 0.5) * 3.9
-      if (rr() < 0.56) {
-        this.slab(
-          x,
-          z,
-          0.3 + rr() * 1.13,
-          0.24 + rr() * 0.99,
-          rr() * 2.3,
-          ['#bbab8b', '#a79f87', '#978b74'][i % 3],
-        )
-      }
-    }
-    // The distant beacon has a broken circular stair, carved crown and hanging pennants.
-    const tx = towerSite.x,
-      tz = towerSite.z,
-      ty = height(tx, tz)
-    this.contacts.push({ x: tx, z: tz, radius: 5.8, strength:.96 })
-    const basin=Math.min(...Array.from({length:16},(_,i)=>{
-      const a=i*Math.PI*2/16
-      return height(tx+3.6*Math.sin(a),tz+3.6*Math.cos(a))
-    }))-.85
-    this.rand = rng(9187)
-    for(let i=0;i<16;i++) {
-      const a=i*Math.PI*2/16
-      const x=tx+3.03*Math.sin(a), z=tz+3.03*Math.cos(a)
-      const local=height(x,z)
-      const footing=Math.min(basin,local-.63)
-      this.block(x,footing,z,1.41,ty-footing+.11,1.34,a,i%3===0?'#858570':'#979582',.12)
-      const tread=Math.min(ty-.03,Math.max(local-.1,ty-.42))
-      if(i%4!==3)this.block(tx+3.74*Math.sin(a),tread-.24,tz+3.74*Math.cos(a),
-        1.22,.29,.61,a,'#a5a38a',.14)
-    }
-    this.vines(tx+.74,ty+3.91,tz+.92,2.75)
-    this.rand = rr
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * Math.PI * 2
-      const xx = tx + Math.sin(a) * 2.82,
-        zz = tz + Math.cos(a) * 2.82,
-        n = 3 + (i % 4)
-      for (let j = 0; j < n; j++)
-        this.block(
-          xx + Math.sin(a) * j * 0.025,
-          ty + j * 0.92,
-          zz,
-          1.52,
-          0.905,
-          1.14,
-          a,
-          '#a6a890',
-        )
-      this.physics.block(xx, ty + n * 0.45, zz, 0.7, n * 0.45, 0.54, a)
-    }
-    for (const [dx, dz, h] of [
-      [0, 0, towerSite.crown],
-      [-1.6, 0.3, 7.2],
-      [1.3, -0.6, 8.9],
-    ]) {
-      for (let j = 0; j < 6; j++)
-        this.block(
-          tx + dx,
-          ty + (j * h) / 6,
-          tz + dz,
-          1.35 - j * 0.1,
-          h / 6 - 0.025,
-          1.45 - j * 0.1,
-          0.12,
-          '#a4a891',
-        )
-      this.banner(tx + dx + 0.55, ty + h - 0.52, tz + dz + 0.44, 0.93, 0)
-    }
-    for (const [px, pz, sc] of [
-      [7.7, -8.2, 1.0],
-      [-7.4, -14.8, 0.85],
-    ]) {
-      const ground = height(px, pz),
-        pole = 5.15 * sc
-      this.branch(
-        [
-          [px, ground - 0.1, pz],
-          [px + 0.03, ground + 2.9 * sc, pz],
-          [px + 0.19, ground + pole, pz + 0.08],
-        ],
-        [0.11 * sc, 0.083 * sc, 0.045 * sc],
-        '#725d45',
-      )
-      this.block(px, ground - 0.08, pz, 0.58, 0.48, 0.58, 0.12, '#a7a58d')
-      this.branch(
-        [
-          [px - 0.12, ground + pole - 0.24, pz + 0.06],
-          [px + 1.27 * sc, ground + pole - 0.17, pz + 0.1],
-        ],
-        [0.045, 0.035],
-        '#8c7550',
-      )
-      this.banner(
-        px + 0.65 * sc,
-        ground + pole - 0.23,
-        pz + 0.13,
-        1.22 * sc,
-        0.11,
-      )
-      this.physics.rock(px, pz, 0.14, pole)
-      for (let k = 0; k < 3; k++) {
-        const yy = ground + pole - 0.23 - k * 0.12
-        this.branch(
-          [
-            [px + 0.085, yy, pz - 0.07],
-            [px + 0.16, yy + 0.01, pz + 0.1],
-          ],
-          [0.077, 0.077],
-          '#ad9370',
-          'bark',
-          6,
-        )
-      }
-    }
-    // Fallen carved masonry and a traversable broken stair at the eastern arch.
-    for (let j = 0; j < 7; j++) {
-      const xx = 13 + j * 0.17,
-        zz = -20 - j * 0.76,
-        yy = height(13, -20) - 0.1,
-        hh = 0.26 + j * 0.27
-      this.block(xx, yy, zz, 3.35 - j * 0.13, hh, 0.9, 0.04, '#a4a08a', 0.09)
-      this.physics.block(
-        xx,
-        yy + hh * 0.5,
-        zz,
-        (3.35 - j * 0.13) * 0.47,
-        hh * 0.5,
-        0.43,
-        0.04,
-      )
-    }
-    for (let k = 0; k < 8; k++) {
-      const xx = -8.5 + Math.sin(k * 0.83) * 1.24,
-        zz = -22 + k * 0.43
-      this.block(
-        xx,
-        height(xx, zz) - 0.06,
-        zz,
-        0.65 + rr() * 0.65,
-        0.27 + rr() * 0.49,
-        0.5 + rr() * 0.53,
-        rr() * 0.9,
-        '#969881',
-      )
-    }
-    this.flush()
-    this.flushCrowns()
-    const flags = this.cloth.map(({ m }) => {
-      m.updateMatrix()
-      return m.geometry.clone().applyMatrix4(m.matrix)
-    })
-    const banners = mergeGeometries(flags)
-    for (const flag of flags) flag.dispose()
-    if (banners && this.textile) {
-      this.clothMesh = new T.Mesh(banners, this.textile)
-      this.clothMesh.name = 'Windbanners'
-      this.clothMesh.castShadow = this.clothMesh.receiveShadow = true
-      banners.computeBoundingSphere()
-      banners.boundingSphere!.radius += 1
-      this.scene.add(this.clothMesh)
     }
   }
-  update(t: number) {
-    this.breeze.value=t
-    if (!this.clothMesh) return
-    const geometry = this.clothMesh.geometry
-    const positions = geometry.attributes.position
-    let offset = 0
-    for (const { m, phase } of this.cloth) {
-      const base = m.geometry.attributes.position
-      const gust = .5 + .5 * Math.cos(m.position.x * .185 + m.position.z * .086 - t * 1.19)
-      for (let i = 0; i < base.count; i++) {
-        const f = Math.floor(i / flagColumns) / (flagRows-1)
-        const drape = f * (.12 + .46 * gust + .15 * Math.sin(t * 2.4 + phase - f * 5 + (i % flagColumns) * .39))
-        A.fromBufferAttribute(base, i).applyMatrix4(m.matrix)
-        positions.setXYZ(offset + i, A.x + drape * .83, A.y + f * gust * .075, A.z + drape * .45)
+
+  private arcades() {
+    archSites.forEach(({x,z},i)=>{
+      const radius=[5.2,5.85,4.95][i],leg=[4.0,4.6,4.15][i]
+      const depth=[1.9,2.35,1.95][i],y=height(x,z)-.07
+      this.arch(x,z,y,radius,leg,depth)
+      for (const side of [-1,1]){
+        const pier=x+side*(radius+.34)
+        this.contacts.push({x:pier,z,radius:2.45,strength:.86})
+        this.block(pier,y+leg+radius+1,z,1.25,.45+((i+side+2)%3)*.12,depth+.15,0,'#a5a48e')
       }
-      offset += base.count
+      // A surviving lateral span on the west and a broken spring on the
+      // east interrupt the roofline without closing the road through any gate.
+      if(i!==2) {
+        const side=i===0?-1:1, wingX=x+side*(radius+4.55)
+        this.arch(wingX,z,y,3.65,leg,depth*.88,true)
+      }
+      const anchoredX=x+(i===1?-1:1)*(radius+.34)
+      this.banner(anchoredX,y+leg+1.49,z+depth*.55,1.22,.035)
+      this.vines(x-(radius+.34),y+leg+.36,z+depth*.54,1.72)
+    })
+  }
+
+  private roadAndWings() {
+    // The abandoned watch station and its short enclosure sit outside the melee pad.
+    this.stele(-16,48,1.08,.28,true)
+    this.standard(8.3,44,1.08,-.13)
+    for (const [z,side,s] of [[35,-1,.87],[31,1,.7],[12,-1,1.12],[0,1,.91],[-15,-1,1.08],[-28,1,.81]]){
+      const x=roadCenter(z)+side*(5.2+(z%3)*.32)
+      this.stele(x,z,s,.09+side*.23,z===31 || z===-15)
     }
-    positions.needsUpdate = true
-    geometry.computeVertexNormals()
+    const sentry=campSites[0]
+    for (let i=0;i<4;i++){
+      const x=sentry.x+9.4+i*.26, z=sentry.z+2.5-i*1.47, y=height(x,z)
+      const h=.7+Math.max(0,1-i*.29)
+      this.block(x,y-.24,z,1.01,h,1.48,-.12,'#a5a28b')
+      this.physics.block(x,y+h*.45,z,.49,h*.51,.68,-.12)
+    }
+    this.standard(sentry.x+8.6,sentry.z-4.3,.96,.27)
+
+    const east=campSites[2]
+    for(const [dx,dz,s,yaw,broken] of [
+      [9.5,8.0,1.68,-.46,0],[13.2,2.1,1.16,-.57,1],[12.4,-5.7,1.48,-.73,0],
+      [7.3,-10.9,1.02,-.83,1],[-7.8,-11.4,1.33,.24,0],[-11.6,3.4,.68,.36,1],
+    ])this.stele(east.x+dx,east.z+dz,s,yaw,Boolean(broken))
+    for(const [x,z,s] of [[62,-19,4.2],[69,-31,5.1],[65,-43,3.3],[54,-53,4.1],
+      [-51,-72,2.1],[-72,-60,3.7],[-55,-49,2.9],[-36,-46,1.9]]){
+      this.rock(x,z,s,'#949b87',true)
+    }
+
+    this.stele(memorySite.x,memorySite.z,1.78,-.16)
+    this.stele(memorySite.x-2.45,memorySite.z+.65,.8,.48,true)
+    this.standard(memorySite.x-3.7,memorySite.z-1,.72,.27)
+    for(let i=0;i<122;i++){
+      const x=(this.rand()-.5)*241,z=(this.rand()-.5)*248
+      const s=.44+this.rand()**2*2.3
+      if((Math.abs(x)<5+s && z>-1-s && z<11+s) || track(x,z)<4+s || campSites.some(c=>Math.hypot(c.x-x,c.z-z)<9+s) ||
+        Math.hypot(x-towerSite.x,z-towerSite.z)<16 || Math.hypot(x-overlookSite.x,z-overlookSite.z)<11)continue
+      this.rock(x,z,s,['#9d9c87','#8b9481','#b1ae97'][i%3],s>1)
+    }
+    for(let i=0;i<116;i++){
+      const z=62-this.rand()*159,x=roadCenter(z)+(this.rand()-.5)*3.8
+      this.slab(x,z,.45+this.rand()*1.57,.31+this.rand()*.85,this.rand()*1.2,'#b5a48a')
+    }
+  }
+
+  private windAltar() {
+    const {x:tx,z:tz,crown}=towerSite, ty=height(tx,tz)
+    const arena=campSites[5]
+    // Inset paving follows the heightfield vertex by vertex; the arena and its
+    // broken ring are completely walkable and the draw batch gains no objects.
+    for (let i=0;i<32;i++){
+      const a=i*Math.PI/16
+      const pave=(angle:number,r:number):P=>{
+        const x=arena.x+Math.sin(angle)*r,z=arena.z+Math.cos(angle)*r
+        return [x,height(x,z)+.085,z]
+      }
+      if(i%7!==3) this.quad('stone',pave(a,8.1),pave(a,8.69),pave(a+.18,8.69),pave(a+.18,8.1),'#b6ad92')
+    }
+    for(let i=0;i<10;i++){
+      const z=arena.z+10.2+i*.99,x=roadCenter(z)
+      // Each surviving tread sits flush to its own piece of the slope.
+      const y=height(x,z)
+      this.block(x,y-.22,z,4.2+.48*Math.sin(i*.87),.27,.66,.03*Math.sin(i),'#aca58b',.09)
+    }
+
+    this.contacts.push({x:tx,z:tz,radius:7.1,strength:.88})
+    const beds=Array.from({length:16},(_,i)=>{
+      const a=i*Math.PI/8
+      return height(tx+4.75*Math.sin(a),tz+4.75*Math.cos(a))
+    })
+    const footing=Math.min(...beds,ty)-1.1
+    for (let i=0;i<16;i++){
+      const a=i*Math.PI/8,x=tx+3.76*Math.sin(a),z=tz+3.76*Math.cos(a)
+      this.block(x,footing,z,1.66,ty-footing+.22,1.63,a,'#8a8d79',.08)
+      this.physics.block(x,(ty+footing)/2,z,.78,(ty-footing)/2+.12,.69,a)
+    }
+    // Three tapering courses of broken circular masonry give the tower one
+    // broad silhouette at 190m, then resolve into individual stones close up.
+    for(let ring=0;ring<3;ring++){
+      const r=3.30-.64*ring,h=1.27+ring*.13,y=ty+.15+ring*3.73
+      const n=ring===0?14:ring===1?12:9
+      for(let course=0;course<3;course++){
+        for(let i=0;i<n;i++){
+          const a=(i+(course%2)*.5)*Math.PI*2/n
+          if ((ring>0&&Math.cos(a+.44)>.75) || (ring===2&&course>0&&Math.sin(a-.32)>.36))continue
+          const x=tx+r*Math.sin(a),z=tz+r*Math.cos(a)
+          const cy=y+course*h
+          const width=r*2*Math.tan(Math.PI/n)*.995
+          this.block(x,cy,z,width,h-.035,1.04,a,course%2?'#a3a58e':'#a9aa93',.055)
+          if(ring===0 && course===0)this.physics.block(x,ty+1.89,z,width*.48,1.89,.51,a)
+        }
+      }
+    }
+    // A cleft at the crown lets the sky divide the tower in long shot.
+    for (const [dx,dz,h,w] of [[-.75,.1,crown,1.62],[.88,-.31,crown*.83,1.26]]){
+      const base=ty+7.55
+      const courses=5,step=(ty+h-base)/courses
+      for(let i=0;i<courses;i++)
+        this.block(tx+dx+.035*i,base+step*i,tz+dz,w-i*.09,step-.035,1.54-i*.095,.11,'#a9a991',.08)
+      this.banner(tx+dx+.41,ty+h-.45,tz+dz+.63,1.37,.08)
+    }
+    this.vines(tx+2.91,ty+4.4,tz+1.52,3.05)
+    this.standard(arena.x-10.6,arena.z+1.9,1.05,-.35)
+    this.buildWaymarks()
+  }
+
+  private buildWaymarks() {
+    const shape = new T.Shape()
+    shape.moveTo(-.09,-.38)
+    shape.lineTo(.27,-.22)
+    shape.lineTo(.1,.2)
+    shape.lineTo(.055,1.38)
+    shape.lineTo(-.22,.67)
+    shape.lineTo(-.18,.12)
+    shape.closePath()
+    const vane = new T.ExtrudeGeometry(shape,{depth:.11,bevelEnabled:false})
+    vane.translate(0,0,-.055)
+    const marks = new T.InstancedMesh(vane,new T.MeshStandardMaterial({roughness:.52,metalness:.34}),3)
+    marks.name='ThreeWindBearings'
+    marks.receiveShadow=true
+    for(const mark of this.windBearings){
+      const x=overlookSite.x+mark.x,z=overlookSite.z+mark.z,y=height(x,z)
+      this.block(x,y-.19,z,1.39,.47,1.17,mark.yaw,'#aaa88d')
+      this.block(x,y+.24,z,.58,.83,.66,mark.yaw,'#858c79')
+      this.physics.block(x,y+.48,z,.47,.54,.43,mark.yaw)
+      this.contacts.push({x,z,radius:1.3,strength:.64})
+    }
+    this.waymarks=marks
+    this.poseWaymarks()
+    marks.computeBoundingSphere()
+    // The vanes can travel through their pivot arc as well as rotating in yaw.
+    marks.boundingSphere!.radius+=1.8
+    this.scene.add(marks)
+  }
+
+  setWaymarksAwake(awake:boolean) {
+    this.waymarkTarget=awake?1:0
+  }
+
+  private poseWaymarks() {
+    const marks=this.waymarks
+    if(!marks)return
+    this.windBearings.forEach((mark,i)=>{
+      const x=overlookSite.x+mark.x,z=overlookSite.z+mark.z
+      const lift=T.MathUtils.smoothstep(this.waymarkLift,0,1)
+      this.vanePose.position.set(x,height(x,z)+1.15,z)
+      this.vanePose.rotation.set(0,0,0,'YXZ')
+      this.vanePose.rotation.y=mark.yaw
+      this.vanePose.rotation.x=-1.43*lift
+      this.vanePose.updateMatrix()
+      marks.setMatrixAt(i,this.vanePose.matrix)
+      this.vaneTone.set('#757a64').lerp(new T.Color(mark.color),lift)
+      marks.setColorAt(i,this.vaneTone)
+    })
+    marks.instanceMatrix.needsUpdate=true
+    marks.instanceColor!.needsUpdate=true
+  }
+
+  build() {
+    this.plantGroves()
+    this.arcades()
+    this.roadAndWings()
+    this.windAltar()
+    this.flush()
+    this.flushCrowns()
+    // Bake flag anchors and phase once. The small travelling fold is shared
+    // by visible and shadow vertices, without CPU normal/index uploads.
+    const flags = this.cloth.map(({ m,phase }) => {
+      m.updateMatrix()
+      const g=m.geometry.applyMatrix4(m.matrix)
+      const bias=phase+m.position.x*.019+m.position.z*.071
+      g.setAttribute('flagPhase',new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(bias),1))
+      return g
+    })
+    const banners=mergeGeometries(flags)
+    for(const flag of flags)flag.dispose()
+    this.cloth.length=0
+    if(banners && this.textile){
+      const displacement=(shader:{uniforms:Record<string,T.IUniform>;vertexShader:string})=>{
+        shader.uniforms.flagClock=this.breeze
+        shader.vertexShader='attribute float flagPhase; uniform float flagClock;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>',`#include <begin_vertex>
+            float loose=uv.y;
+            float swell=.5+.5*sin(flagClock*1.26+flagPhase-loose*2.17);
+            float fold=sin(flagClock*2.51+flagPhase*.92+uv.x*2.8-loose*5.1);
+            transformed+=vec3(.28,.11,-.79)*loose*(.22+.61*swell+.17*fold);`)
+      }
+      this.textile.onBeforeCompile=displacement
+      const mesh=new T.Mesh(banners,this.textile)
+      mesh.name='Windbanners'
+      mesh.castShadow=mesh.receiveShadow=true
+      mesh.customDepthMaterial=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking})
+      mesh.customDepthMaterial.onBeforeCompile=displacement
+      banners.computeBoundingSphere()
+      banners.boundingSphere!.radius+=1
+      this.scene.add(mesh)
+    }
+  }
+  update(t:number) {
+    this.breeze.value=t
+    const dt=Number.isFinite(this.waymarkTime)?Math.max(0,Math.min(.18,t-this.waymarkTime)):0
+    this.waymarkTime=t
+    if(this.waymarkLift===this.waymarkTarget)return
+    this.waymarkLift=T.MathUtils.damp(this.waymarkLift,this.waymarkTarget,2.1,dt)
+    if(Math.abs(this.waymarkLift-this.waymarkTarget)<.001)this.waymarkLift=this.waymarkTarget
+    this.poseWaymarks()
   }
 }
