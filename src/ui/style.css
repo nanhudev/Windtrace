@@ -327,6 +327,14 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 }
 .duel-posture > i, .enemy-posture > i { background: linear-gradient(90deg,#a48050,#edca86); }
 .duel-posture.broken > i { background: #df9d73; }
+.duel-breath {
+  margin-top: 8px;
+  color: #c9d4c7;
+  font: 11px/1.2 var(--numbers);
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+.duel-breath.charging { color: #f4e7c8; }
 .locale { top: clamp(20px,5vh,60px); right: clamp(20px,4vw,72px); text-align: right; }
 .locale strong { display: block; font: 600 clamp(16px,1.55vw,24px)/1.2 var(--song); letter-spacing: .16em; color: var(--paper); }
 .locale small { display: block; margin-top: 5px; color: #ede0bd; font-size: 11px; }

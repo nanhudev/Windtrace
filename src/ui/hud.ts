@@ -1,6 +1,7 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
 import { camps, journeyOrder } from '../game/field'
+import { duelRules } from '../game/duel'
 import type { Run } from '../game/run'
 import type { EnemyBars, Settings } from '../flow/settings'
 import { EnemyHealth, freshMeter, health } from './enemy-health'
@@ -24,6 +25,7 @@ export class HUD {
   private life: HTMLElement
   private lifeText: HTMLElement
   private posture: HTMLElement
+  private breath: HTMLElement
   private bossPosture: HTMLElement
   private locale: HTMLElement
   private region: HTMLElement
@@ -51,6 +53,7 @@ export class HUD {
         <div class="vital-posture"><span aria-hidden="true">架势</span>
           <div class="duel-posture" role="meter" aria-label="主角架势" aria-valuemin="0" aria-valuemax="100"><i></i></div>
         </div>
+        <div class="duel-breath"></div>
       </div>
       <div class="locale"><strong></strong><small data-count></small>
         <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
@@ -70,6 +73,7 @@ export class HUD {
     this.life = element('.vital .life-line')
     this.lifeText = element('[data-life]')
     this.posture = element('.vital .duel-posture')
+    this.breath = element('.duel-breath')
     this.bossPosture = element('.boss-line .duel-posture')
     this.locale = element('.locale')
     this.region = element('.locale strong')
@@ -113,6 +117,10 @@ export class HUD {
     this.life.setAttribute('aria-valuenow', String(g.hp))
     this.lifeText.textContent = g.hp + ' / ' + TUNE.health
     this.markPosture(this.posture, g.defense.posture, g.defense.broken > 0)
+    this.breath.textContent = g.defense.breathing > 0
+      ? '调息中 · ' + (Math.ceil(g.defense.breathing * 10) / 10).toFixed(1) + ' s'
+      : '调息 ' + g.defense.charges + ' / ' + duelRules.maxBreaths
+    this.breath.classList.toggle('charging', g.defense.breathing > 0)
 
     this.locale.hidden = !g.practice && g.fighting
     if (!this.locale.hidden) {

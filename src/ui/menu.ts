@@ -10,7 +10,7 @@ const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
   [['WASD', '移动'], ['鼠标 / V', '视角'], ['左键', '挥刀'], ['Q / 右键', '防反'], ['Shift', '风步']],
-  [['空格', '跳跃'], ['Tab / 中键', '锁定'], ['R', '收拔刀'], ['Esc', '暂停']],
+  [['空格', '跳跃'], ['H / 4', '调息'], ['R', '收拔刀'], ['Esc', '暂停']],
 ].map(group => `<div class="keys-group">${group.map(([key, label]) =>
   `<span><kbd>${key}</kbd>${label}</span>`).join('')}</div>`).join('')
 export const settingsTabs = {
@@ -54,6 +54,7 @@ function quickReference(guard: Settings['guardBinding']) {
     ['破势处决', '左键', '敌人架势崩溃后，靠近并追击。'],
     ['风步', 'Shift', '配合方向键突进，无方向时后撤。'],
     ['锁定', 'Tab / 中键', '锁定后用滚轮切换目标。'],
+    ['调息', 'H / 4', '留出空当，原地调息恢复生命。'],
   ]
   return `<details class="quick-reference"><summary>招式与键位速查</summary><dl>
     ${moves.map(([name, key, hint]) => `<div><dt>${name} <kbd>${key}</kbd></dt><dd>${hint}</dd></div>`).join('')}

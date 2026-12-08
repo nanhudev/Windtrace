@@ -363,7 +363,7 @@ export class Interface {
         (g.stop > 0 ? '0' : g.worldRate.toFixed(2)) +
         '　种子 ' +
         g.seed +
-        '\n架势 ' + Math.round(g.defense.posture * 100) + '%' +
+        '\n架势 ' + Math.round(g.defense.posture * 100) + '%　调息 ' + g.defense.charges + ' / 3' +
         '\n令牌　近战 ' + g.attackTokens.activeMelee + ' / 1　远程 ' + g.attackTokens.activeRanged + ' / 1' +
         (g.lock.target ? '　锁定 #' + g.lock.target.id : '') +
         (g.duelArena ? '　决斗圈' : '') +
