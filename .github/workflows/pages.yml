@@ -50,6 +50,7 @@ jobs:
           npm run dev > "$RUNNER_TEMP/windtrace-vite.log" 2>&1 &
           for i in {1..40}; do curl -fsS http://127.0.0.1:4187/ >/dev/null && break; sleep 1; done
       - name: Verify attack warning and parry in Chrome
+        timeout-minutes: 4
         if: github.event_name == 'pull_request'
         run: node tools/attack-warning.browser.mjs
       - name: Keep attack warning frames

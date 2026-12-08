@@ -64,7 +64,8 @@ export async function mechanics(g: Run) {
   sendQ(true)
   tick(1)
   const qWindow = g.sword.guardLeft
-  tick(22)
+  const guardExpirySteps = Math.ceil(TUNE.combat.guardWindow / TUNE.step) + 1
+  tick(guardExpirySteps)
   rightClick()
   tick(1)
   const mouseDuringCooldown = g.sword.guardLeft
@@ -76,7 +77,7 @@ export async function mechanics(g: Run) {
   rightClick()
   tick(1)
   const mouseWindow = g.sword.guardLeft
-  tick(22)
+  tick(guardExpirySteps)
   sendQ(true)
   sendQ(false)
   tick(1)
@@ -117,13 +118,15 @@ export async function mechanics(g: Run) {
   begin('timing')
   g.input.guard++
   tick(1)
-  tick(20)
-  const open = g.sword.guardLeft > 0
-  tick(5)
-  record('听风延长并关闭防反窗口', open && g.sword.guardLeft === 0, {
-    window: g.sword.window,
-    remainingAfter25: g.sword.guardLeft,
-  })
+  const upgradedWindow = TUNE.combat.guardWindow + 0.04
+  tick(Math.ceil(upgradedWindow / TUNE.step) - 1)
+  const lastOpenStep = g.sword.guardLeft
+  tick(2)
+  record(
+    '听风延长并关闭防反窗口',
+    g.sword.window === upgradedWindow && lastOpenStep > 0 && g.sword.guardLeft === 0,
+    { window: g.sword.window, lastOpenStep, expired: g.sword.guardLeft },
+  )
   for (const [bonus, x, expected] of [
     ['ring', 2.98, 38],
     ['chain', 4.82, 43],
@@ -241,7 +244,7 @@ export async function mechanics(g: Run) {
   let guardTime = -1,
     when = -1
   for (let j = 0; j < 170 && when < 0; j++) {
-    if (clockEnemy.flash) guardTime = g.elapsed + 0.083
+    if (clockEnemy.flash) guardTime = g.elapsed + 0.083 + TUNE.combat.cueAdvance
     if (guardTime >= 0 && g.elapsed >= guardTime) {
       sendQ(true)
       sendQ(false)

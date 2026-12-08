@@ -173,7 +173,7 @@ export class Enemy {
   }
   // Use the same clock for the sound and the two stages of the visual cue.
   get secondsToCue() {
-    const lead = this.kind === 'beast' ? 0.08 : 0.055
+    const lead = (this.kind === 'beast' ? 0.08 : 0.055) + TUNE.combat.cueAdvance
     if (this.state === 'windup') return this.duration - this.timer - lead
     if (this.state === 'swing' && !this.landed) return -lead - this.timer
     return Infinity

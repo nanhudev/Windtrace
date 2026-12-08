@@ -16,18 +16,19 @@ test('sweep catches a target between successive blade poses and misses above it'
   f.y = 3
   assert.ok(!swordContact(a, b, c, d, f, 0.3, 1.8))
 })
-test('guard has a 150 ms window and cannot be refreshed by mashing', () => {
+test('guard has a 210 ms window and cannot be refreshed by mashing', () => {
   const s = new Sword()
   s.tick(0, 0, false, true)
-  tick(s, 17)
+  assert.equal(s.guardLeft, 0.21)
+  tick(s, 25)
   assert.ok(s.guardLeft > 0)
-  tick(s, 2)
+  tick(s, 1)
   assert.equal(s.guardLeft, 0)
   s.tick(0, 0, false, true)
   assert.equal(s.guardLeft, 0)
   tick(s, 61)
   s.tick(0, 0, false, true)
-  assert.ok(s.guardLeft > 0.14)
+  assert.equal(s.guardLeft, 0.21)
 })
 test('counter consumes its opening, even during a frozen actor frame', () => {
   const s = new Sword()

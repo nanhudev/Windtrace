@@ -69,16 +69,16 @@ void main() {
   float actionLight = luma(action);
   float grey = .008 + pow(max(0., actionLight), 1.13) * 1.12;
   vec3 bw = mix(vec3(.96, .985, 1.) * grey, vec3(1.82, .51, .055) * min(2.3, actionLight + .20), hot * .94);
-  vec3 display = srgb(filmic(max(vec3(0.), mix(graded, bw, mono)) * .93));
+  float exposure = mix(1.16, 1.03, mono);
+  vec3 display = srgb(filmic(max(vec3(0.), mix(graded, bw, mono)) * exposure));
 
   vec2 lens = (v * 2. - 1.) * vec2(.94, 1.08);
-  float edge = smoothstep(.40, 1.43, length(lens));
-  display *= 1. - edge * (vignette + mono * .14);
-  vec2 grainPoint = gl_FragCoord.xy / (density * 1.35);
+  float edge = smoothstep(.53, 1.48, length(lens));
+  display *= 1. - edge * (vignette * .70 + mono * .10);
   float frameNumber = mod(floor(time * 24.), 1024.);
-  float grain = mix(hash(floor(grainPoint), frameNumber), hash(floor(grainPoint * .48), frameNumber + 31.), .32) - .5;
+  float grain = hash(floor(gl_FragCoord.xy), frameNumber) - .5;
   float midtone = luma(display);
-  display += grain * (mix(.015, .054, 4. * midtone * (1. - midtone)) + mono * .009);
+  display += grain * (mix(.004, .014, 4. * midtone * (1. - midtone)) + mono * .003);
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
 `

@@ -4,7 +4,7 @@ import type { Run } from './run'
 import type { Interface } from '../ui/interface'
 import type { Film } from '../render/film'
 import { report, screenshot } from '../core/capture'
-import { deltaAngle } from '../core/config'
+import { TUNE, deltaAngle } from '../core/config'
 import { turnCamera } from './replay-input'
 import { walkingRoute } from './replay-route'
 let mode = '',
@@ -187,7 +187,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
             : e?.kind === 'duelist'
               ? 0.058
               : 0.079
-      guardAt = g.elapsed + delay
+      guardAt = g.elapsed + delay + TUNE.combat.cueAdvance
     }
     if (name === 'parry') strikeAt = g.elapsed + 0.088
     if (name === 'kill')

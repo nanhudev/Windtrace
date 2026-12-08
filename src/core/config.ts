@@ -22,7 +22,8 @@ export const TUNE = {
   },
   combat: {
     inputBuffer: 0.19,
-    guardWindow: 0.15,
+    guardWindow: 0.21,
+    cueAdvance: 0.06,
     guardRecovery: 0.48,
     hitstop: [0.03, 0.036, 0.048, 0.054],
     parryStop: 0.075,

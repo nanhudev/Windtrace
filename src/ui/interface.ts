@@ -312,7 +312,7 @@ export class Interface {
           g.guardFX > 0.05
             ? '<strong class="counter-text">精准防反</strong><span>左键反击</span>'
             : g.practice
-              ? `<span>金圈收拢时准备，白闪后临近命中按 ${guardKeys}</span>`
+              ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
               : g.growth.pending
                 ? '<span>风息圆满　<kbd>E</kbd> / <kbd>Tab</kbd> 领悟一式</span>'
                 : g.kills === 0 && g.elapsed < 8
