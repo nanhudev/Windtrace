@@ -16,6 +16,7 @@ export class FirstPersonRig {
     const add = (object: Object3D, weapon: boolean) => {
       if (!(object instanceof Mesh) || this.parts.has(object)) return
       const copy = object.clone(false)
+      copy.morphTargetInfluences = object.morphTargetInfluences
       copy.matrixAutoUpdate = false
       copy.castShadow = false
       this.root.add(copy)

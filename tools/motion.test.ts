@@ -78,19 +78,14 @@ test('interleaved blade and echo trails use their own physical sockets and expir
   assert.equal(geo.drawRange.count, 0)
 })
 
-test('exported traveler blade and collar clear the fitted 12-sided bore along the full axial slide', () => {
-  const file = readFileSync(
-    new URL('../public/assets/traveler.glb', import.meta.url),
-  )
+function weaponAsset(name: string) {
+  const file = readFileSync(new URL('../public/assets/' + name + '.glb', import.meta.url))
   const jsonLength = file.readUInt32LE(12)
   const model = JSON.parse(file.toString('utf8', 20, 20 + jsonLength))
   const binary = 28 + jsonLength
-  function vertices(name: string, material: string) {
+  function vertices(name: string) {
     const node = model.nodes.find((n: { name: string }) => n.name === name)
-    const part = model.meshes[node.mesh].primitives.find(
-      (p: { material: number }) =>
-        model.materials[p.material].name === material,
-    )
+    const part = model.meshes[node.mesh].primitives[0]
     const accessor = model.accessors[part.attributes.POSITION],
       view = model.bufferViews[accessor.bufferView]
     return Array.from({ length: accessor.count }, (_, i) => {
@@ -106,49 +101,57 @@ test('exported traveler blade and collar clear the fitted 12-sided bore along th
       )
     })
   }
-  const shell = vertices('Sheath', 'Indigo')
+  return { model, vertices }
+}
+
+test('separate traveler blade and collar clear the fitted bore along the full axial slide', () => {
+  const character = weaponAsset('traveler')
+  const sword = weaponAsset('traveler-katana')
+  const saya = weaponAsset('traveler-saya')
+  const shell = saya.vertices('SayaLiner')
   const rings = [...new Set(shell.map((p) => p.y))]
     .sort((a, b) => a - b)
     .map((y) => {
       const points = shell.filter((p) => p.y === y)
-      const xs = points.map((p) => p.x),
-        cx = (Math.max(...xs) + Math.min(...xs)) / 2
-      const right = points.filter((p) => Math.abs(p.z) < 1e-5 && p.x > cx)
-      const front = points.filter((p) => Math.abs(p.x - cx) < 1e-5 && p.z > 0)
-      return {
-        y,
-        cx,
-        rx: Math.min(...right.map((p) => p.x - cx)),
-        rz: Math.min(...front.map((p) => p.z)),
-      }
+      const xs = points.map((p) => p.x)
+      const cx = (Math.max(...xs) + Math.min(...xs)) / 2
+      const right = points.filter((p) => Math.abs(p.z) < 1e-5 && p.x > cx + 1e-5)
+      const front = points.filter((p) => Math.abs(p.x - cx) < 1e-5 && p.z > 1e-5)
+      return { y, cx, rx: Math.min(...right.map(p => p.x - cx)), rz: Math.min(...front.map(p => p.z)) }
     })
+  const sides = 24
+  const axes = Array.from({ length: sides }, (_, k) => {
+    const angle = ((2 * k + 1) * Math.PI) / sides
+    return [Math.cos(angle), Math.sin(angle)]
+  })
+  const apothem = Math.cos(Math.PI / sides)
+  const node = (name: string) => character.model.nodes.find((n: { name: string }) => n.name === name)
+  assert.equal(node('Weapon').mesh, undefined)
+  assert.equal(node('Sheath').mesh, undefined)
+  assert.deepEqual(node('BladeBase').translation, [0, 0, 0.16])
+  const tip = node('BladeTip').translation
+  assert.deepEqual(tip, [0.064, 0, 1.7])
+  assert.deepEqual(node('Mouth').translation, [0, 0.104, 0])
   const steel = [
-    ...vertices('Weapon', 'Spine steel'),
-    ...vertices('Weapon', 'Honed edge'),
-    ...vertices('Weapon', 'Old brass').filter((p) => p.z > 0.18),
+    ...sword.vertices('ChippedSteel'),
+    ...sword.vertices('CollarAndPommel').filter(p => p.z > 0),
   ]
-  const tip = model.nodes.find((n: { name: string }) => n.name === 'BladeTip')
-  assert.equal(tip.translation[2], 1.6)
+  assert.ok(Math.abs(Math.max(...steel.map((v) => v.z)) - tip[2]) < 1e-6)
   let tightest = 0
-  for (const v of steel)
+  for (const v of steel) {
     for (let step = 0; step <= 120; step++) {
-      const y = 0.104 + 0.129 - v.z + ((1.6 - 0.129 + 0.065) * step) / 120
-      if (y > rings.at(-1)!.y) continue
+      const y = 0.104 + 0.129 - v.z + ((tip[2] - 0.129 + 0.065) * step) / 120
+      if (y > rings.at(-1)!.y + 1e-7) continue
       assert.ok(y > rings[0].y)
-      const j = rings.findIndex((p) => p.y >= y),
-        a = rings[j - 1],
-        b = rings[j],
-        t = (y - a.y) / (b.y - a.y)
+      const j = rings.findIndex(p => p.y + 1e-7 >= y)
+      const a = rings[j - 1], b = rings[j]
+      const t = (y - a.y) / (b.y - a.y)
       const lerp = (x: number, z: number) => x + (z - x) * t
-      const x = (v.x - lerp(a.cx, b.cx)) / lerp(a.rx, b.rx),
-        z = v.y / lerp(a.rz, b.rz)
-      for (let k = 0; k < 12; k++) {
-        const angle = ((k + 0.5) * Math.PI) / 6
-        tightest = Math.max(
-          tightest,
-          (x * Math.cos(angle) + z * Math.sin(angle)) / Math.cos(Math.PI / 12),
-        )
-      }
+      const x = (v.x - lerp(a.cx, b.cx)) / lerp(a.rx, b.rx)
+      const z = v.y / lerp(a.rz, b.rz)
+      for (const [nx, nz] of axes)
+        tightest = Math.max(tightest, (x * nx + z * nz) / apothem)
     }
+  }
   assert.ok(tightest < 1, 'Blade crosses bore by a factor of ' + tightest)
 })

@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
+import { travelerBladeTip, writeTravelerWeaponAssets } from './traveler-weapon.mjs'
 fs.mkdirSync('public/assets', { recursive: true })
 for (const k of texKinds) {
   for (const [label, buf] of Object.entries(maps(k)))
@@ -617,34 +618,42 @@ function humanoid(kind) {
   if (kind !== 'guardian') {
     const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
     m.node('Mouth',sheath,[0,.104,0])
-    // The steel can slide parallel to the socket through every section of the saya.
-    // The center follows its curve so the last handspan can taper to the point.
-    const roamer = kind === 'roamer'
-    const sections = roamer ? [
-      [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
-      [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
-    ] : [
-      [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
-      [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
-      [-.35,.070,.032,.022], [.095,.074,.033,.018]
-    ]
-    const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
-      y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
-    ])
-    m.loft(sheath,dark,[...sections,...lining],12)
-    const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
-    for (const [y, bandHeight] of bands) {
-      const j = sections.findIndex(r => r[0] >= y)
-      const left = sections[Math.max(0,j-1)], right = sections[j]
-      const f = (y-left[0])/(right[0]-left[0] || 1)
-      const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
-      const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
-      const lip = [y+bandHeight,...band.slice(1)]
-      const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
-      m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
+    if (kind !== 'traveler') {
+      // The steel can slide parallel to the socket through every section of the saya.
+      // The center follows its curve so the last handspan can taper to the point.
+      const roamer = kind === 'roamer'
+      const sections = roamer ? [
+        [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
+        [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
+      ] : [
+        [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
+        [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
+        [-.35,.070,.032,.022], [.095,.074,.033,.018]
+      ]
+      const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
+        y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
+      ])
+      m.loft(sheath,dark,[...sections,...lining],12)
+      const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
+      for (const [y, bandHeight] of bands) {
+        const j = sections.findIndex(r => r[0] >= y)
+        const left = sections[Math.max(0,j-1)], right = sections[j]
+        const f = (y-left[0])/(right[0]-left[0] || 1)
+        const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
+        const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
+        const lip = [y+bandHeight,...band.slice(1)]
+        const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
+        m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
+      }
     }
   }
-  katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
+  if (kind === 'traveler') {
+    const weapon = m.node('Weapon', pairs.R.hand)
+    m.node('BladeBase', weapon, [0, 0, 0.16])
+    m.node('BladeTip', weapon, travelerBladeTip)
+  } else {
+    katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
+  }
   const loop = (v) => [
     [0, ...v[0]],
     [0.25, ...v[1]],
@@ -726,6 +735,7 @@ function humanoid(kind) {
   m.save('public/assets/' + kind + '.glb')
 }
 for (const k of Object.keys(palettes)) humanoid(k)
+writeTravelerWeaponAssets()
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),

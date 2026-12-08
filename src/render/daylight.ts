@@ -46,7 +46,7 @@ const shadowChunk = T.ShaderChunk.shadowmap_pars_fragment.replace(
     ).join(' + ') +
     ') * 0.125;',
 )
-type Style = 'surface' | 'grass' | 'actor' | 'distant'
+type Style = 'surface' | 'grass' | 'actor' | 'distant' | 'steel'
 const injected = new WeakSet<T.Material>()
 export function daylight(mat: T.Material, style: Style = 'surface') {
   if (injected.has(mat)) return
@@ -82,6 +82,15 @@ float cloudLight(vec2 p) {
 ` +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       s.fragmentShader
+    const steelReflection =
+      style === 'steel'
+        ? `
+        vec3 steelLuminance = vec3(.2126,.7152,.0722);
+        float steelSky = dot(reflectedLight.indirectSpecular, steelLuminance);
+        float steelSun = dot(reflectedLight.directSpecular, steelLuminance);
+        reflectedLight.indirectSpecular = mix(vec3(steelSky), reflectedLight.indirectSpecular, .26);
+        reflectedLight.directSpecular /= 1. + .26 * steelSun;`
+        : ''
     s.fragmentShader = s.fragmentShader
       .replace('#include <shadowmap_pars_fragment>', shadowChunk)
       .replace(
@@ -89,7 +98,7 @@ float cloudLight(vec2 p) {
         `#include <lights_fragment_end>
         float sunAtPoint = cloudLight(fieldPos.xz - fieldPos.y * sunAxis.xz / sunAxis.y);
         reflectedLight.directDiffuse *= sunAtPoint;
-        reflectedLight.directSpecular *= sunAtPoint;`,
+        reflectedLight.directSpecular *= sunAtPoint;` + steelReflection,
       )
     const accent =
       style === 'grass'
