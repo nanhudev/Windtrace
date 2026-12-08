@@ -25,6 +25,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Prepare fallback glyphs for Chinese HUD text
+        if: ${{ hashFiles('public/fonts/windtrace-cjk.woff2') == '' }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/windtrace-font"
+          "$RUNNER_TEMP/windtrace-font/bin/pip" -q install 'fonttools[woff]==4.56.0'
+          "$RUNNER_TEMP/windtrace-font/bin/python" tools/hud-font.py
       - name: Sculpt and weave the playable actors
         run: npm run assets
       - name: Preserve generated GLBs for visual review
@@ -32,7 +38,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: traveler-models
-          path: public/assets/*.glb
+          path: |
+            public/assets/*.glb
+            public/fonts/
           retention-days: 7
       - run: npm test
       - id: compile

@@ -63,6 +63,7 @@ export function makeTraveler(katana,saya,maps) {
   m.doc.materials[cloth].emissiveFactor=[.08,.054,.026]
   m.doc.materials[cloth].normalTexture.scale=.55
   m.doc.materials[eye].emissiveFactor=[.30,.20,.085]
+  m.doc.materials[hood].normalTexture.scale=.27
   const p=m.node('Pelvis',0,[0,.865,0]),sp=m.node('Spine',p,[0,.075,0]),
     ch=m.node('Chest',sp,[0,.12,0]), h=m.node('Head',ch,[0,.455,.008])
   garment(m,p,under,[[.20,.16,.13,0,0],[.07,.199,.15,0,0],[-.09,.226,.154,0,-.004],[-.27,.24,.156,0,-.014]],32,18)
@@ -78,14 +79,19 @@ export function makeTraveler(katana,saya,maps) {
     garment(m,shin,boots,[[.035,.079,.078,0,0],[-.045,.085,.081,0,-.006],[-.15,.071,.078,0,-.012],[-.29,.052,.06,0,0],[-.382,.053,.062,0,.008]],28)
     garment(m,shin,wrap,[[-.019,.084,.082,0,-.003],[-.035,.087,.083,0,-.005],[-.059,.084,.082,0,-.005]],28,6)
     garment(m,foot,boots,[[.056,.049,.061,0,.014],[.007,.063,.095,0,.036],[-.042,.071,.145,0,.065],[-.071,.069,.157,0,.073],[-.081,.056,.137,0,.075]],32,12)
-    garment(m,arm,hood,[[.045,.071,.074,0,0],[.006,.103,.097,0,0],[-.13,.088,.091,0,0],[-.245,.075,.08,0,0],[-.312,.066,.068,0,0]],28)
+    garment(m,arm,hood,[[.083,.009,.012,-s*.018,0],[.062,.071,.077,-s*.013,0],[.032,.102,.098,0,0],[-.016,.107,.102,s*.006,0],[-.127,.090,.093,s*.008,.003],[-.213,.080,.086,0,.011],[-.247,.088,.087,-s*.006,.012],[-.268,.075,.079,0,.004],[-.307,.065,.067,0,0]],32,20)
+    oval(m,m.node('ElbowFold'+key,fore),wrap,.069,.081,.070,[0,-.003,.002])
     garment(m,fore,wrap,[[.026,.066,.066,0,0],[-.06,.074,.073,0,0],[-.19,.056,.057,0,.005],[-.287,.047,.050,0,0]],24)
     garment(m,fore,seam,[[-.225,.056,.057,0,0],[-.239,.057,.057,0,0],[-.251,.053,.055,0,0]],24,5)
-    oval(m,hand,boots,.047,.073,.048,[0,-.020,0])
+    oval(m,hand,boots,.048,.073,.048,[0,-.020,0])
+    for(let digit=0;digit<4;digit++) {
+      const finger=m.node('Finger'+key+digit,hand,[s*.019,-.044+.003*digit,.029-.019*digit])
+      oval(m,finger,boots,.027,.034-.0015*digit,.014)
+    }
     oval(m,m.node('Thumb'+key,hand,[-s*.036,-.004,.027]),boots,.022,.044,.024)
   }
   // The traveling hood is an open shell, running from the brows across the crown into a swept peak.
-  const hoodRows=[[.194,.224,.145,.194],[.224,.264,.16,.144],[.238,.284,.181,.034],[.225,.267,.218,-.065],[.165,.21,.26,-.163],[.071,.118,.326,-.227],[.003,.003,.387,-.273]]
+  const hoodRows=[[.194,.224,.145,.194],[.224,.264,.16,.144],[.238,.284,.181,.034],[.225,.267,.218,-.065],[.165,.21,.26,-.163],[.084,.125,.347,-.261],[.003,.003,.442,-.398]]
   const hoodPoint=(u,v)=>{
     const a=tau*u,[rx,ry,cy,z]=profile(hoodRows,v), s=Math.sin(a),c=Math.cos(a)
     return [rx*s*(1+.035*Math.cos(3*a)),cy+ry*c-.036*Math.max(0,-c)*(1-v),z+.053*c*(1-v)-.022*Math.cos(2*a)*Math.sin(Math.PI*v)]
@@ -101,10 +107,21 @@ export function makeTraveler(katana,saya,maps) {
     const a=tau*u,r=1-.99*v, p=hoodPoint(u,0)
     return [p[0]*r,.145+(p[1]-.145)*r,p[2]-.016-.112*Math.sin(v*Math.PI*.53)]
   },true,true)
-  for(const side of [-1,1]) oval(m,m.node(side<0?'EyeR':'EyeL',h,[side*.056,.184,.128]),eye,.014,.021,.009)
+  for(const side of [-1,1]) oval(m,m.node(side<0?'EyeR':'EyeL',h,[side*.057,.184,.128]),eye,.017,.011,.006)
   const neck=m.node('NeckWrap',ch,[0,.375,0])
   garment(m,neck,scarf,[[.099,.157,.129,0,0],[.069,.182,.157,0,.003],[.025,.205,.159,0,0],[-.035,.192,.151,0,-.005],[-.049,.151,.135,0,0]],48,16)
   const cape=m.node('Cape',ch,[0,.354,-.004])
+  // A short bias-cut overmantle follows the collar and drapes over the armholes.
+  const yoke=m.node('ShoulderMantle',cape)
+  surface(m,yoke,cloth,52,14,(u,v)=>{
+    const a=.52+(tau-1.04)*u, sn=Math.sin(a),cs=Math.cos(a),slope=Math.sin(v*Math.PI*.54)
+    const broad=Math.pow(Math.abs(sn),2)
+    return [( .16+.24*slope+.023*v*Math.sin(8*a))*sn,
+      .031-(.126+.103*broad+.043*(1-cs))*v+.013*Math.sin(5*a)*v,
+      (.13+.089*slope-.01*broad)*cs-.037*v]
+  })
+  const yokeUV=m.geo.get(yoke+'/'+cloth).uv
+  for(let i=1;i<yokeUV.length;i+=2)yokeUV[i]=.964+yokeUV[i]*.034
   function mantle(u,v,inside) {
     const opening=.49+.44*v, a=opening+(tau-2*opening)*u, ca=Math.cos(a),sa=Math.sin(a)
     const spread=Math.pow(v,.63), fold=(.008+.046*v*v)*(Math.sin(9*a+.95*v)+.46*Math.sin(5*a-1.8*v))

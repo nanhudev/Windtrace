@@ -133,13 +133,15 @@ function katana(m, hand, mats, kind) {
     )
   }
   if(kind==='traveler') {
-    for (const g of m.geo.values()) if(g.node===n) for(let i=2;i<g.p.length;i+=3)
-      if(g.p[i]>.129) g.p[i]=.129+(g.p[i]-.129)*.79
+    for (const g of m.geo.values()) if(g.node===n) for(let i=0;i<g.p.length;i+=3) {
+      g.p[i]*=.84;g.p[i+1]*=.88
+      if(g.p[i+2]>.129) g.p[i+2]=.129+(g.p[i+2]-.129)*.79
+    }
     length=.129+(length-.129)*.79
     m.node('TsukaRear',n,[0,0,-.157])
   }
   m.node('BladeBase', n, [0, 0, 0.16])
-  m.node('BladeTip', n, [kind === 'guardian' ? .09 : kind === 'roamer' ? .22 : .064, 0, kind === 'guardian' ? 1.58 : length])
+  m.node('BladeTip', n, [kind === 'guardian' ? .09 : kind === 'roamer' ? .22 : kind==='traveler' ? .064*.84 : .064, 0, kind === 'guardian' ? 1.58 : length])
   return n
 }
 function saya(m,pelvis,dark,gold,kind) {
@@ -156,7 +158,9 @@ function saya(m,pelvis,dark,gold,kind) {
       [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
       [-.35,.070,.032,.022], [.095,.074,.033,.018]
     ]
-    if (kind==='traveler') for(const row of sections) row[0]=.104+(row[0]-.104)*.79
+    if (kind==='traveler') for(const row of sections) {
+      row[0]=.104+(row[0]-.104)*.79;row[1]*=.84;row[2]*=.88;row[3]*=.84
+    }
     const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
       y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
     ])

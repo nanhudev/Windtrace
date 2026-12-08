@@ -1,3 +1,8 @@
+@font-face {
+  font-family: 'Windtrace Han';
+  src: url('/fonts/windtrace-cjk.woff2') format('woff2');
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
   -webkit-user-select: none;
@@ -11,7 +16,7 @@ body {
   overflow: hidden;
   background: #15251f;
   color: #f2eddc;
-  font-family: 'Songti SC', 'Noto Serif CJK SC', 'STSong', Georgia, serif;
+  font-family: 'Songti SC', 'Noto Serif CJK SC', 'STSong', Georgia, 'Windtrace Han', serif;
 }
 button,
 input {
@@ -169,7 +174,7 @@ footer {
   line-height: 1.2;
 }
 .latin {
-  font-family: 'Baskerville', 'Iowan Old Style', Georgia, serif;
+  font-family: 'Baskerville', 'Iowan Old Style', Georgia, 'Windtrace Han', serif;
   font-style: italic;
   font-size: clamp(19px, 2.1vw, 32px);
   letter-spacing: 0.035em;
@@ -211,7 +216,7 @@ footer {
   transform: translateY(-2px);
 }
 .arrow {
-  font-family: Georgia, serif;
+  font-family: Georgia, 'Windtrace Han', serif;
   font-size: 25px;
   line-height: 0.8;
   font-weight: 400;
@@ -463,7 +468,7 @@ kbd {
 }
 .wave span,
 .pausehint {
-  font-family: Arial, 'PingFang SC', sans-serif;
+  font-family: Arial, 'PingFang SC', 'Windtrace Han', sans-serif;
   font-size: 11px;
   color: #ecead5;
 }
@@ -493,7 +498,7 @@ kbd {
 }
 .counter-text {
   color: #ffe1a0;
-  font-family: 'Songti SC', serif;
+  font-family: 'Songti SC', 'Windtrace Han', serif;
   font-size: 20px;
   letter-spacing: 0.2em;
 }
