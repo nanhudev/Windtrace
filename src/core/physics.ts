@@ -25,6 +25,7 @@ type TerrainSource = {
 export class Physics {
   readonly world: RAPIER.World
   private readonly character: RAPIER.KinematicCharacterController
+  readonly extent: number
   readonly height: typeof groundSurface
   private readonly rimWind: typeof boundaryWind
   private readonly sampleTraversal?: TerrainSource['movement']
@@ -53,6 +54,7 @@ export class Physics {
   constructor(source?: TerrainSource) {
     this.world = source?.world ?? new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
     this.character = this.world.createCharacterController(0.018)
+    this.extent = source ? source.size / 2 : TUNE.map.extent
     this.height = source?.height ?? groundSurface
     this.sampleTraversal = source?.movement
     this.rimWind = source ? (x, z) => Math.max(

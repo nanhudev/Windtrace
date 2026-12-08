@@ -45,7 +45,7 @@ try{
     const toes=['FootR','FootL'].map(name=>g.hero.nodes[name])
     const previous=toes.map(()=>g.hero.base.clone())
     const point=g.hero.base.clone()
-    for(let i=0;i<139;i++){
+    for(let i=0;i<7*120&&!g.fighting;i++){
       step(1);armSwing=Math.max(armSwing,arm.angleTo(g.hero.nodes.ArmR.quaternion))
       if(i%6===0){g.hero.traveler.fabric.present()
         cape.updateMatrixWorld(true)

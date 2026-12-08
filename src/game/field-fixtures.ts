@@ -365,9 +365,20 @@ export async function fieldChecks(g: Run) {
   )
   start()
   const boss = g.enemies.find((e) => e.kind === 'duelist')!
-  g.physics.reset(boss.home.x, boss.home.z + 1.52)
-  boss.hp = 1
-  boss.enter('broken', 12)
+  g.physics.reset(boss.home.x, boss.home.z + 8)
+  let largestStride = 0
+  const last = boss.pos.clone()
+  tick(200, () => {
+    largestStride = Math.max(largestStride, last.distanceTo(boss.pos))
+    last.copy(boss.pos)
+  })
+  expect('守坛剑士首次踏步仍在北端风坛', boss.alert && boss.pos.z < -92 && largestStride < .5,
+    { largestStride, z: boss.pos.z })
+  start()
+  const finalBoss = g.enemies.find(e => e.kind === 'duelist')!
+  g.physics.reset(finalBoss.home.x, finalBoss.home.z + 1.52)
+  finalBoss.hp = 1
+  finalBoss.enter('broken', 12)
   tap(0)
   tick(350)
   expect(

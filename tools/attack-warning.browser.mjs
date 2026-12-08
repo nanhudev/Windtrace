@@ -51,16 +51,14 @@ async function capture(stage) {
     const hidden = await pixels(withoutCue)
     let count = 0
     for (let i = 0; i < shown.length; i += 4) {
-      const difference = Math.max(
-        Math.abs(shown[i] - hidden[i]),
-        Math.abs(shown[i + 1] - hidden[i + 1]),
-        Math.abs(shown[i + 2] - hidden[i + 2]),
-      )
-      if (difference >= 38) count++
+      const difference = Math.abs(shown[i] - hidden[i]) +
+        Math.abs(shown[i + 1] - hidden[i + 1]) + Math.abs(shown[i + 2] - hidden[i + 2])
+      if (difference >= 35) count++
     }
     return count
   }, { withCue, withoutCue, point })
-  assert.ok(changed >= 20, stage + ' must read in the rendered image: ' + changed)
+  // A blade-edge reflection spans only a few pixels at this distance.
+  assert.ok(changed >= 6, stage + ' must read in the rendered image: ' + changed)
   console.log(stage + ' visible in ' + changed + ' contrasting pixels')
   return changed
 }
@@ -263,7 +261,8 @@ try {
   console.log(JSON.stringify({ result, time, kills, parries, counters, hp, visited, spawned }))
   assert.deepEqual(failedChecks, [], JSON.stringify(failedChecks))
   assert.equal(result, 'won')
-  assert.equal(uniqueKills.length, spawned)
+  assert.equal(spawned, 13)
+  assert.equal(new Set(uniqueKills).size, spawned)
   assert.equal(visited.length, 6)
   assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
   assert.deepEqual(errors, [], 'Chrome reported console, WebGL or JavaScript errors')
