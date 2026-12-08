@@ -179,10 +179,9 @@ export async function techniqueChecks(g: Run, film: Film) {
     { charged, spent: strideSpent, damage: strideDamage, health: g.hp, heals: events('return') })
 
   g.start(571, true)
-  const rival = g.enemies[0]
   let guardAt = Infinity
   tick(4600, () => {
-    if (rival.flash) guardAt = g.elapsed + TUNE.step
+    if (g.trialEnemy?.flash && !g.trialEnemy.beat.danger) guardAt = g.elapsed + TUNE.step
     if (g.elapsed >= guardAt) {
       if (g.parries % 2) tap(2)
       else press('KeyQ')

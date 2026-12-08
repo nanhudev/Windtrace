@@ -131,7 +131,7 @@ try {
   })
   await page.reload({ waitUntil: 'domcontentloaded' })
   await control('continue').waitFor({ state: 'visible', timeout: 35000 })
-  assert.match(await page.locator('.journey-detail').textContent(), /Lv\.3 · 已清剿 2\/15 · /)
+  assert.match(await page.locator('.journey-detail').textContent(), /Lv\.3 · 已清剿 2\/13 · /)
   assert.equal((await prefs()).effectsVolume, 0)
   await control('continue').click()
   await hud.waitFor({ state: 'visible' })

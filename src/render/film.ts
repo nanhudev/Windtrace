@@ -6,7 +6,7 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, slash;
+uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, slash, cold;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -74,6 +74,7 @@ void main() {
   float shade = 1. - smoothstep(.09,.48,printLight);
   float gold = smoothstep(.51,.96,printLight);
   mapped *= 1. + (shade*vec3(-.035,.033,.059)+gold*vec3(.056,.020,-.039))*(1.-mono);
+  mapped *= mix(vec3(1.), vec3(.80, 1.045, 1.09), cold * .42 * (1.-mono));
   vec3 display = srgb(mapped);
 
   vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
@@ -160,6 +161,7 @@ export class Film {
         vignette: { value: 0.23 },
         impact: { value: 0 },
         slash: { value: 0 },
+        cold: { value: 0 },
         contactAO: { value: 1 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
@@ -215,6 +217,7 @@ export class Film {
     mono: number,
     impact = 0,
     slash = false,
+    cold = 0,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
@@ -224,6 +227,7 @@ export class Film {
     u.contactAO.value = this.contactAO && !this.blur ? 1 : 0
     u.impact.value = impact
     u.slash.value = slash ? 1 : 0
+    u.cold.value = clamp(cold, 0, 1)
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
     r.info.reset()

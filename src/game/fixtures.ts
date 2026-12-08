@@ -210,9 +210,9 @@ export async function mechanics(g: Run) {
   const heldPastWindow = g.sword.guarding && g.sword.guardLeft === 0
   tick(72)
   sendQ(false)
-  record('按住 Q 越过弹反窗仍可普通格挡并减伤 70%',
+  record('按住 Q 越过弹反窗仍可挡住轻击，消耗架势但不扣血',
     heldPastWindow && g.parries === 0 &&
-      g.hp === 100 - Math.round(early.spec.damage * TUNE.combat.blockDamage) &&
+      g.hp === 100 && g.defense.posture > 0 &&
       g.events.some((event) => event.name === 'block') &&
       g.guardFeedback === 'early',
     { hp: g.hp, heldPastWindow, feedback: g.guardFeedback },
@@ -290,7 +290,6 @@ export async function mechanics(g: Run) {
     ['beast', 1.65, 2],
     ['guardian', 2.12, 0],
     ['guardian', 2.12, 1],
-    ['guardian', 1.64, 2],
     ['duelist', 1.72, 0],
     ['duelist', 1.72, 1],
     ['duelist', 1.72, 2],

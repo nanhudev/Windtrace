@@ -181,9 +181,17 @@ export class EnemyMotion {
           waist -= 0.15 * u
           chestYaw += wind ? 0.54 * charge : 0.54 - 1.15 * travel
           chest += 0.19
-          angle = wind ? -1.98 * charge : -1.98 + 3.72 * travel
-          elev = -0.18 + 0.34 * travel
-          handZ = wind ? 0.07 : 0.43
+          angle = beat.danger ? -1.51 * u - 0.08 : wind ? -1.98 * charge : -1.98 + 3.72 * travel
+          elev = beat.danger ? -0.25 + 0.14 * travel : -0.18 + 0.34 * travel
+          handZ = wind ? 0.07 : beat.danger ? 0.43 + 0.35 * Math.sin(Math.PI * travel) : 0.43
+          break
+        case 'low-sweep':
+          waist -= 0.24 + 0.09 * u
+          chest += 0.21
+          chestYaw += wind ? -0.42 * charge : -0.62 + 1.35 * travel
+          angle = wind ? -2.17 * charge : -2.17 + 4.24 * travel
+          elev = -0.54 + 0.11 * travel
+          handZ = 0.44
           break
         case 'rising':
           waist -= 0.115 * u

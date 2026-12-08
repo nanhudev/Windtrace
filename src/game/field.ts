@@ -17,11 +17,11 @@ export const camps: readonly Camp[] = [
   {
     name: '风息古道',
     subtitle: 'The Quiet Road',
-    center: [0, -9],
-    sight: 12,
+    center: [0, -13],
+    sight: 11,
     posts: [
-      ['roamer', -3.5, -7.6, 0],
-      ['roamer', 3.7, -10.1, 1.45],
+      ['roamer', -3.1, -12.2, 0],
+      ['roamer', 3.55, -13.6, 1.15],
     ],
   },
   {
@@ -52,7 +52,7 @@ export const camps: readonly Camp[] = [
     posts: [
       ['guardian', 4.6, -25.5, 0],
       ['roamer', -2.6, -24.9, 1.2],
-      ['roamer', 10, -29.4, 0],
+      ['wisp', 9.45, -23.4, .65],
     ],
   },
   {
@@ -63,7 +63,7 @@ export const camps: readonly Camp[] = [
     posts: [
       ['guardian', -26.3, -26, 0],
       ['beast', -23.7, -25, 1.1],
-      ['roamer', -29.1, -23.5, 0.95],
+      ['wisp', -30.5, -29.1, .75],
     ],
   },
   {
@@ -74,17 +74,11 @@ export const camps: readonly Camp[] = [
     posts: [['duelist', 25.5, -38.4, 0]],
   },
 ]
-// Keep the original thirteen IDs stable for journey saves and stage fixtures.
-const oldPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))
-const scouts: {post: Post; camp: number}[] = [
-  { post: ['wisp', 9.45, -23.4, .65], camp: 3 },
-  { post: ['wisp', -30.5, -29.1, .75], camp: 4 },
-]
+export const journeyOrder = [0, 3, 1, 2, 4, 5] as const
 export const scoutHealth = 42
-export const fixedPosts = [...oldPosts, ...scouts]
-export const legacyFoeCount = oldPosts.length
+export const fixedPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))
 export const totalFoes = fixedPosts.length
-export const bossId = 1 + oldPosts.findIndex(({post}) => post[0] === 'duelist')
+export const bossId = 1 + fixedPosts.findIndex(({ post }) => post[0] === 'duelist')
 export type SkillId = 'wind-slash'
 export const bounty: Record<EnemyKind, number> = {
   roamer: 26,

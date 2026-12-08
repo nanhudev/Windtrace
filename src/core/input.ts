@@ -7,7 +7,7 @@ const attackQueueLimit = 4
 const gameKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV', 'KeyE',
   'ShiftLeft', 'ShiftRight', 'Space', 'Escape',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyH', 'Digit4',
 ])
 
 export class Input {
@@ -25,6 +25,12 @@ export class Input {
   windSlash = 0
   jump = 0
   dodge = 0
+  lockToggle = false
+  lockStep = 0
+  targetLocked = false
+  breathe = false
+  private flick = 0
+  private lastFlick = 0
   onPause = () => {}
   onDebug = () => {}
   onZoom = (n: number) => {}
@@ -99,6 +105,13 @@ export class Input {
         case 'ShiftRight':
           if (!shifting) this.dodge = 1
           break
+        case 'Tab':
+          this.lockToggle = true
+          break
+        case 'KeyH':
+        case 'Digit4':
+          this.breathe = true
+          break
         case 'Escape':
           this.onPause()
           break
@@ -113,6 +126,10 @@ export class Input {
       // Record the edge before the browser performs its asynchronous lock transition.
       if (e.button === 0) this.strike = Math.min(this.strike + 1, attackQueueLimit)
       if (e.button === 2 && this.guardBinding !== 'keyboard' && !guarding) this.guard = 1
+      if (e.button === 1) {
+        e.preventDefault()
+        this.lockToggle = true
+      }
       if (e.button !== 1 && (!('pointerType' in e) || !e.pointerType || e.pointerType === 'mouse')) this.grab()
     }
     const mouseUp = (e: MouseEvent) => {
@@ -128,19 +145,15 @@ export class Input {
     window.addEventListener('pointercancel', () => (this.mouseButtons = 0))
     document.addEventListener('mousemove', (e) => {
       this.mouseButtons &= e.buttons
-      if (this.active && (this.locked || this.dragged)) {
-        this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
-        this.pitch = this.limitPitch(
-          this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity * (this.invertY ? -1 : 1),
-        )
-      }
+      if (this.active && (this.locked || this.dragged)) this.lookBy(e.movementX, e.movementY)
     })
     canvas.addEventListener(
       'wheel',
       (e) => {
         if (this.active) {
           e.preventDefault()
-          if (!this.firstPerson) this.onZoom(Math.sign(e.deltaY) * 0.3)
+          if (this.targetLocked) this.lockStep = Math.sign(e.deltaY)
+        else if (!this.firstPerson) this.onZoom(Math.sign(e.deltaY) * 0.3)
         }
       },
       { passive: false },
@@ -169,6 +182,24 @@ export class Input {
       this.clear()
     })
   }
+  lookBy(x: number, y: number) {
+    if (this.targetLocked) {
+      const now = performance.now()
+      if (now - this.lastFlick > 120) this.flick = 0
+      this.lastFlick = now
+      this.flick += x * this.sensitivity
+      if (Math.abs(this.flick) >= 56) {
+        this.lockStep = Math.sign(this.flick)
+        this.flick = 0
+      }
+      return
+    }
+    this.yaw -= x * TUNE.camera.sensitivity * this.sensitivity
+    this.pitch = this.limitPitch(
+      this.pitch + y * TUNE.camera.sensitivity * this.sensitivity * (this.invertY ? -1 : 1),
+    )
+  }
+
   private limitPitch(pitch: number) {
     const view = this.firstPerson ? TUNE.camera.firstPerson : TUNE.camera
     return clamp(pitch, view.minPitch, view.maxPitch)
@@ -207,6 +238,8 @@ export class Input {
   clear() {
     this.keys.clear()
     this.jump = this.strike = this.guard = this.sheath = this.windSlash = this.dodge = 0
+    this.lockToggle = this.breathe = false
+    this.lockStep = this.flick = 0
     this.mouseButtons = 0
   }
   direction() {

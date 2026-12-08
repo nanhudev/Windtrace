@@ -395,6 +395,11 @@ export class Interface {
         (g.stop > 0 ? '0' : g.worldRate.toFixed(2)) +
         '　种子 ' +
         g.seed +
+        '\n架势 ' + Math.round(g.defense.posture * 100) + '%　风息 ' + Math.floor(g.defense.wind) +
+        '%　调息 ' + g.defense.charges + ' / 3' +
+        '\n令牌　近战 ' + g.attackTokens.activeMelee + ' / 1　远程 ' + g.attackTokens.activeRanged + ' / 1' +
+        (g.lock.target ? '　锁定 #' + g.lock.target.id : '') +
+        (g.duelArena ? '　决斗圈' : '') +
         '\n' +
         g.enemies
           .filter(
@@ -406,8 +411,8 @@ export class Interface {
               '  ' +
               e.state +
               ' ' +
-              Math.round(e.phase * 100) +
-              '%',
+              Math.round(e.phase * 100) + '%　架势 ' + Math.round(e.posture * 100) + '%' +
+              (e.beat.danger && e.attackLive ? '　危' : e.ranged ? '　风矢' : ''),
           )
           .join('\n')
     } else this.debugBox.textContent = this.fps.toFixed(0) + ' FPS'

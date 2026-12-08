@@ -59,14 +59,15 @@ try {
     const {game}=window.faunaAudit
     return game.enemies.map(e=>({id:e.id,kind:e.kind,valid:game.physics.enemySpawn(e.home.x,e.home.z,e.spec.r)}))
   })
-  assert.equal(posts.length,15)
-  assert.deepEqual(posts.filter(e=>e.kind==='wisp').map(e=>e.id),[14,15])
+  assert.equal(posts.length,13)
+  assert.deepEqual(posts.filter(e=>e.kind==='wisp').map(e=>e.id),[9,12])
   assert.ok(posts.every(e=>e.valid),JSON.stringify(posts))
   const results=await page.evaluate(async ()=>{
     const {game:g,T,step,fauna}=window.faunaAudit
     const {decodeJourney}=await import('/src/flow/persistence.ts')
     const old=g.checkpoint()
-    old.foes=old.foes.slice(0,13)
+    old.foes.push(0, 19)
+    old.defeated.push(14)
     const saved=decodeJourney(old)
     const boss=g.enemies.find(e=>e.kind==='duelist')
     g.physics.reset(boss.pos.x,boss.pos.z+3.4)
@@ -111,10 +112,10 @@ try {
       }
       if(wisp.hp<42) {reflected=g.events.some(e=>e.name==='reflect');break}
     }
-    return {migrated:saved?.foes.slice(13),bars,lift,interrupt:{interrupted,flash,moved},
+    return {migrated:saved && [saved.foes.length, saved.foes[8], saved.foes[11]],bars,lift,interrupt:{interrupted,flash,moved},
       arrow:{input,reflected,damage:42-wisp.hp,hp:g.hp},fauna:[fauna.birds.mesh,fauna.insects.mesh,fauna.animals.mesh].every(m=>m.isInstancedMesh)}
   })
-  assert.deepEqual(results.migrated,[42,42])
+  assert.deepEqual(results.migrated,[13,0,19])
   assert.equal(results.bars,1)
   assert.ok(results.lift>1 && results.fauna,JSON.stringify(results))
   assert.ok(results.interrupt.interrupted && results.interrupt.flash>=.07 && results.interrupt.moved>.12,JSON.stringify(results))

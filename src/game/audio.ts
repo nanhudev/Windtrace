@@ -291,6 +291,19 @@ export class Sound {
     this.tone(f * 2.65, f * 2.14, 0.077, 0.09, 'triangle', 0.017, pan)
     if (k === 'beast') this.tone(284, 132, .14, .11, 'sawtooth', .011, pan)
   }
+  danger(pan: number) {
+    this.air(510, 113, 0.27, 0.19, 0.76, pan)
+    this.tone(138, 56, 0.25, 0.26, 'triangle', 0, pan)
+  }
+  postureBreak() {
+    this.air(5440, 1440, 0.12, 0.17, 1.3)
+    this.tone(388, 375, 0.39, 0.22, 'sine')
+    this.tone(1106, 1068, 0.19, 0.13, 'triangle', 0.009)
+  }
+  breathe() {
+    this.air(355, 876, 0.57, 0.14, 0.65)
+    this.tone(246, 368, 0.53, 0.08, 'sine', 0.08)
+  }
   stoneBreak(pan: number) {
     this.tone(78, 34, .28, .39, 'triangle', 0, pan)
     this.tone(335, 218, .26, .19, 'sine', .01, pan)

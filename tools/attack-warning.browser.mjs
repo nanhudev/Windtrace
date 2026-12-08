@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
+import { sampleCombatPerformance, verifyDuel } from './duel.browser.mjs'
 
 const { browser, page } = await launch()
 page.setDefaultTimeout(35_000)
+const errors = []
+page.on('pageerror', (error) => errors.push(error.message))
 page.on('console', (message) => {
-  if (message.type() === 'error') console.error(message.text())
+  if (message.type() !== 'error' && !/INVALID_(VALUE|OPERATION|ENUM)|shader error/i.test(message.text())) return
+  errors.push(message.text())
+  console.error(message.text())
 })
 
 const waitForStage = (stage) =>
@@ -84,10 +89,11 @@ async function verifyTrial() {
     }
     // Only draw the measured frames. The trial still advances through its own simulation and inputs.
     Film.prototype.render = function (...args) {
+      if (check.benchmark) return render.apply(this, args)
       if (!check.renderNext) return
       check.renderNext = false
       render.apply(this, args)
-      if (check.marker?.isSprite && check.hold !== 'parry') {
+      if (check.marker && (check.hold === 'charge' || check.hold === 'flash' || check.marker.isSprite)) {
         const p = check.marker.position.clone().project(args[1])
         check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
       } else check.point = null
@@ -118,14 +124,14 @@ async function verifyTrial() {
       tick.call(this, dt)
       if (!this.practice || this.mode !== 'play') return
       const enemy = this.enemies[0]
-      const marker = enemy && this.scene.getObjectByName('attack-warning-' + enemy.id)
+      const marker = enemy && this.effects.signals.marker(enemy.id)
       if (check.next === 'charge' && marker?.visible && enemy.secondsToCue > 0) {
         check.chargeAt ??= this.elapsed
         if (this.elapsed - check.chargeAt >= 0.07)
           hold('charge', 'flash', marker, enemy.rig.tip)
       } else if (check.next === 'flash' && enemy?.flash && marker?.visible) {
         check.flashAt = this.elapsed
-        check.flashTexture = marker.material.map.name
+        check.flashTexture = marker.material.uniforms.mode.value
         check.cuesAtFlash = check.cues
         hold('flash', 'parry', marker, enemy.rig.tip)
       } else if (check.next === 'parry') {
@@ -138,6 +144,8 @@ async function verifyTrial() {
           check.cueDismissed = !marker?.visible
           // Set the target below the execution threshold while exercising the real input path.
           enemy.hp = 10
+          enemy.consumeFinish()
+          this.trialEnemy = null
           const p = this.physics.pos
           check.reachEnemy = this.spawn('roamer', p.x, p.z - 5.6)
           check.reachEnemy.enter('broken', 20)
@@ -172,6 +180,7 @@ async function verifyTrial() {
   await resume()
   await waitForStage('parry')
   await page.getByText('精准防反', { exact: true }).waitFor()
+  await page.getByText(/^完美 \+\d+ ms$/).waitFor()
   await saveFrame('parry', await nextFrame())
   const details = await page.evaluate(() => {
     const { chargeAt, flashAt, guardAt, parryAt, parryFilm, window: guardWindow, hp, cueDismissed, anchorError, flashTexture, cuesAtFlash } = window.warningCheck
@@ -184,7 +193,7 @@ async function verifyTrial() {
   const flashToParryMs = Math.round((details.parryAt - details.flashAt) * 1000)
   const activeGuardToParryMs = Math.round((details.parryAt - details.guardAt) * 1000)
   assert.equal(details.guardWindow, 0.21)
-  assert.equal(details.flashTexture, 'White parry cross')
+  assert.equal(details.flashTexture, 1)
   assert.equal(details.cuesAtFlash, 1)
   assert.ok(flashToParryMs >= 220 && flashToParryMs <= 250, 'Unexpected flash-to-contact time: ' + flashToParryMs)
   assert.ok(activeGuardToParryMs > 150 && activeGuardToParryMs < 210, 'Unexpected timing inside the active parry interval: ' + activeGuardToParryMs)
@@ -223,6 +232,13 @@ try {
     console.error(error)
     failures.push(error)
   }
+  try {
+    await sampleCombatPerformance(page)
+  } catch (error) {
+    console.error(error)
+    failures.push(error)
+  }
+  await page.setViewportSize({ width: 480, height: 270 })
   const failedChecks = []
   for (const [mode, receipt] of [
     ['mechanics', 'V03-combat'], ['systems', 'V03-systems'], ['techniques', 'V03-techniques'],
@@ -243,6 +259,12 @@ try {
     }
   }
 
+  try {
+    await verifyDuel(page, url)
+  } catch (error) {
+    console.error(error)
+    failures.push(error)
+  }
   await page.setViewportSize({ width: 480, height: 270 })
   page.on('request', (request) => {
     if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return
@@ -271,7 +293,8 @@ try {
   assert.equal(uniqueKills.length, spawned)
   assert.equal(visited.length, 6)
   assert.ok(kills.filter((enemy) => enemy.area === '三连断拱门').length >= 3)
-  if (failures.length) throw new AggregateError(failures, 'The first trial failed')
+  assert.deepEqual(errors, [], 'Chrome reported console, WebGL or JavaScript errors')
+  if (failures.length) throw new AggregateError(failures, 'The combat checks failed')
 } finally {
   await browser.close()
 }

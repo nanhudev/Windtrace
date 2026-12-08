@@ -140,7 +140,7 @@ export async function boot(sound: Sound) {
   if (inspectTraveler) return
   let running = false
   let frameTime = 0
-  const cameraOptions = { drawn: false, target: null as T.Vector3 | null }
+  const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
   const frame = (stamp: number) => {
     if (!qa && game.mode === 'title' && stamp - prev < 15) return
@@ -254,14 +254,16 @@ export async function boot(sound: Sound) {
       if (session.settings.reducedFlash || shake === 0) camera.impact = 0
       else if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse * shake)
       cameraOptions.drawn = game.hero.carry.state !== 'sheathed'
-      cameraOptions.target = game.cameraTarget
+      cameraOptions.target = game.lock.target?.rig.root.position ?? game.cameraTarget
+      cameraOptions.locked = !!game.lock.target
+      cameraOptions.targetHeight = game.lock.target ? game.lock.target.spec.h * 0.66 : 1.3
       camera.update(
         dt,
         position,
         speed,
         input,
         physics,
-        Math.max(game.film, game.sheathCinema * 0.7),
+        Math.max(game.film, game.sheathCinema * 0.7, game.finisherFocus * 1.34),
         game.hitDirection,
         cameraOptions,
       )
@@ -317,6 +319,9 @@ export async function boot(sound: Sound) {
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
     effects.present()
+    if (game.mode === 'play')
+      effects.signals.present(game.enemies, active, game.lock.target, position, physics.facing, session.settings.reducedFlash)
+    else effects.signals.hideTactical()
     film.cpuSimulation = performance.now() - started
     const backdrop = game.flow.state
     film.blur = freeze() ? backdrop.mode !== 'opening' && backdrop.panel === 'settings' ? .27 : 1 : 0
@@ -328,9 +333,11 @@ export async function boot(sound: Sound) {
         scene,
         active,
         frameTime || nowT,
-        game.mode === 'title' || game.mode === 'opening' ? 0 : game.film,
+        game.mode === 'title' || game.mode === 'opening' ? 0 :
+          game.film * (session.settings.reducedFlash ? .55 : 1),
         game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
         gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
+        game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
       )
     } finally {
       horizon.restore()

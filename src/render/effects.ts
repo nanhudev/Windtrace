@@ -1,6 +1,7 @@
 import { BladeTrails } from './blade-trails'
 import { WindSlashWave } from './wind-slash-wave'
 import { TechniqueEffects, type BladeTone } from './technique-effects'
+import { CombatSignals } from './combat-signals'
 import { groundSun } from './daylight'
 import * as T from 'three'
 import { WIND_SLASH_STAGE, clamp } from '../core/config'
@@ -10,9 +11,8 @@ const V = () => new T.Vector3(),
   tmp = new T.Object3D(),
   tangent = V(),
   lift = V(),
-  fleck = V()
-const warningLead = 0.34
-const warningTail = 0.14
+  fleck = V(),
+  tintColor = new T.Color()
 const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
@@ -32,12 +32,11 @@ export class Effects {
   player = new T.Vector3()
   onAbsorb = (_gilded: boolean) => {}
   readonly techniques: TechniqueEffects
+  readonly signals: CombatSignals
   private halo: T.LineLoop
   private haloTime = 0
   private highlight: T.Sprite
   private shineTime = 0
-  private ring: T.LineLoop
-  private ringTime = 0
   private particles: Particle[] = Array.from({ length: 360 }, () => ({
     p: V(), v: V(), color: new T.Color(), t: 0, max: 0, size: 0, homing: false, fromParry: false,
     home: { from: V(), phase: 0, last: false, gilded: false },
@@ -47,60 +46,19 @@ export class Effects {
   readonly trails = new BladeTrails()
   readonly windSlash = new WindSlashWave()
   sparks: T.InstancedMesh
-  private marks = new Map<number, T.Sprite>()
-  private warningFlare: T.CanvasTexture
-  private warningCross: T.CanvasTexture
   private shadows = new Map<number, GroundContact>()
   private shadowBatch: T.InstancedMesh
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
   private flare: T.CanvasTexture
   private cutSeams: CutSeam[]
-  private shockMesh = new T.RingGeometry(0.86, 1, 72)
-  private shockwaves = Array.from({ length: 16 }, () => ({
-    mesh: new T.Mesh(this.shockMesh, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })),
-    age: 0, radius: 0,
-  }))
-  private shockCursor = 0
-  private waveShape: T.ShapeGeometry
+
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
   private debugPositions = new T.BufferAttribute(new Float32Array((6 + 26 * maxContacts) * 3), 3).setUsage(T.DynamicDrawUsage)
   private debugCount = 0
   constructor(public scene: T.Object3D) {
     this.techniques = new TechniqueEffects(scene)
-    for (const { mesh } of this.shockwaves) {
-      mesh.visible = false
-      mesh.rotation.x = -Math.PI / 2
-      scene.add(mesh)
-    }
-    const blade = new T.Shape()
-    blade.moveTo(-1.12, -0.33)
-    blade.quadraticCurveTo(-0.48, 0.92, 1.18, 0.28)
-    blade.quadraticCurveTo(0.24, 0.64, -1.12, -0.33)
-    this.waveShape = new T.ShapeGeometry(blade, 24)
-
-    const ringGeometry = new T.BufferGeometry().setFromPoints(
-      Array.from({ length: 64 }, (_, j) => {
-        const a = (j * 6.283185) / 64
-        return new T.Vector3(
-          Math.cos(a),
-          Math.sin(a) * 0.83,
-          0.035 * Math.sin(a * 3),
-        )
-      }),
-    )
-    this.ring = new T.LineLoop(
-      ringGeometry,
-      new T.LineBasicMaterial({
-        color: new T.Color(3.5, 0.89, 0.14),
-        transparent: true,
-        depthWrite: false,
-        blending: T.AdditiveBlending,
-      }),
-    )
-    this.ring.visible = false
-    this.ring.renderOrder = 4
-    scene.add(this.ring)
+    this.signals = new CombatSignals(scene)
     const spike = new T.BufferGeometry()
     spike.setAttribute(
       'position',
@@ -188,73 +146,6 @@ export class Effects {
       c.closePath()
       c.fill()
     })
-    this.warningFlare = tex((c) => {
-      c.translate(64, 64)
-      c.save()
-      c.scale(1, 0.58)
-      const spill = c.createRadialGradient(0, 0, 0, 0, 0, 61)
-      spill.addColorStop(0, 'rgba(255,158,65,0.75)')
-      spill.addColorStop(0.43, 'rgba(249,121,40,0.25)')
-      spill.addColorStop(1, 'rgba(239,99,25,0)')
-      c.fillStyle = spill
-      c.fillRect(-64, -64, 128, 128)
-      c.restore()
-
-      // A thin copper edge gives the bright core contrast against sunlit grass.
-      const edge = c.createLinearGradient(-59, 0, 59, 0)
-      edge.addColorStop(0, 'rgba(82,34,21,0)')
-      edge.addColorStop(0.24, 'rgba(101,42,23,0.64)')
-      edge.addColorStop(0.5, 'rgba(112,46,24,0.92)')
-      edge.addColorStop(0.76, 'rgba(101,42,23,0.64)')
-      edge.addColorStop(1, 'rgba(82,34,21,0)')
-      c.fillStyle = edge
-      c.beginPath()
-      c.moveTo(-59, 0)
-      c.quadraticCurveTo(-22, -3, 0, -13)
-      c.quadraticCurveTo(22, -3, 59, 0)
-      c.quadraticCurveTo(22, 3, 0, 13)
-      c.quadraticCurveTo(-22, 3, -59, 0)
-      c.fill()
-
-      const light = c.createLinearGradient(-56, 0, 56, 0)
-      light.addColorStop(0, 'rgba(255,131,56,0)')
-      light.addColorStop(0.27, 'rgba(255,186,103,0.82)')
-      light.addColorStop(0.5, '#fff6df')
-      light.addColorStop(0.73, 'rgba(255,186,103,0.82)')
-      light.addColorStop(1, 'rgba(255,131,56,0)')
-      c.fillStyle = light
-      c.beginPath()
-      c.moveTo(-56, 0)
-      c.quadraticCurveTo(-18, -2, 0, -8)
-      c.quadraticCurveTo(18, -2, 56, 0)
-      c.quadraticCurveTo(18, 2, 0, 8)
-      c.quadraticCurveTo(-18, 2, -56, 0)
-      c.fill()
-    })
-    this.warningFlare.name = 'Weapon tip warning'
-    this.warningFlare.colorSpace = T.SRGBColorSpace
-    this.warningCross = tex((c) => {
-      const core = c.createRadialGradient(64, 64, 1, 64, 64, 59)
-      core.addColorStop(0, 'rgba(255,255,255,0.97)')
-      core.addColorStop(0.22, 'rgba(235,245,255,0.3)')
-      core.addColorStop(0.70, 'rgba(218,238,255,0.06)')
-      core.addColorStop(1, 'rgba(218,238,255,0)')
-      c.fillStyle = core
-      c.fillRect(0, 0, 128, 128)
-      c.beginPath()
-      c.moveTo(5, 64)
-      c.quadraticCurveTo(58, 61, 64, 14)
-      c.quadraticCurveTo(70, 61, 123, 64)
-      c.quadraticCurveTo(70, 67, 64, 114)
-      c.quadraticCurveTo(58, 67, 5, 64)
-      c.lineWidth = 3.5
-      c.strokeStyle = 'rgba(30,34,43,0.83)'
-      c.stroke()
-      c.fillStyle = '#ffffff'
-      c.fill()
-    })
-    this.warningCross.name = 'White parry cross'
-    this.warningCross.colorSpace = T.SRGBColorSpace
     this.highlight = new T.Sprite(
       new T.SpriteMaterial({
         map: this.flare,
@@ -357,67 +248,17 @@ export class Effects {
     spot.size = size * (1 + 0.18 * air)
   }
   warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number, white: boolean, red = false) {
-    let mark = this.marks.get(id)
-    if (secondsToCue > warningLead || secondsToCue <= -warningTail) {
-      if (mark) mark.visible = false
-      return
-    }
-    if (!mark) {
-      const edge = new T.Sprite(
-        new T.SpriteMaterial({
-          map: this.warningFlare,
-          depthWrite: false,
-        }),
-      )
-      const axis = V()
-      edge.onBeforeRender = (_renderer, _scene, camera) => {
-        axis.subVectors(tip, base).transformDirection(camera.matrixWorldInverse)
-        if (axis.x * axis.x + axis.y * axis.y > 0.035)
-          edge.material.rotation = Math.atan2(axis.y, axis.x)
-      }
-      edge.name = 'attack-warning-' + id
-      edge.renderOrder = 5
-      this.scene.add(edge)
-      this.marks.set(id, edge)
-      mark = edge
-    }
-
-    mark.visible = true
-    mark.position.copy(tip)
-    if (white) {
-      const fade = clamp(1 + secondsToCue / warningTail, 0, 1)
-      mark.material.map = this.warningCross
-      mark.material.color.setRGB(1.5, 1.5, 1.5)
-      mark.material.opacity = Math.sqrt(fade)
-      mark.scale.set(0.80 + 0.18 * fade, 0.59 + 0.24 * fade, 1)
-    } else {
-      mark.material.map = this.warningFlare
-      const progress = 1 - secondsToCue / warningLead
-      mark.material.color.setRGB(
-        1.12 + 0.50 * progress,
-        (red ? 0.29 : 0.44) + 0.26 * progress,
-        (red ? 0.15 : 0.23) + 0.09 * progress,
-      )
-      mark.material.opacity = 0.80 + 0.18 * progress
-      mark.scale.set(0.76 + 0.14 * progress, 0.46 + 0.07 * progress, 1)
-    }
+    this.signals.warn(id, base, tip, secondsToCue, white, red)
   }
   hideShadow(id: number) {
     const spot = this.shadows.get(id)
     if (spot) spot.opacity = 0
   }
   remove(id: number) {
-    const mark = this.marks.get(id)
-    if (mark) {
-      mark.removeFromParent()
-      mark.material.dispose()
-      this.marks.delete(id)
-    }
+    this.signals.clearCue(id)
     this.shadows.delete(id)
   }
   warmTextures(renderer: T.WebGLRenderer) {
-    renderer.initTexture(this.warningFlare)
-    renderer.initTexture(this.warningCross)
     renderer.initTexture(this.flare)
     for (const seam of this.cutSeams) renderer.initTexture(seam.sprite.material.map!)
   }
@@ -478,32 +319,10 @@ export class Effects {
     }
   }
   shock(p: T.Vector3, radius: number, tint: number) {
-    const wave = this.shockwaves.find(slot => !slot.mesh.visible) ?? this.shockwaves[this.shockCursor]
-    this.shockCursor = (this.shockCursor + 1) % this.shockwaves.length
-    const { mesh } = wave
-    wave.age = 0
-    wave.radius = radius
-    mesh.material.color.setHex(tint)
-    mesh.material.opacity = .68
-    mesh.position.copy(p).y += 0.045
-    mesh.scale.setScalar(0.25)
-    mesh.visible = true
-    this.dust(p, 24, 1.4)
+    this.signals.shock(p, radius, tintColor.setHex(tint))
   }
-  private arrowShape = (() => {
-    const g = new T.BufferGeometry()
-    const p = [0,0,.46,-.087,0,-.03,0,0,-1.2,.087,0,-.03,0,-.087,-.03,0,.087,-.03]
-    g.setAttribute('position',new T.Float32BufferAttribute(p,3))
-    g.setIndex([0,1,2,0,2,3,0,4,2,0,2,5])
-    return g
-  })()
-  crescent(arrow = false) {
-    const mesh = new T.Mesh(arrow ? this.arrowShape : this.waveShape, new T.MeshBasicMaterial({
-      color: arrow ? new T.Color(.48,2.25,1.53) : new T.Color(2.9,0.34,0.12), transparent: true,
-      blending: T.AdditiveBlending, side: T.DoubleSide, depthWrite: false,
-    }))
-    this.scene.add(mesh)
-    return mesh
+  crescent(ranged = false) {
+    return this.signals.projectile(ranged)
   }
   bladeTrace(
     root: T.Vector3,
@@ -540,26 +359,7 @@ export class Effects {
     tangent.subVectors(after, before)
     if (tangent.lengthSq() < 1e-7) tangent.set(1, 0, 0)
     tangent.normalize()
-    lift.crossVectors(tangent, up)
-    if (lift.lengthSq() < 0.001) lift.set(1, 0, 0)
-    lift.normalize()
-    const windSlash = stage === WIND_SLASH_STAGE
-    const count = execute ? 38 : lethal || stage >= 2 ? 22 : 13
-    for (let i = 0; i < count; i++) {
-      const life = 0.12 + Math.random() * (execute ? 0.34 : 0.2),
-        speed = (2.2 + Math.random() * 5.1) * (windSlash ? 1.42 : 1)
-      const velocity = fleck.copy(tangent)
-        .multiplyScalar(speed * (i % 5 === 0 ? -0.54 : 1))
-        .addScaledVector(lift, (Math.random() - 0.5) * (windSlash ? 2.05 : 3.4))
-        .addScaledVector(up, 0.65 + Math.random() * (windSlash ? 1.3 : 3))
-      const p = this.spark(point, life, .043 + Math.random() * (execute ? .083 : .069))
-      p.v.copy(velocity)
-      if (tone === 'ember') p.color.setRGB(4.3, 1.55, .27)
-      else if (tone === 'jade') p.color.setRGB(.32, 3.42, 2.35)
-      else if (windSlash) p.color.setRGB(2.18, .76 + Math.random() * .83, 4.12)
-      else if (stage === 3 || i % 4 === 0) p.color.setRGB(3.6, 1.64, .38)
-      else p.color.setRGB(1.78, 2.15 + Math.random(), 2.85)
-    }
+    this.signals.impact(point, tangent, execute || tone === 'ember' || stage === 3 ? 2 : tone === 'jade' ? 1 : 4)
     this.glint(point, stage === 3)
     if (execute) {
       const seam = this.cutSeams.reduce((a, b) => a.time <= b.time ? a : b)
@@ -569,14 +369,10 @@ export class Effects {
     }
   }
   clash(p: T.Vector3, yaw: number) {
-    this.ringTime = 0.3
-    this.ring.position.copy(p)
-    this.ring.rotation.set(-0.33, yaw + 0.28, -0.49)
-    this.ring.visible = true
+    this.signals.impact(p, scratch.set(Math.sin(yaw), 0, Math.cos(yaw)), 0)
   }
   startWindSlash(origin: T.Vector3, facing: number, tone: BladeTone = 'default') {
     this.windSlash.start(origin, facing, tone)
-    this.ringTime = Math.min(this.ringTime, 0.055)
     for (const particle of this.particles)
       if (particle.t > 0 && particle.fromParry) particle.t = Math.min(particle.t, 0.04)
   }
@@ -616,28 +412,19 @@ export class Effects {
     }
   }
   resetField() {
-    this.haloTime = this.shineTime = this.ringTime = 0
+    this.haloTime = this.shineTime = 0
+    this.signals.reset()
     this.activeSparks = this.sparkCursor = 0
     for (const p of this.particles) p.t = 0
     this.windSlash.clear()
     this.techniques.clear()
     this.shadows.clear()
     for (const seam of this.cutSeams) seam.time = 0
-    for (const { mesh } of this.shockwaves) mesh.visible = false
-    this.shockCursor = 0
+
     this.update(0)
   }
   update(dt: number) {
-    for (const wave of this.shockwaves) {
-      if (!wave.mesh.visible) continue
-      wave.age += dt
-      if (wave.age >= 0.46) wave.mesh.visible = false
-      else {
-        const remaining = 1 - wave.age / 0.46
-        wave.mesh.material.opacity = 0.68 * remaining
-        wave.mesh.scale.setScalar(wave.radius * (1 - remaining ** 2))
-      }
-    }
+    this.signals.tick(dt)
     this.windSlash.update(dt)
     this.techniques.update(dt)
     let contacts = 0
@@ -677,15 +464,6 @@ export class Effects {
       this.halo.scale.setScalar(0.36 + 1.44 * Math.sqrt(u))
       ;(this.halo.material as T.LineBasicMaterial).opacity = 1 - u
     }
-    this.ringTime = Math.max(0, this.ringTime - dt)
-    this.ring.visible = this.ringTime > 0
-    if (this.ring.visible) {
-      const k = 1 - this.ringTime / 0.3
-      this.ring.scale.setScalar(0.14 + 1.34 * Math.sqrt(k))
-      ;(this.ring.material as T.LineBasicMaterial).opacity =
-        (1 - k) * (1 - k) * 0.82
-    }
-
     const drag = Math.exp(-2.6 * dt)
     for (const s of this.particles) {
       if (s.t <= 0) continue
