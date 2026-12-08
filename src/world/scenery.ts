@@ -207,6 +207,7 @@ export class Sculpt {
         )
     for (let i = 1; i < 7; i++)
       this.tri('stone', rings[3][0], rings[3][i + 1], rings[3][i], col)
+    this.physics.cameraHull(rings.flat())
   }
   rock(x: number, z: number, s: number, col: string, collide: boolean) {
     const y = height(x, z) - 0.19 * s,
@@ -241,6 +242,7 @@ export class Sculpt {
         )
     for (let i = 1; i < n - 1; i++)
       this.tri('stone', all[3][0], all[3][i], all[3][i + 1], col)
+    this.physics.cameraHull(all.flat())
     if (collide) this.physics.rock(x, z, 0.67 * s, 0.8 * s)
   }
   crown(
@@ -513,6 +515,7 @@ export class Sculpt {
           color,
           0.88,
         )
+      const hull = [...front, ...back]
       if (!partial || j < 4 || j > 10) {
         const top = base + leg + outer + 0.17
         const fa = point(a, outer, depth * 0.47),
@@ -531,7 +534,9 @@ export class Sculpt {
         )
         this.quad('stone', bb, cap(bb), cap(ba), ba, '#999e87')
         this.quad('stone', cap(fa), cap(ba), cap(bb), cap(fb), '#adb194')
+        hull.push(cap(fa), cap(fb), cap(ba), cap(bb))
       }
+      this.physics.cameraHull(hull)
       const m = (a + b) / 2
       this.physics.block(
         cx + Math.cos(m) * (r + 0.335),

@@ -135,7 +135,7 @@ async function boot() {
       if (game.mode === 'play')
         visualTime +=
           dt * (game.stop > 0 ? 0 : game.slow > 0 ? TUNE.combat.slow : 1)
-      camera.impact = Math.max(camera.impact, game.pulse)
+      if (game.mode==='play') camera.impact = Math.max(camera.impact, game.pulse)
       camera.update(dt, position, speed, input, physics, game.film,game.hitDirection)
       active = camera.camera
       if (game.debug) {
