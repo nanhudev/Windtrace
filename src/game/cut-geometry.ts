@@ -62,6 +62,7 @@ function intersectEdges(
   }
 }
 function partOf(mesh: T.Object3D) {
+  if (mesh.name === 'SculptedMantle') return 'Cape'
   for (let n: T.Object3D | null = mesh; n; n = n.parent)
     if (
       /^(Weapon|Sheath|Chest|Pelvis|Head|Cape|Scarf|Tail|Thigh[LR]|Shin[LR]|Arm[LR]|Fore[LR]|Leg\w*|Knee\w*|Paw\w*)$/.test(
@@ -87,6 +88,19 @@ const vecs = [v(), v(), v()],
   normal = v()
 const box = new T.Box3(),
   sphere = new T.Sphere()
+// Cut the sampled pose rather than the neutral skin used to author the mesh.
+function posedPositions(mesh: T.Mesh) {
+  if (!(mesh instanceof T.SkinnedMesh)) return undefined
+  mesh.updateMatrixWorld(true)
+  return Array.from({ length: mesh.geometry.attributes.position.count }, (_, i) =>
+    mesh.getVertexPosition(i, v()).applyMatrix4(mesh.matrixWorld))
+}
+function posedJoint(mesh: T.SkinnedMesh, vertex: number, root: T.Object3D) {
+  const indices = mesh.geometry.attributes.skinIndex, weights = mesh.geometry.attributes.skinWeight
+  let slot = 0
+  for (let i = 1; i < 4; i++) if (weights.getComponent(vertex,i) > weights.getComponent(vertex,slot)) slot = i
+  return jointBone(mesh.skeleton.bones[indices.getComponent(vertex,slot)], root)
+}
 function sweepDirection(sw: Sweep) {
   return sw.b1.clone().sub(sw.b0).add(delta.subVectors(sw.a1, sw.a0)).normalize()
 }
@@ -117,6 +131,7 @@ export function findCut(
   let best: ContactPlane | null = null,
     error = Infinity
   const motion = sweepDirection(sw)
+  const samples = new Map<T.Mesh, T.Vector3[]>()
   for (const triangle of [
     new T.Triangle(sw.a0, sw.b0, sw.b1),
     new T.Triangle(sw.a0, sw.b1, sw.a1),
@@ -132,8 +147,16 @@ export function findCut(
       const part = partOf(obj)
       if (part === 'Weapon' || part === 'Sheath' || part === 'Scarf') return
       const g = obj.geometry
-      if (!g.boundingSphere) g.computeBoundingSphere()
-      sphere.copy(g.boundingSphere!).applyMatrix4(obj.matrixWorld)
+      let posed = samples.get(obj)
+      if (!posed && obj instanceof T.SkinnedMesh) {
+        posed = posedPositions(obj)!
+        samples.set(obj, posed)
+      }
+      if (posed) sphere.setFromPoints(posed)
+      else {
+        if (!g.boundingSphere) g.computeBoundingSphere()
+        sphere.copy(g.boundingSphere!).applyMatrix4(obj.matrixWorld)
+      }
       if (
         !box.intersectsSphere(sphere) ||
         Math.abs(plane.distanceToPoint(sphere.center)) > sphere.radius
@@ -144,9 +167,9 @@ export function findCut(
         count = ix?.count ?? pos.count
       for (let j = 0; j < count; j += 3) {
         for (let k = 0; k < 3; k++) {
-          vecs[k]
-            .fromBufferAttribute(pos, ix ? ix.getX(j + k) : j + k)
-            .applyMatrix4(obj.matrixWorld)
+          const i = ix ? ix.getX(j + k) : j + k
+          if (posed) vecs[k].copy(posed[i])
+          else vecs[k].fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld)
           dist[k] = plane.distanceToPoint(vecs[k])
         }
         if (dist.every((x) => x > EPS) || dist.every((x) => x < -EPS)) continue
@@ -289,17 +312,22 @@ export function bakeBody(
   articulate = true,
 ): BodyPart[][] {
   const sections = new Map<T.Object3D, Section>()
-  const plane = cut && new T.Plane().setFromNormalAndCoplanarPoint(cut.normal, cut.point)
-  root.updateWorldMatrix(true, true)
-  root.traverseVisible((obj) => {
-    if (!(obj instanceof T.Mesh) || obj.name === 'DistantSilhouette') return
-    const bone = articulate ? jointBone(obj, root) : root
+  const sectionFor = (bone: T.Object3D) => {
     let section = sections.get(bone)
     if (!section) {
       section = { halves: [makeHalf(), makeHalf()], edges: [] }
       sections.set(bone, section)
     }
-    const { halves, edges } = section
+    return section
+  }
+  const plane = cut && new T.Plane().setFromNormalAndCoplanarPoint(cut.normal, cut.point)
+  root.updateWorldMatrix(true, true)
+  root.traverseVisible((obj) => {
+    if (!(obj instanceof T.Mesh) || obj.name === 'DistantSilhouette') return
+    const skin = obj instanceof T.SkinnedMesh ? obj : undefined
+    const bone = articulate ? skin ? root.getObjectByName('Chest') ?? root : jointBone(obj, root) : root
+    const { halves, edges } = sectionFor(bone)
+    const closed = obj.name !== 'SculptedMantle'
     const g = obj.geometry,
       pos = g.attributes.position,
       uv = g.attributes.uv,
@@ -315,11 +343,22 @@ export function bakeBody(
         : [{ start: 0, count: idx?.count ?? pos.count, materialIndex: 0 }]
     const vertices: Vertex[] = [],
       ds: number[] = []
+    const posed = posedPositions(obj)
+    const direction = new T.Vector4()
+    const joints = articulate && skin && closed
+      ? Array.from({ length: pos.count }, (_, i) => posedJoint(skin, i, root)) : undefined
     for (let i = 0; i < pos.count; i++) {
-      const p = v().fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld)
+      const p = posed?.[i] ?? v().fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld)
+      const n = v().fromBufferAttribute(norm, i)
+      if (skin) {
+        // Transform a direction with w=0 so that joint translation does not skew the normal.
+        direction.set(n.x,n.y,n.z,0)
+        skin.applyBoneTransform(i,direction)
+        n.set(direction.x,direction.y,direction.z)
+      }
       vertices.push({
         p,
-        n: v().fromBufferAttribute(norm, i).applyNormalMatrix(ns),
+        n: n.applyNormalMatrix(ns),
         uv: uv ? new T.Vector2(uv.getX(i), uv.getY(i)) : new T.Vector2(),
         c: col
           ? new T.Color(col.getX(i), col.getY(i), col.getZ(i))
@@ -333,22 +372,25 @@ export function bakeBody(
           tri = ids.map((i) => vertices[i]),
           m = mats[group.materialIndex ?? 0]
         if (!m?.visible) continue
+        const joint = joints && (joints[ids[0]] === joints[ids[1]] || joints[ids[0]] === joints[ids[2]]
+          ? joints[ids[0]] : joints[ids[1]])
+        const collisionPart = joint?.name || part
         if (!plane) {
-          append(halves[0], m, tri, part)
+          append(joint ? sectionFor(joint).halves[0] : halves[0], m, tri, collisionPart)
           continue
         }
         const d = ids.map((i) => ds[i])
         const onPlane = d
           .map((distance, k) => (Math.abs(distance) <= EPS ? k : -1))
           .filter((k) => k >= 0)
-        if (onPlane.length === 2)
+        if (closed && onPlane.length === 2)
           edges.push([tri[onPlane[0]].p, tri[onPlane[1]].p])
         if (d.every((x) => x >= -EPS)) {
-          append(halves[0], m, tri, part)
+          append(halves[0], m, tri, collisionPart)
           continue
         }
         if (d.every((x) => x <= EPS)) {
-          append(halves[1], m, tri, part)
+          append(halves[1], m, tri, collisionPart)
           continue
         }
         const positive: Vertex[] = [],
@@ -366,9 +408,9 @@ export function bakeBody(
             cutEdge.push(p.p)
           }
         }
-        if (cutEdge.length >= 2) edges.push([cutEdge[0], cutEdge[1]])
-        append(halves[0], m, positive, part)
-        append(halves[1], m, negative, part)
+        if (closed && cutEdge.length >= 2) edges.push([cutEdge[0], cutEdge[1]])
+        append(halves[0], m, positive, collisionPart)
+        append(halves[1], m, negative, collisionPart)
       }
   })
   const sides: BodyPart[][] = cut ? [[], []] : [[]]

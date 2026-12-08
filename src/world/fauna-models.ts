@@ -1,168 +1,127 @@
 import * as T from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { Sculpture, type Point } from '../actors/sculpt-surface'
 
 export type FaunaKind = 'birds' | 'insects' | 'deer'
-type Point = readonly [number, number, number]
-type Ring = readonly [z: number, width: number, depth: number, centerY: number]
+type Paint = { tint: number; motion: number; side: number; flex: number }
+const paint = (tint: number, motion = 0, side = 0, flex = 1): Paint => ({ tint, motion, side, flex })
 
-function surface(geometry: T.BufferGeometry, tint: number, part = 0, side = 0) {
-  const pos = geometry.getAttribute('position')
-  const color = new T.Color(tint), colors = new Float32Array(pos.count * 3)
-  const motion = new Float32Array(pos.count * 2)
-  for (let i = 0; i < pos.count; i++) {
-    const wash = .94 + .10 * Math.sin(pos.getX(i) * 17 + pos.getZ(i) * 9) + .12 * pos.getY(i)
-    colors.set([color.r * wash, color.g * wash, color.b * wash], i * 3)
-    motion.set([part, side], i * 2)
-  }
-  return geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
-    .setAttribute('faunaPart', new T.BufferAttribute(motion, 2))
+type Wing = readonly [span: number, lift: number, z: number, chord: number, thickness: number, flex: number]
+function wing(body: Sculpture<Paint>, port: number[], side: number, rows: readonly Wing[], tint: number, edge: number) {
+  const rings = rows.map(([x,y,z,chord,height,flex]) => Array.from({ length: port.length }, (_, i) => {
+    const angle = i * 2 * Math.PI / port.length
+    const crest = -Math.sin(angle)*side
+    return body.vertex([side*x,y+crest*height,z+Math.cos(angle)*chord],
+      paint(Math.cos(angle) < -.35 ? edge : tint, 1, side, flex))
+  }))
+  body.graft(port,rings[0])
+  for (let i = 1; i < rings.length; i++) body.band(rings[i-1],rings[i])
+  const [x,y,z] = rows[rows.length-1]
+  body.cap(rings.at(-1)!,[side*(x+.037),y-.012,z-.03],paint(edge,1,side))
 }
 
-function loft(rings: readonly Ring[], sides: number) {
-  const points: number[] = [], uv: number[] = [], faces: number[] = []
-  for (let row = 0; row < rings.length; row++) {
-    const [z, width, depth, y] = rings[row]
-    for (let i = 0; i <= sides; i++) {
-      const u = i / sides, angle = u * Math.PI * 2
-      points.push(width * Math.cos(angle), y + depth * Math.sin(angle), z)
-      uv.push(u, row / (rings.length - 1))
-      if (row && i) {
-        const at = points.length / 3 - 1, back = at - sides - 1
-        faces.push(back - 1, back, at, back - 1, at, at - 1)
-      }
+function bird(body: Sculpture<Paint>) {
+  const rows = [
+    [-.496,.079,.007,.013],[-.423,.13,.015,.017],[-.289,.092,.047,.01],
+    [-.179,.122,.082,0],[.103,.134,.119,.006],[.192,.095,.089,.04],
+    [.259,.073,.073,.088],[.321,.069,.073,.115],[.371,.046,.047,.108],
+    [.401,.026,.023,.089],
+  ] as const
+  const rings = rows.map(([z,w,d,y], i) => body.ring([0,y,z],w,d,12,'front', angle =>
+    paint(i === 9 ? 0x564637 : Math.sin(angle)<-.22 ? 0xbda487 : 0x77665a,
+      i > 4 ? 3 : 0,0,i > 6 ? 1 : (i-4)*.36),.77))
+  const openings = [{start:10,span:4},{start:4,span:4}]
+  for (let i = 1; i < rings.length; i++) body.band(rings[i-1],rings[i],i===4?openings:[])
+  body.cap(rings[0],[0,.009,-.477],paint(0x715e52),true)
+  body.cap(rings.at(-1)!,[0,.081,.455],paint(0x4b3f36,3))
+  for (const side of [-1,1])
+    wing(body,body.port(rings[3],rings[4],openings[side>0?0:1].start,4),side,[
+      [.17,.020,.009,.155,.032,.12],[.28,.043,.01,.175,.036,.42],
+      [.43,.051,-.017,.143,.025,.78],[.60,.037,-.078,.101,.012,1],
+      [.75,.014,-.152,.052,.006,1],[.84,-.003,-.233,.014,.003,1],
+    ],0x947a68,0x62554d)
+}
+
+function insect(body: Sculpture<Paint>) {
+  const rows = [[-.165,.027,.024],[-.105,.04,.035],[.075,.035,.033],[.152,.022,.025]] as const
+  const rings = rows.map(([z,w,d]) => body.ring([0,0,z],w,d,12,'front',() => paint(0x796447)))
+  const openings = [{start:10,span:4},{start:4,span:4}]
+  for (let i = 1; i < rings.length; i++) body.band(rings[i-1],rings[i],i===2?openings:[])
+  body.cap(rings[0],[0,0,-.184],paint(0x796447),true)
+  body.cap(rings.at(-1)!,[0,.012,.172],paint(0x796447))
+  for (const side of [-1,1])
+    wing(body,body.port(rings[1],rings[2],openings[side>0?0:1].start,4),side,[
+      [.063,.006,.006,.124,.013,.20],[.137,.031,.037,.214,.022,.46],
+      [.294,.044,.073,.217,.024,.91],
+      [.456,.018,.17,.102,.013,1],[.49,.002,.229,.024,.006,1],
+    ],0xe5ad84,0xc5856c)
+  const lamp = [[-.219,.016,.018],[-.162,.055,.045],[-.054,.064,.051],[.022,.040,.033]] as const
+  const glows = lamp.map(([z,x,y]) => body.ring([0,0,z],x,y,8,'front',() => paint(0xf7ce7f,5)))
+  for (let i = 1; i < glows.length; i++) body.band(glows[i-1],glows[i])
+  body.cap(glows[0],[0,0,-.224],paint(0xf7ce7f,5),true)
+  body.cap(glows.at(-1)!,[0,0,.041],paint(0xf7ce7f,5))
+}
+
+function deer(body: Sculpture<Paint>) {
+  const rows = [
+    [-.637,.742,.014,.015],[-.552,.739,.059,.036],[-.453,.689,.16,.169],
+    [-.267,.681,.209,.214],[-.064,.648,.167,.173],[.167,.674,.162,.192],
+    [.356,.703,.187,.210],[.458,.797,.129,.207],[.514,.931,.102,.211],
+    [.589,1.045,.095,.138],[.674,1.064,.079,.085],[.760,1.017,.052,.054],
+    [.788,1.011,.039,.036],
+  ] as const
+  const rings = rows.map(([z,y,w,d],i) => {
+    const ring = body.ring([0,y,z],w,d,16,'front',angle =>
+      paint(i===12 ? 0x584538 : Math.sin(angle)<-.38 ? 0xbb926a : 0x9f7553,
+        i > 5 ? 2 : 0,0,i>9?1:Math.max(0,(i-5)*.23)),.85)
+    // Two lifted folds in the crown flow into the ears.
+    if (i === 9 || i === 10) for (const vertex of [ring[2],ring[6]]) {
+      const [x,h,depth] = body.points[vertex]
+      body.points[vertex] = [x*(i===9?2.55:1.44),h+(i===9?.113:.043),depth-(i===9?.133:.039)]
     }
-  }
-  const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(points, 3))
-    .setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(faces)
-  g.computeVertexNormals()
-  const normal = g.getAttribute('normal'), average = new T.Vector3(), other = new T.Vector3()
-  for (let row = 0; row < rings.length; row++) {
-    const first = row * (sides + 1), last = first + sides
-    average.fromBufferAttribute(normal, first).add(other.fromBufferAttribute(normal, last)).normalize()
-    normal.setXYZ(first, average.x, average.y, average.z)
-    normal.setXYZ(last, average.x, average.y, average.z)
-  }
-  return g
-}
-
-// A raised centre gives each thin flight feather a rounded vane and two softly shaded edges.
-function vane(edge: readonly Point[], quill: Point) {
-  const p = [...quill, ...edge.flat()], ix: number[] = [], uv = [.5, .5]
-  for (let i = 0; i < edge.length; i++) {
-    ix.push(0, i + 1, 1 + (i + 1) % edge.length)
-    uv.push(edge[i][0], edge[i][2])
-  }
-  const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(p, 3))
-    .setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setIndex(ix)
-  g.computeVertexNormals()
-  return g
-}
-
-function branch(from: Point, to: Point, base: number, tip: number, sides = 7) {
-  const a = new T.Vector3(...from), b = new T.Vector3(...to), axis = b.clone().sub(a)
-  const g = new T.CylinderGeometry(tip, base, axis.length(), sides)
-  g.applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), axis.normalize()))
-  const middle = a.lerp(b, .5)
-  return g.translate(middle.x, middle.y, middle.z)
-}
-
-function birds() {
-  const p = [
-    surface(loft([[-.31,.001,.001,.015],[-.205,.11,.084,0],[-.03,.158,.131,.006],[.142,.129,.113,.022],
-      [.227,.077,.075,.071],[.312,.083,.086,.101],[.371,.055,.064,.101],[.394,.017,.027,.097]], 16),0x967659),
-    surface(loft([[.299,.04,.027,.078],[.389,.047,.032,.079],[.452,.005,.004,.06]], 10),0x524337,3),
-    surface(loft([[-.161,.01,.006,-.08],[-.06,.099,.034,-.09],[.11,.088,.04,-.075],[.218,.008,.009,-.046]], 12),0xd8b894),
-  ]
-  for (const side of [-1, 1]) {
-    const s = side, feather = (x:number,y:number,z:number): Point => [s*x,y,z]
-    p.push(surface(vane([
-      feather(.06,0,.15),feather(.29,.021,.155),feather(.52,-.01,.098),
-      feather(.47,-.024,-.08),feather(.28,-.032,-.20),feather(.095,-.022,-.17),
-    ],feather(.28,.039,.003)),0x98775c,1,s))
-    for(let i=0;i<6;i++) {
-      const x=.22+i*.057,z=.026-i*.027, span=.12+i*.044
-      p.push(surface(vane([
-        feather(x,.015,z),feather(x+span,.006,z-.10-i*.007),
-        feather(x+span-.053,-.011,z-.171),feather(x-.032,-.018,z-.098),
-      ],feather(x+span*.46,.025,z-.08)),i%2?0x806149:0x675245,1,s))
+    return ring
+  })
+  const openings = [{start:8,span:3},{start:13,span:3}]
+  for (let i = 1; i < rings.length; i++) body.band(rings[i-1],rings[i],i===3||i===6?openings:[])
+  body.cap(rings[0],[0,.727,-.66],paint(0xc1a184),true)
+  body.cap(rings.at(-1)!,[0,1.003,.805],paint(0x554135,2))
+  for (const side of [-1,1]) {
+    for (const front of [-1,1]) {
+      const x = side*.139, z = front>0?.275:-.32, band = front>0?6:3
+      const knee = z+(front>0?.01:.124), hock = z+(front>0?-.025:-.063)
+      const port = body.port(rings[band-1],rings[band],openings[side<0?0:1].start,3)
+      const leg = [
+        [.558,.083,.097,z,.29],[.429,.064,.058,knee,.66],[.348,.049,.058,knee,1],
+        [.239,.032,.037,hock,1],[.128,.027,.030,hock,1],[.072,.038,.055,hock+.016,1],
+      ] as const
+      const joints = leg.map(([y,w,d,c,weight],i) => body.ring([x,y,c],w,d,port.length,'down',() =>
+        paint(i > 4 ? 0x5c4b3b : i > 2 ? 0x866849 : 0xa37b56,front>0?4:6,side*front,weight),.86))
+      body.graft(port,joints[0])
+      for (let i = 1; i < joints.length; i++) body.band(joints[i-1],joints[i])
+      body.cap(joints.at(-1)!,[x,.064,hock+.019],paint(0x5c4b3b,front>0?4:6,side*front))
     }
-    const eye = new T.SphereGeometry(.019,8,5).scale(.62,1,1).translate(s*.077,.139,.336)
-    p.push(surface(eye,0x231d18,3))
-    p.push(surface(branch([s*.052,-.076,.013],[s*.064,-.198,.049],.016,.01,5),0x7c5440,4))
+    // Single fork profile per antler, flattened like a folded paper cut.
+    const points: readonly Point[] = [
+      [.052,1.066,.55],[.086,1.244,.46],[.097,1.396,.38],[.132,1.355,.36],
+      [.168,1.461,.26],[.219,1.54,.206],[.203,1.426,.253],[.176,1.343,.302],
+      [.214,1.409,.317],[.248,1.435,.335],[.229,1.355,.335],[.16,1.279,.372],[.082,1.067,.55],
+    ]
+    const polygon = points.map(([x,y,z]) => body.vertex([side*x,y,z],paint(0xc3ae8c,3)))
+    const triangles = T.ShapeUtils.triangulateShape(points.map(([x,y])=>new T.Vector2(x,y)),[])
+    for (const [a,b,c] of triangles) body.indices.push(polygon[a],polygon[b],polygon[c])
   }
-  for (let i = -2; i <= 2; i++) p.push(surface(vane([
-    [i*.018-.023,.013,-.20],[i*.018+.023,.013,-.20],[i*.047+.023,-.008,-.50+Math.abs(i)*.027],
-    [i*.047-.015,-.013,-.535+Math.abs(i)*.027],
-  ],[i*.031,.025,-.359]),i===0?0x875f4b:0x614d43,2))
-  return p
-}
-
-function insects() {
-  const p = [
-    surface(loft([[-.19,0,0,0],[-.12,.047,.033,0],[.09,.035,.031,0],[.172,.015,.015,.012],[.184,0,0,0]], 10),0x574e43),
-    surface(loft([[-.20,0,0,0],[-.16,.073,.05,0],[-.015,.092,.066,0],[.039,.059,.045,0],[.06,0,0,0]], 12),0xffd069,5),
-  ]
-  for(const s of [-1,1]) {
-    const pt=(x:number,y:number,z:number):Point=>[x*s,y,z]
-    p.push(surface(vane([
-      pt(.019,.006,.09),pt(.175,.018,.27),pt(.37,.028,.32),pt(.46,.018,.235),pt(.407,.004,.1),
-      pt(.247,-.006,-.043),pt(.082,-.007,-.074),
-    ],pt(.232,.041,.126)),0xf4b989,1,s))
-    p.push(surface(vane([
-      pt(.021,.006,.045),pt(.195,.016,.018),pt(.336,.014,-.04),pt(.365,-.005,-.143),pt(.278,-.014,-.247),
-      pt(.134,-.006,-.24),pt(.037,-.006,-.122),
-    ],pt(.182,.027,-.092)),0xe9a177,1,s))
-    for(const [x,z] of [[.37,.274],[.394,.164],[.278,-.196]]) {
-      p.push(surface(vane([pt(.034,.017,.041),pt(x,.024,z),pt(x-.025,.022,z-.027)],
-        pt(x*.58,.035,z*.58)),0xa46a57,1,s))
-    }
-    p.push(surface(branch(pt(.008,.016,.126),pt(.052,.047,.227),.006,.0025,5),0x755749))
-  }
-  return p
-}
-
-function deer() {
-  const p = [
-    surface(loft([[-.52,.015,.015,.68],[-.463,.175,.21,.682],[-.28,.217,.245,.691],[-.02,.168,.193,.644],
-      [.155,.174,.205,.663],[.31,.208,.244,.696],[.425,.126,.159,.731],[.472,.023,.03,.75]],20),0xa16e48),
-    surface(loft([[-.423,.013,.026,.646],[-.353,.131,.11,.557],[-.1,.124,.09,.488],
-      [.23,.144,.111,.542],[.382,.033,.049,.555]],14),0xd7ae80),
-    surface(branch([0,.67,.27],[0,1.00,.49],.145,.101,14),0xaf7c54,2),
-    surface(loft([[.363,.014,.03,1.04],[.432,.11,.127,1.056],[.54,.108,.111,1.07],
-      [.638,.074,.073,1.032],[.731,.058,.055,1.008],[.766,.014,.02,1.011]],16),0xba8c63,2),
-    surface(loft([[.693,.038,.024,1.023],[.738,.058,.038,1.021],[.764,.024,.021,1.019],[.773,0,0,1.019]],10),0x4e3830,2),
-    surface(vane([[-.073,.759,-.485],[.075,.762,-.485],[.052,.767,-.57],[.004,.705,-.656],[-.065,.747,-.571]],
-      [0,.793,-.565]),0xd3ac83),
-  ]
-  for(const s of [-1,1]) {
-    p.push(surface(vane([[s*.055,1.116,.442],[s*.150,1.145,.422],[s*.231,1.25,.367],
-      [s*.186,1.264,.350],[s*.069,1.174,.378]],[s*.134,1.177,.410]),0xc69571,2))
-    p.push(surface(new T.SphereGeometry(.024,8,5).scale(.68,1,1).translate(s*.100,1.082,.593),0x3b3029,2))
-    for (const [from,to,r,tip] of [
-      [[.067,1.134,.447],[.18,1.395,.366],.032,.019],
-      [[.18,1.395,.366],[.257,1.564,.258],.020,.005],
-      [[.157,1.346,.38],[.19,1.486,.500],.018,.005],
-      [[.207,1.444,.332],[.311,1.513,.342],.013,.003],
-    ] as const) {
-      p.push(surface(branch([from[0]*s,from[1],from[2]],[to[0]*s,to[1],to[2]],r,tip,6),0xc2aa87,3))
-    }
-    for(const front of [-1,1]) {
-      const x=s*.144,z=front>0?.278:-.322, knee=z+(front>0?.008:.135), hock=z+(front>0?-.025:-.065)
-      const tag=s*front
-      p.push(surface(branch([x,.676,z],[x*1.04,.345,knee],front>0?.088:.108,.053),0x9d6c47,4,tag))
-      p.push(surface(branch([x*1.04,.35,knee],[x,.094,hock],.048,.031),0x936440,4,tag))
-      p.push(surface(loft([[hock-.049,.002,.01,.066],[hock-.032,.041,.066,.065],
-        [hock+.042,.045,.064,.064],[hock+.062,.007,.022,.041]],10).translate(x,0,0),0x55453a,4,tag))
-    }
-  }
-  return p
 }
 
 export function faunaGeometry(kind: FaunaKind) {
-  const parts=kind==='birds'?birds():kind==='insects'?insects():deer()
-  const geometry=mergeGeometries(parts)
-  for(const part of parts) part.dispose()
-  return geometry
+  const body = new Sculpture<Paint>()
+  if (kind === 'birds') bird(body)
+  else if (kind === 'deer') deer(body)
+  else insect(body)
+  const color = new T.Color(), colors: number[] = [], motion: number[] = []
+  for (const { tint, motion: part, side, flex } of body.styles) {
+    color.set(tint)
+    colors.push(color.r,color.g,color.b)
+    motion.push(part,side,flex)
+  }
+  return body.geometry().setAttribute('color',new T.Float32BufferAttribute(colors,3))
+    .setAttribute('faunaPart',new T.Float32BufferAttribute(motion,3))
 }

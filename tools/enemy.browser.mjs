@@ -171,15 +171,17 @@ try {
     golem.wind(attacks.guardian[2])
     let raisedBoot=0
     for(let i=0;i<72;i++){step(1);raisedBoot=Math.max(raisedBoot,golem.rig.nodes.FootR.getWorldPosition(neutral).y-boot)}
-    const normalMaps=new Set(), ormMaps=new Set()
-    for (const e of [actor,golem]) e.rig.model.traverse(node=>{
-      if(node.material?.userData.enemyFinishAtlas){
-        normalMaps.add(node.material.normalMap)
-        ormMaps.add(node.material.roughnessMap)
-      }
+    const models = ['roamer','beast','guardian','duelist','wisp'].map(kind => {
+      const e = g.spawn(kind,8,7)
+      e.pose(0)
+      const skin = e.rig.model.getObjectByName('SculptedBody')
+      let dirtyMaps = 0
+      e.rig.model.traverse(node => {
+        if (node.material?.normalMap || node.material?.roughnessMap) dirtyMaps++
+      })
+      return {kind, skinned:skin.isSkinnedMesh, vertices:skin.geometry.attributes.position.count, dirtyMaps}
     })
-    const pose = {parryLift,kneel,asymmetry:Math.abs(forwardKnee-backKnee),raisedBoot,
-      atlas:[...normalMaps,...ormMaps].map(texture=>[texture.image.width,texture.image.height]),mapCount:normalMaps.size+ormMaps.size}
+    const pose = {parryLift,kneel,asymmetry:Math.abs(forwardKnee-backKnee),raisedBoot,models}
     const gl = film.renderer.getContext().getError()
     return { defenses, crescent, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, edge, gl, pose, step: TUNE.step }
   })
@@ -201,8 +203,7 @@ try {
   assert.equal(combat.gl, 0)
   assert.ok(combat.pose.parryLift > .22 && combat.pose.kneel > .24 && combat.pose.asymmetry > .18,JSON.stringify(combat.pose))
   assert.ok(combat.pose.raisedBoot > .15,JSON.stringify(combat.pose))
-  assert.equal(combat.pose.mapCount,2)
-  assert.deepEqual(combat.pose.atlas,[[544,544],[544,544]])
+  assert.ok(combat.pose.models.every(({skinned,vertices,dirtyMaps}) => skinned && vertices > 400 && dirtyMaps === 0))
   assert.deepEqual(errors, [])
   await writeFile('QA/enemy-overhaul.json', JSON.stringify(combat, null, 2))
 } finally {

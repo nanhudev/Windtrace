@@ -322,6 +322,9 @@ export class Rig {
   dispose() {
     this.traveler?.fabric.dispose()
     this.batch.dispose()
+    if (this.kind !== 'traveler') this.model.traverse(node => {
+      if (node instanceof T.SkinnedMesh) node.skeleton.dispose()
+    })
     for (const material of this.ownedMaterials) material.dispose()
     this.ownedMaterials.clear()
     this.mixer.stopAllAction()

@@ -233,20 +233,22 @@ export class EnemyMotion {
         support = .48 * load
       } else if (wind && !wolf && !f.beat.red) {
         support = .24 * charge
-        chestRoll -= .09 * charge
+        chestRoll -= (giant ? .11 : .17) * charge
+        headYaw -= .13 * charge
       }
       if (swing && phase > beat.contact + .045) {
         const follow = smooth((phase - beat.contact - .045) * 3.5)
-        chestYaw += (beat.style === 'rising' ? -.24 : .26) * follow
+        chestYaw += (beat.style === 'rising' ? -.30 : .34) * follow
         chest += (giant ? .20 : .12) * follow
         support = -.19 * follow
       }
     } else if (broken) {
+      const weakSide = f.parrySide ?? 1
       const loseBalance = Math.sin(Math.PI * clamp(phase * 7.9, 0, 1))
       waist -= (wolf ? .31 : giant ? .40 : .35) * breakDrop
-      chest = .35 * breakDrop - .57 * loseBalance
-      chestYaw = (.13 * (f.parrySide ?? 1)) * breakDrop
-      chestRoll = (wolf ? .88 : giant ? .26 : .34) * breakDrop
+      chest = (wolf ? .29 : .48) * breakDrop - .61 * loseBalance
+      chestYaw = (.24 * weakSide) * breakDrop
+      chestRoll = (wolf ? .88 : giant ? .27 : .39) * breakDrop
       head = .46 * breakDrop - .16 * loseBalance
       angle = -.87 - .52 * loseBalance
       elev = -.89 * breakDrop + 1.16 * loseBalance
@@ -278,9 +280,9 @@ export class EnemyMotion {
     }
     if (!dead && deflection > 0) {
       const bias = f.parrySide ?? 1
-      chest -= .32 * bounce
-      chestYaw += .39 * bias * bounce
-      chestRoll -= .21 * bias * bounce
+      chest -= (giant ? .36 : .46) * bounce
+      chestYaw += .45 * bias * bounce
+      chestRoll -= .25 * bias * bounce
       head -= .11 * bounce
       waist -= .09 * bounce
       angle += (.96 + .18 * Math.sin(recoilAge * 11)) * bias * bounce
@@ -306,17 +308,11 @@ export class EnemyMotion {
       chest += this.pitch
       chestRoll += this.roll
     }
-    this.set('WindCrown',.15*Math.sin(this.idle*2.4),this.idle*2.7,this.idle*.88)
     this.set('Pelvis', 0.015 + chest * 0.26, wobble, chestRoll * 0.39, waist)
     this.set('Chest', chest, chestYaw, chestRoll, wolf ? waist : 0)
     this.set('Head', head, headYaw, headRoll)
-    this.set('Hat', 0.15 + 0.18 * charge + 0.05 * pace, 0.08, 0.08)
     this.set('Cape', pace * 0.66 + 0.23 * Math.abs(chestYaw), f.turn * 0.24, wobble * 0.7)
     this.set('CapeHem', pace * 0.38 + 0.14 * Math.sin(stride - 0.7) + bounce * .24, chestYaw * 0.24, 0.055 * breath)
-    this.set('Sash', pace * 0.29 + 0.14 * charge, wobble, chestRoll * 0.35)
-    this.set('FrontSkirt', -.20 * pace - .07 * breath, .16 * f.turn, -.09 * Math.sin(stride + .4) * pace)
-    this.set('Scarf', pace * 0.45 + breath * 0.072, f.turn * 0.36, 0.11 * breath)
-    this.set('ScarfTip', pace * 0.29, 0.26 * Math.sin(this.idle * 4.6 - 0.7), 0.1 * breath)
     this.set('Tail', wolf && beat.style === 'tail' && attacking ? 0.1 : 0.12 * breath,
       wolf && beat.style === 'tail' && attacking ? -1.32 + 3.01 * travel : -0.23 * Math.sin(stride - 0.56), 0.14 * pace)
     this.set('TailTip', 0.17 * breath, 0.24 * Math.sin(stride - 1.1), 0)
