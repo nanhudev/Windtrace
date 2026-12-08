@@ -97,18 +97,20 @@ export async function windArtChecks(game: Run, film: Film) {
   const hpAfterParry = game.hp
   const filmBefore = game.film
   const parryHp = incoming.hp
+  const parryOpenedFinisher = incoming.canFinish
   key('KeyE'); step(1)
   const after = game.windHud
   const instant = game.sword.stage === WIND_SLASH_STAGE && saw('wind-slash')
   const filmOnCast = game.film
   step(45, () => reach.hp < 155)
   frame('parry')
-  check('right-click precision grants 35 wind, Stillwater heals and refreshes F, and E interrupts monochrome',
+  check('right-click precision grants 35 wind, Stillwater refreshes F, and E exits monochrome with a targeted finisher',
     game.parries === 1 && filmBefore >= .9 && braced.windEnergy === 40 && braced.skills[1].cooldownRemaining === 0 &&
     hpAfterParry === 77 && braced.skills[0].isParryEnhanced && braced.skills[0].isReady &&
-    after.windEnergy === 40 && instant && filmOnCast === 0 && incoming.hp === parryHp - 53 && reach.hp === 102,
+    after.windEnergy === 40 && instant && filmOnCast === 0 &&
+    parryOpenedFinisher && !incoming.canFinish && incoming.hp === parryHp - 77 && reach.hp === 102,
     { parries: game.parries, filmBefore, filmOnCast, hpAfterParry, instant, attack: incoming.hp,
-      reach: reach.hp, braced, after })
+      reach: reach.hp, parryOpenedFinisher, finisherConsumed: !incoming.canFinish, braced, after })
 
   for (const binding of ['KeyF', 'Digit1']) {
     begin(45, ['swallowfall'])
