@@ -204,7 +204,7 @@ class FabricPanel {
 
   step(
     n: Nodes, clock: number, speed: number, turn: number, vertical: number,
-    land: number, stroke: number, windX: number, windZ: number, death: number,
+    land: number, stroke: number, windX: number, windZ: number, death: number, stepGust: number,
   ) {
     this.colliders(n, death > 0.2)
     this.frameChange.multiplyMatrices(this.inverse, this.lastFrame)
@@ -244,6 +244,11 @@ class FabricPanel {
       target.x += (0.065 * windX + 0.023 * gust + 0.18 * turn + 0.21 * stroke) * free * (1 - death)
       target.z += (-run * (scarf ? 0.55 : 0.82) * back + 0.046 * windZ - 0.053 * gust * run) * free
       target.y += (run * (scarf ? 0.31 : 0.35) * back + 0.11 * landing - 0.014 * clamp(vertical, -7, 7)) * free
+      if (this.kind === 'mantle') {
+        target.x += Math.sign(rest.x) * 0.38 * stepGust * free
+        target.y += 0.28 * stepGust * free
+        target.z -= 0.23 * stepGust * free
+      }
       delta.subVectors(p, old).multiplyScalar(mix(scarf ? 0.926 : 0.906, 0.77, death))
       old.copy(p)
       force.subVectors(target, p).multiplyScalar((collar ? 185 : scarf ? 32 : 55) + 57 * (1 - row))
@@ -334,7 +339,7 @@ export class TravelerFabric {
 
   update(
     dt: number, speed: number, turn: number, vertical: number, land: number,
-    stroke: number, yaw: number, x: number, z: number, death = 0,
+    stroke: number, yaw: number, x: number, z: number, death = 0, stepGust = 0,
   ) {
     this.accumulator += Math.min(dt, 0.1)
     this.time += dt
@@ -345,7 +350,7 @@ export class TravelerFabric {
       const angle = 0.93 + this.time * 0.09 - yaw
       for (const panel of this.panels) panel.step(
         this.nodes, this.time, speed, clamp(turn, -1.5, 1.5), vertical, land, stroke,
-        Math.sin(angle) * field, Math.cos(angle) * field, death,
+        Math.sin(angle) * field, Math.cos(angle) * field, death, stepGust,
       )
     }
   }

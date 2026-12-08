@@ -273,7 +273,7 @@ export class TravelerPose {
     }
     root.updateWorldMatrix(true, true)
     this.fabric.update(dt, speed, this.balance, vertical, land,
-      m.cloth.value + .38 * dash, root.rotation.y, pos.x, pos.z, death)
+      m.cloth.value + .38 * dash, root.rotation.y, pos.x, pos.z, death, dash)
     this.ready = true
   }
 }

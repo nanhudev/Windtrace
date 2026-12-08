@@ -1,10 +1,11 @@
 import { Vector3 } from 'three'
 import { turnCamera } from './replay-input'
 import { Run } from './run'
-import { TUNE, WIND_SLASH_STAGE } from '../core/config'
+import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../core/config'
 import { height } from '../world/terrain'
 import { report } from '../core/capture'
 import { Sound } from './audio'
+import { anticipation, attacks, impactSpacing } from './enemy-attacks'
 type Case = { name: string; pass: boolean; detail: unknown }
 export async function mechanics(g: Run) {
   const cases: Case[] = [],
@@ -20,6 +21,7 @@ export async function mechanics(g: Run) {
   }
   const begin = () => {
     g.start(12013)
+    g.input.clear()
     g.input.firstPerson = false
     clean()
     g.hero.carry.draw('alert')
@@ -50,9 +52,14 @@ export async function mechanics(g: Run) {
         cancelable: true,
       }),
     )
-  const rightClick = () => {
-    g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 2 }))
-    window.dispatchEvent(new PointerEvent('pointerup', { button: 2 }))
+  const tapPointer = (button: number) => {
+    g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button }))
+    window.dispatchEvent(new PointerEvent('pointerup', { button }))
+  }
+  const rightClick = () => tapPointer(2)
+  const tapShift = () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft' }))
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft' }))
   }
   const pressE = (repeat = false) => {
     document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', repeat }))
@@ -239,6 +246,231 @@ export async function mechanics(g: Run) {
     pressedLate && g.parries === 0 && g.hp < 100,
     { hp: g.hp, pressedLate },
   )
+  begin()
+  g.hero.carry.reset()
+  const comboTarget = place(0, 3.26, 400)
+  const combo = [IAI_STAGE, 0, 1, 2]
+  let queued = 1
+  const drawStart = g.physics.pos.clone()
+  tapPointer(0)
+  tick(150, () => {
+    if (queued < combo.length && g.sword.stage === combo[queued - 1] && g.sword.phase >= 0.43) {
+      tapPointer(0)
+      queued++
+    }
+  })
+  const cuts = g.events.filter(({ name }) => name === 'iai' || name.startsWith('swing-')).map(({ name }) => name)
+  const comboHits = g.events.filter(({ name, id }) => name === 'hit' && id === comboTarget.id).length
+  const comboAdvance = drawStart.z - g.physics.pos.z
+  record('同帧按下和抬起左键接满居合与三段全身斩击',
+    cuts.join() === 'iai,swing-0,swing-1,swing-2' && comboHits === 4 && comboAdvance > 1.1,
+    { cuts, comboHits, comboAdvance, hp: comboTarget.hp },
+  )
+  for (const [name, cancel] of [['Q', () => { sendQ(true); sendQ(false) }], ['Shift', tapShift]] as const) {
+    const phases: number[] = []
+    for (const stage of combo) {
+      begin()
+      g.sword.cut(stage)
+      tick(Math.ceil(g.sword.spec.duration * 0.42 / TUNE.step))
+      cancel()
+      tick(23, () => {
+        if (g.sword.stage !== stage) return
+        if (phases.length < combo.indexOf(stage) + 1) phases.push(g.sword.phase)
+        else phases[combo.indexOf(stage)] = g.sword.phase
+      })
+    }
+    record(name + ' 缓冲后在四段斩击约半程取消',
+      phases.length === 4 && phases.every((p) => p >= 0.45 && p <= 0.56), { phases })
+  }
+  for (const [kind, distance, variant] of [
+    ['roamer', 1.65, 0],
+    ['roamer', 2.15, 1],
+    ['beast', 2.60, 0],
+    ['beast', 2.60, 1],
+    ['beast', 1.65, 2],
+    ['guardian', 2.12, 0],
+    ['guardian', 2.12, 1],
+    ['guardian', 1.64, 2],
+    ['duelist', 1.72, 0],
+    ['duelist', 1.72, 1],
+    ['duelist', 1.72, 2],
+  ] as const) {
+    begin()
+    const enemy = g.spawn(kind, 0, 5 - distance)
+    const move = attacks[kind][variant]
+    enemy.wind(move)
+    let cue = 0, parry = 0, stop = 0, apexHold = 0
+    tick(190, () => {
+      if (!cue && enemy.flash) {
+        cue = g.worldTime
+        if (variant % 2 || kind === 'beast') rightClick()
+        else {
+          sendQ(true)
+          sendQ(false)
+        }
+      }
+      if (!parry && cue && enemy.state === 'windup' && anticipation(enemy.beat, enemy.timer) >= 1)
+        apexHold += TUNE.step
+      if (!parry && g.parries > 0) {
+        parry = g.worldTime
+        stop = g.stop
+        const p = g.physics.pos
+        enemy.pos.set(p.x, height(p.x, p.z - 4.68), p.z - 4.68)
+        tapPointer(0)
+      }
+    })
+    const cueToContact = Math.round((parry - cue) * 1000)
+    const hit = g.events.some(({ name, id }) => name === 'riposte-hit' && id === enemy.id)
+    record('白闪首拍精准防反和 4.68 米追击 ' + move.name,
+      cueToContact >= 220 && cueToContact <= 250 && apexHold >= 0.075 && apexHold <= 0.105 &&
+        stop === TUNE.combat.parryStop && hit && g.hp === TUNE.health,
+      { cueToContact, apexHold, stop, hit, hp: g.hp, events: g.events },
+    )
+  }
+  for (const move of attacks.duelist.filter((attack) => attack.beats.length > 1)) {
+    begin()
+    const enemy = g.spawn('duelist', 0, 3.28)
+    enemy.wind(move)
+    let cue = 0
+    const leads: number[] = []
+    tick(580, () => {
+      if (enemy.flash && g.parries < move.beats.length) {
+        cue = g.worldTime
+        rightClick()
+      }
+      if (cue && g.parries > leads.length) {
+        leads.push(Math.round((g.worldTime - cue) * 1000))
+        enemy.pos.set(0, height(0, 3.28), 3.28)
+        enemy.knock.set(0, 0, 0)
+        cue = 0
+      }
+    })
+    record('剑士多拍招式逐拍弹反 ' + move.name,
+      leads.length === move.beats.length && leads.every((ms) => ms >= 220 && ms <= 250),
+      { leads, hp: g.hp, events: g.events },
+    )
+  }
+  for (const distance of [3.4, 6.5]) {
+    begin()
+    const enemy = g.spawn('duelist', 0, 5 - distance)
+    enemy.second = true
+    enemy.wind(attacks.duelist[3])
+    let cue = 0, parry = 0
+    tick(173, () => {
+      if (!cue && g.events.some(({ name }) => name === 'crescent-cue')) {
+        cue = g.worldTime
+        rightClick()
+      }
+      if (!parry && g.parries > 0) parry = g.worldTime
+    })
+    const lead = Math.round((parry - cue) * 1000)
+    const reflected = g.events.some(({ name }) => name === 'reflect')
+    record('月牙剑气随预计命中转白 ' + distance + ' 米',
+      lead >= 220 && lead <= 250 && reflected && g.hp === TUNE.health,
+      { lead, reflected, hp: g.hp, events: g.events },
+    )
+  }
+  for (const [control, press] of [
+    ['左键', () => tapPointer(0)],
+    ['右键', rightClick],
+    ['Shift', tapShift],
+  ] as const) {
+    const phases = [0.01, 0.50, 0.96].map((phase) => {
+      begin()
+      g.hero.carry.sheath(false)
+      g.hero.carry.advance(phase * TUNE.carry.sheath)
+      press()
+      tick(1)
+      const live = control === '左键' ? g.sword.iai
+        : control === '右键' ? g.sword.guardLeft > 0 : g.dodgeTime > 0
+      return live && g.hero.carry.state !== 'sheathing'
+    })
+    record(control + ' 一步内打断收刀的前中后段', phases.every(Boolean), { phases })
+  }
+  begin()
+  const dodged = g.spawn('roamer', 0, 3.55)
+  dodged.wind()
+  let dodgedAt = -1
+  tick(152, () => {
+    if (dodgedAt < 0 && dodged.secondsToImpact <= 0.065) {
+      dodgedAt = g.elapsed
+      g.input.keys.add('KeyW')
+      tapShift()
+    }
+  })
+  g.input.keys.clear()
+  const nearDodges = g.events.filter(({ name }) => name === 'near-dodge').length
+  record('风步无敌帧擦过真实刀路，只触发一次极限闪避',
+    nearDodges === 1 && g.hp === TUNE.health, { nearDodges, hp: g.hp, dodgedAt, events: g.events })
+  const archGroup = (count: number) => {
+    begin()
+    const x0 = 4.5, z0 = -22.25
+    g.physics.reset(x0, z0)
+    return [[0, -1.55], [1.6, 0], [-1.55, 0], [0, 1.55]].slice(0, count).map(([x, z], index) => {
+      const enemy = g.spawn('roamer', x0 + x, z0 + z)
+      if (index === 0) enemy.wind()
+      else enemy.enter('broken', 8)
+      return enemy
+    })
+  }
+  const group = archGroup(4)
+  let protection = 0, safeContact = false
+  tick(270, () => {
+    const next = group[g.taken]
+    if (g.taken > 0 && next?.state === 'broken') {
+      next.wind()
+      const strikeTime = impactSpacing + TUNE.step - next.beat.swing * next.beat.contact
+      next.timer = next.duration - strikeTime
+    }
+    if (g.hitProtection > 0) {
+      protection ||= g.hitProtection
+      if (group[2].landed && g.hp === TUNE.health - 2 * group[0].spec.damage) safeContact = true
+    }
+  })
+  record('三连断拱门四向夹击的第三刀被二击保护吸收',
+    g.area === '三连断拱门' && protection === TUNE.combat.damageProtection && safeContact && g.taken === 2,
+    { area: g.area, protection, safeContact, hp: g.hp, contacts: group.map((e) => e.landed), events: g.events },
+  )
+  const three = archGroup(3)
+  three.slice(1).forEach((enemy) => enemy.wind())
+  let hurtAt = 0, stepAt = 0
+  tick(133, () => {
+    if (!hurtAt && g.taken > 0) hurtAt = g.elapsed
+    const recovered = g.events.find(({ name }) => name === 'wind-step')
+    if (recovered) stepAt = recovered.t
+    if (!stepAt && g.sword.stun > 0 && g.sword.canStep) tapShift()
+  })
+  const escapeDelay = stepAt - hurtAt
+  record('三连断拱门三向夹击中，受击后半段可立刻风步',
+    g.area === '三连断拱门' && hurtAt > 0 && escapeDelay >= 0.075 && escapeDelay < 0.10 &&
+      g.hp > TUNE.health - 3 * group[0].spec.damage,
+    { area: g.area, hurtAt, stepAt, escapeDelay, hp: g.hp, events: g.events },
+  )
+  begin()
+  const rearGuard = g.spawn('roamer', 0, 6.55)
+  rearGuard.wind()
+  sendQ(true)
+  tick(130)
+  sendQ(false)
+  record('长按架刀只承接正面来刀',
+    g.hp === TUNE.health - rearGuard.spec.damage && g.events.some(({ name }) => name === 'hurt'),
+    { hp: g.hp, events: g.events },
+  )
+  const aimChanges = [40, 65].map((bearing) => {
+    begin()
+    const angle = bearing * Math.PI / 180
+    place(2.6 * Math.sin(angle), 5 - 2.6 * Math.cos(angle))
+    const facing = g.physics.facing
+    g.input.keys.add('KeyW')
+    tapPointer(0)
+    tick(1)
+    return facing - g.physics.facing
+  })
+  g.input.keys.clear()
+  record('走砍朝前方扇形内的目标平滑修正',
+    Math.abs(aimChanges[0] - TUNE.combat.assistTurn * TUNE.step) < 0.0001 && Math.abs(aimChanges[1]) < 0.0001,
+    { aimChanges },
+  )
   const cameraStart = new Vector3(-11, height(-11, -12) + 1.2, -8),
     dir = new Vector3(0, 0, -1)
   const distance = g.physics.cameraDistance(cameraStart, dir, 8)
@@ -267,7 +499,7 @@ export async function mechanics(g: Run) {
   let guardTime = -1,
     when = -1
   for (let j = 0; j < 170 && when < 0; j++) {
-    if (clockEnemy.flash) guardTime = g.elapsed + 0.083 + TUNE.combat.cueAdvance
+    if (clockEnemy.flash) guardTime = g.elapsed + TUNE.step
     if (guardTime >= 0 && g.elapsed >= guardTime) {
       sendQ(true)
       sendQ(false)

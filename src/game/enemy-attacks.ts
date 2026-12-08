@@ -1,3 +1,4 @@
+import { TUNE } from '../core/config'
 import type { EnemyKind } from '../actors/enemy'
 
 export type AttackStyle =
@@ -17,7 +18,7 @@ export type EnemyBeat = {
   red: boolean
 }
 export type EnemyAttack = { name: string; beats: EnemyBeat[] }
-export const cueLead = 0.24
+export const cueLead = TUNE.combat.whiteLead
 export const impactStart = 0.016
 export const impactEnd = 0.010
 export const impactSpacing = 0.48
@@ -31,7 +32,7 @@ const beat = (
   drive: number,
   weight = 1,
   red = false,
-): EnemyBeat => ({ style, wind, swing, recovery, contact, reach, drive, weight, red, hold: red ? 0.105 : 0.09 })
+): EnemyBeat => ({ style, wind, swing, recovery, contact, reach, drive, weight, red, hold: TUNE.combat.apexHold + (red ? 0.008 : 0) })
 
 export const attacks: Record<EnemyKind, EnemyAttack[]> = {
   roamer: [

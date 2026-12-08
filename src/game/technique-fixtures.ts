@@ -114,9 +114,12 @@ export async function techniqueChecks(g: Run, film: Film) {
   g.hero.carry.advance(1)
   const slopeFoes = [near('roamer', -32.15, -41), near('beast', -26.2, -42.5)]
   tap()
-  let painted = false
+  let painted = false, nextLink = 0
   tick(200, () => {
-    if (g.sword.stage >= 0 && g.sword.stage < 2 && g.sword.phase > .49) tap()
+    if (nextLink < 2 && g.sword.stage === nextLink && g.sword.phase > 0.49) {
+      tap()
+      nextLink++
+    }
   }, () => {
     if (!painted && shown('whitewake-crescent') && events('whitewake-hit').length > 0) {
       painted = true
@@ -124,7 +127,8 @@ export async function techniqueChecks(g: Run, film: Film) {
     }
   })
   check('the actual third strike launches a visible crescent that hits both sides of a hill',
-    painted && slopeFoes.every((enemy) => enemy.hp === enemy.spec.hp - techniqueTune.wave.damage),
+    painted && events('whitewake').length === 1 && events('whitewake-hit').length === 2 &&
+    slopeFoes.every((enemy) => enemy.hp === enemy.spec.hp - techniqueTune.wave.damage),
     { hits: events('whitewake-hit').map((event) => event.id), hp: slopeFoes.map((enemy) => enemy.hp) })
 
   equip('afterimage', 'swallow', 'stride', 'return')
@@ -132,10 +136,12 @@ export async function techniqueChecks(g: Run, film: Film) {
   g.hero.carry.advance(1)
   const chase = near('roamer', 0, 3.6)
   chase.wind()
-  let dodgeAt = Infinity
+  let stepped = false
   tick(190, () => {
-    if (chase.flash) dodgeAt = g.elapsed + TUNE.combat.cueAdvance + .078
-    if (g.elapsed >= dodgeAt) { press('ShiftLeft'); dodgeAt = Infinity }
+    if (!stepped && chase.secondsToImpact <= 0.065) {
+      press('ShiftLeft')
+      stepped = true
+    }
   }, () => events('afterimage').length > 0)
   const dodged = events('afterimage').length > 0 && g.hp === TUNE.health && shown('windstep-afterimage')
   if (dodged) images.push(capture('afterimage'))
@@ -176,7 +182,7 @@ export async function techniqueChecks(g: Run, film: Film) {
   const rival = g.enemies[0]
   let guardAt = Infinity
   tick(4600, () => {
-    if (rival.flash) guardAt = g.elapsed + TUNE.combat.cueAdvance + .078
+    if (rival.flash) guardAt = g.elapsed + TUNE.step
     if (g.elapsed >= guardAt) {
       if (g.parries % 2) tap(2)
       else press('KeyQ')

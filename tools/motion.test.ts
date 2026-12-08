@@ -18,7 +18,12 @@ test('each strike loads, accelerates through contact, overshoots and returns', (
     assert.ok(fastest > clip.open && fastest < clip.close)
     assert.ok(Math.min(...sample) < -0.015)
     assert.ok(Math.max(...sample) > 1.035 && sample[100] < 1)
-    assert.ok(sample.indexOf(Math.max(...sample)) >= clip.close * 100 - 1)
+    const peak = sample.indexOf(Math.max(...sample)) / 100
+    assert.ok(peak > fastest && peak <= 0.72)
+    if (stage < 3) {
+      assert.ok(fastest >= 0.25 && fastest <= 0.40)
+      assert.ok(peak > 0.40 && peak < 0.65)
+    }
   }
 })
 

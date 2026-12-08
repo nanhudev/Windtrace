@@ -12,7 +12,7 @@ const V = () => new T.Vector3(),
   lift = V(),
   fleck = V()
 const warningLead = 0.34
-const warningTail = 0.27
+const warningTail = 0.14
 const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
@@ -43,6 +43,7 @@ export class Effects {
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
+  private warningCross: T.CanvasTexture
   private shadows = new Map<number, GroundContact>()
   private shadowBatch: T.InstancedMesh
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
@@ -213,6 +214,28 @@ export class Effects {
     })
     this.warningFlare.name = 'Weapon tip warning'
     this.warningFlare.colorSpace = T.SRGBColorSpace
+    this.warningCross = tex((c) => {
+      const core = c.createRadialGradient(64, 64, 1, 64, 64, 59)
+      core.addColorStop(0, 'rgba(255,255,255,0.97)')
+      core.addColorStop(0.22, 'rgba(235,245,255,0.3)')
+      core.addColorStop(0.70, 'rgba(218,238,255,0.06)')
+      core.addColorStop(1, 'rgba(218,238,255,0)')
+      c.fillStyle = core
+      c.fillRect(0, 0, 128, 128)
+      c.beginPath()
+      c.moveTo(5, 64)
+      c.quadraticCurveTo(58, 61, 64, 14)
+      c.quadraticCurveTo(70, 61, 123, 64)
+      c.quadraticCurveTo(70, 67, 64, 114)
+      c.quadraticCurveTo(58, 67, 5, 64)
+      c.lineWidth = 3.5
+      c.strokeStyle = 'rgba(30,34,43,0.83)'
+      c.stroke()
+      c.fillStyle = '#ffffff'
+      c.fill()
+    })
+    this.warningCross.name = 'White parry cross'
+    this.warningCross.colorSpace = T.SRGBColorSpace
     this.highlight = new T.Sprite(
       new T.SpriteMaterial({
         map: this.flare,
@@ -313,7 +336,7 @@ export class Effects {
     spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
     spot.size = size * (1 + 0.18 * air)
   }
-  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number, red = false) {
+  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number, white: boolean, red = false) {
     let mark = this.marks.get(id)
     if (secondsToCue > warningLead || secondsToCue <= -warningTail) {
       if (mark) mark.visible = false
@@ -341,22 +364,22 @@ export class Effects {
 
     mark.visible = true
     mark.position.copy(tip)
-    if (secondsToCue <= 0) {
-      const fade = 1 + secondsToCue / warningTail
-      mark.material.map = this.flare
-      mark.material.color.setRGB(1.52 + fade, 1.52 + fade, 1.52 + fade)
+    if (white) {
+      const fade = clamp(1 + secondsToCue / warningTail, 0, 1)
+      mark.material.map = this.warningCross
+      mark.material.color.setRGB(1.5, 1.5, 1.5)
       mark.material.opacity = Math.sqrt(fade)
-      mark.scale.set(0.52 + 0.28 * fade, 0.45 + 0.19 * fade, 1)
+      mark.scale.set(0.80 + 0.18 * fade, 0.59 + 0.24 * fade, 1)
     } else {
-      const progress = 1 - secondsToCue / warningLead
       mark.material.map = this.warningFlare
+      const progress = 1 - secondsToCue / warningLead
       mark.material.color.setRGB(
-        1.42 + (red ? 0.62 : 0.53) * progress,
-        (red ? 0.35 : 0.57) + 0.47 * progress,
-        (red ? 0.11 : 0.28) + 0.30 * progress,
+        1.12 + 0.50 * progress,
+        (red ? 0.29 : 0.44) + 0.26 * progress,
+        (red ? 0.15 : 0.23) + 0.09 * progress,
       )
-      mark.material.opacity = 0.81 + 0.17 * progress
-      mark.scale.set(0.72 + 0.16 * progress, 0.46 + 0.09 * progress, 1)
+      mark.material.opacity = 0.80 + 0.18 * progress
+      mark.scale.set(0.76 + 0.14 * progress, 0.46 + 0.07 * progress, 1)
     }
   }
   hideShadow(id: number) {
@@ -376,8 +399,8 @@ export class Effects {
     this.burst(point, count, 0.78, false, true)
   }
   windStep(at: T.Vector3, direction: T.Vector3, jade = false) {
-    for (let i = 0; i < 15; i++) {
-      const side = (Math.random() - 0.5) * 2.1
+    for (let i = 0; i < 24; i++) {
+      const side = (Math.random() - 0.5) * 3.8
       const life = 0.17 + Math.random() * 0.21
       this.particles.push({
         p: at.clone().addScaledVector(up, 0.15).addScaledVector(direction, Math.random() * 0.5),

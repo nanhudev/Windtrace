@@ -98,6 +98,12 @@ export class Enemy {
     return Infinity
   }
   get secondsToCue() { return this.secondsToImpact - cueLead }
+  get cueShown() { return this.warned }
+  announceCue() {
+    if (this.warned) return false
+    this.warned = this.flash = true
+    return true
+  }
   get active() {
     return this.state === 'swing' && !this.landed && this.beat.style !== 'crescent' &&
       this.secondsToImpact <= impactStart && this.secondsToImpact >= -impactEnd
@@ -352,7 +358,7 @@ export class Enemy {
       const b = this.beat
       if (this.phase < 0.63) this.facePlayer(dx, dz, b.style === 'cross-leap' ? 5.3 : 7.1, dt)
       if (!this.charged) { this.charged = true; this.charge = true }
-      if (!this.warned && this.secondsToCue <= 0) { this.warned = true; this.flash = true }
+      if (b.style !== 'crescent' && this.secondsToCue <= 1e-9) this.announceCue()
       if (b.style === 'thrust' && this.phase < 0.4)
         this.steer(-Math.sin(this.face) * 1.29, -Math.cos(this.face) * 1.29, dt, physics, others)
       if (b.style === 'cross-leap' && this.phase < 0.6)

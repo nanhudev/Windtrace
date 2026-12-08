@@ -69,7 +69,7 @@ export class SwordMotion {
     const travel = cutting ? strokeTravel(stage, phase) : 0
     const lead = cutting ? strokeTravel(stage, phase + .035/strikeDuration(stage)) : 0
     const weight = cutting
-      ? Math.sin(Math.PI * clamp((phase + 0.06) / 1.16, 0, 1))
+      ? clamp((phase + 0.05) / 0.28, 0, 1) * (1 - clamp((phase - 0.29) / 0.42, 0, 1))
       : 0
     const twist = cutting ? side * (2 * lead - 1) : 0
     const acceleration = clamp((speed - this.lastSpeed) / dt, -65, 65)
