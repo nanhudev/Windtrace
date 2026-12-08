@@ -1,4 +1,5 @@
-import { Vector3, Object3D } from 'three'
+import { Vector3, Object3D, Quaternion } from 'three'
+
 import { Physics } from '../core/physics'
 import { TUNE, WIND_SLASH_STAGE, clamp, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
@@ -12,15 +13,28 @@ import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
 import { Sound } from './audio'
+import { CombatDirector } from './combat-director'
 import { GameFlow, type PlayMode } from '../flow/flow'
 import type { JourneySave } from '../flow/persistence'
 export type { Mode } from '../flow/flow'
+
 type GuardFeedback = 'early' | 'blocked' | 'late' | 'perfect'
 type Strike = {
   point: Vector3
   sweep: Sweep
   cut?: ContactPlane
 }
+type Defeat = { cut: ContactPlane; carry: Vector3; force: number; impact: boolean }
+type Crescent = {
+  owner: Enemy
+  mesh: ReturnType<Effects['crescent']>
+  pos: Vector3
+  dir: Vector3
+  life: number
+  reflected: boolean
+  warned: boolean
+}
+const up = new Vector3(0, 1, 0)
 const contact = new Vector3(),
   mid = new Vector3(),
   vec = new Vector3(),
@@ -40,6 +54,9 @@ export class Run {
   growth = new Growth()
   defeated = new Set<number>()
   fragments: Fragments
+  private director = new CombatDirector()
+  private defeats = new Map<number, Defeat>()
+  private crescents: Crescent[] = []
   fieldCount = totalFoes
   lastKill = -99
   lastXP = 0
@@ -176,6 +193,8 @@ export class Run {
   ) {
     if (this.mode === 'opening') return
     const saved = practice ? undefined : options.checkpoint
+    this.clearEncounter()
+
     this.practice = practice
     this.seed = saved?.seed ?? seed
     for (const e of this.enemies) {
@@ -313,31 +332,29 @@ export class Run {
     else e.rig.carry.draw('alert')
     return e
   }
-  private wakeCamp(camp: number) {
-    if (camp >= 0)
-      for (const e of this.enemies)
-        if (e.camp === camp && e.state !== 'returning' &&
-            (camp !== 0 || this.openingReleased || e.id === 1)) e.wake()
-  }
   private watchPosts() {
     const p = this.physics.pos
+    const nearest = closestCamp(p.x, p.z)
     for (const e of this.enemies) {
       if (e.camp < 0 || e.state === 'dead') continue
       const c = camps[e.camp]
-      if (Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 26) {
+      if (Math.hypot(c.center[0] - p.x, c.center[1] - p.z) > 28) {
         if (e.alert) e.retreat()
         continue
       }
       if (
+        e.camp === nearest && (e.camp !== 0 || this.openingReleased || e.id === 1) &&
         (e.state === 'idle' || e.state === 'patrol') &&
-        e.pos.distanceToSquared(p) < c.sight * c.sight
-      )
-        this.wakeCamp(e.camp)
+        Math.hypot(c.center[0] - p.x, c.center[1] - p.z) <= c.sight &&
+        e.pos.distanceToSquared(p) < (c.sight - e.slot * .18) ** 2
+      ) e.wake()
     }
-    this.region = closestCamp(p.x, p.z)
+    this.region = nearest
   }
   title() {
     if (this.mode === 'opening') return
+    this.clearEncounter()
+
     for (const e of this.enemies) {
       e.rig.dispose()
       this.effects.remove(e.id)
@@ -360,6 +377,15 @@ export class Run {
     const state = this.flow.state
     if (state.mode === 'pause' && state.panel === 'home') this.setMode('play')
   }
+  private clearEncounter() {
+    this.director.clear()
+    this.defeats.clear()
+    for (const { mesh } of this.crescents) {
+      mesh.removeFromParent()
+      mesh.material.dispose()
+    }
+    this.crescents.length = 0
+      }
   private nearest() {
     let e: Enemy | null = null,
       d = Infinity
@@ -377,9 +403,15 @@ export class Run {
     vec.subVectors(e.pos, this.physics.pos)
     vec.y = 0
     vec.normalize()
-    this.wakeCamp(e.camp)
     const died = e.take(Math.round(n), vec.x, vec.z, force)
-    const severed = died && this.releaseCorpse(e, strike, force, vec)
+    impactDir.subVectors(strike.sweep.b1, strike.sweep.b0).y = 0
+    if (impactDir.lengthSq() > 0.001) e.hitDirection.lerp(impactDir.normalize(), .46).normalize()
+    e.rig.setHitFlash(e.materialFlash)
+    if (died) this.prepareDefeat(e, strike, force, vec, execute)
+    else {
+      this.effects.dust(e.pos, e.kind === 'guardian' ? 6 : 9, e.kind === 'guardian' ? 0.74 : 0.95)
+      if (e.kind === 'guardian' && force < 6) this.effects.burst(strike.point, 13, 0.78, true)
+    }
     mid.copy(e.pos)
     mid.y += e.spec.h * 0.58
     this.effects.slashContact(
@@ -398,7 +430,6 @@ export class Run {
       this.lastKill = this.elapsed
       this.hero.carry.kill()
       if (e.camp === 0 && e.id === 1) this.openingReleased = true
-      if (severed) this.emit('sever', e.id)
       if (!this.practice) {
         const xp = this.growth.award(e.kind, this.sword.stage === 3 || execute)
         this.lastXP = xp.value
@@ -411,33 +442,64 @@ export class Run {
           this.emit('level')
         }
       }
-      if (this.practice || e.kind === 'duelist' || this.remaining === 0) this.ending = 2.05
+      if (this.practice || e.kind === 'duelist' || this.remaining === 0) this.ending = Math.max(2.05, e.duration + 1.05)
       this.emit('kill', e.id)
     }
   }
-  private releaseCorpse(e: Enemy, strike: Strike, force: number, forward: Vector3) {
+  private prepareDefeat(e: Enemy, strike: Strike, force: number, forward: Vector3, execute: boolean) {
     const root = e.rig.root
     root.position.copy(e.pos)
-    const velocity = e.pos
-      .clone()
-      .sub(e.previous)
+    const carry = e.pos.clone().sub(e.previous)
       .multiplyScalar(e.lastPoseStep > 0 ? 1 / e.lastPoseStep : 0)
+    const cut = strike.cut ?? findCut(root, strike.sweep, strike.point) ??
+      sweepPlane(strike.sweep, e.rig.nodes.Chest.getWorldPosition(new Vector3()), forward)
+    const chest = e.rig.nodes.Chest
+    const inverse = chest.getWorldQuaternion(new Quaternion()).invert()
+    this.defeats.set(e.id, {
+      cut: {
+        point: chest.worldToLocal(cut.point.clone()),
+        normal: cut.normal.clone().applyQuaternion(inverse),
+        direction: cut.direction.clone(),
+      },
+      carry, force, impact: false,
+    })
+    if (execute) this.releaseCorpse(e)
+  }
+  private releaseCorpse(e: Enemy) {
+    const pending = this.defeats.get(e.id)
+    if (!pending) return
+    this.defeats.delete(e.id)
+    const root = e.rig.root, chest = e.rig.nodes.Chest
+    const { cut, carry, force } = pending
+    const plane = {
+      point: chest.localToWorld(cut.point.clone()),
+      normal: cut.normal.clone().applyQuaternion(chest.getWorldQuaternion(new Quaternion())),
+      direction: cut.direction,
+    }
     const heavy = e.kind === 'guardian'
-    const exact = strike.cut ?? findCut(root, strike.sweep, strike.point)
-    let severed = !!exact && this.fragments.sever(root, exact, velocity, heavy, force)
+    if (e.kind === 'roamer')
+      this.fragments.dropWeapon(e.rig.nodes.Weapon, carry, plane.direction)
+    const first = this.fragments.pieces.length
+    const impact = e.kind === 'beast' ? force * 1.24 : e.kind === 'duelist' ? force * 0.52 : force
+    let severed = this.fragments.sever(root, plane, carry, heavy, impact)
     if (!severed) {
-      const center = e.rig.nodes.Chest.localToWorld(
-        new Vector3(0, e.kind === 'beast' ? 0 : 0.21, 0),
-      )
-      const projected = exact
-        ? { ...exact, point: center }
-        : sweepPlane(strike.sweep, center, forward)
-      severed = this.fragments.sever(root, projected, velocity, heavy, force)
-      if (!severed) this.fragments.collapse(root, projected, velocity, heavy, force)
+      const center = chest.localToWorld(new Vector3(0, e.kind === 'beast' ? 0 : 0.19, 0))
+      const projected = { ...plane, point: center }
+      severed = this.fragments.sever(root, projected, carry, heavy, impact)
+      if (!severed) this.fragments.collapse(root, projected, carry, heavy, impact)
     }
     root.visible = false
+    e.released = true
     this.effects.remove(e.id)
-    return severed
+    if (e.kind === 'beast') {
+      this.fragments.dissolveFrom(first)
+      this.effects.dust(e.pos, 19, 1.2, 0x74c5ac)
+      this.sound.enemyWake(e.kind, this.enemyPan(e))
+    } else if (e.kind === 'duelist') {
+      this.sound.metal('seat')
+      this.effects.glint(e.rig.tip, true)
+    } else if (heavy && !pending.impact) this.effects.shock(e.pos, 2.1, 0xad8f60)
+    if (severed) this.emit('sever', e.id)
   }
   private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
     const s = this.sword
@@ -461,7 +523,6 @@ export class Run {
     const firstContact = !windSlash || this.windSlashDamage === 0
     const firstExecution = hit.execute && !this.windSlashExecuted
     const hpBefore = e.hp
-    e.rig.recoil(impactDir, heavy ? 11 : 8)
     this.damage(
       e,
       e.armored && !windSlash ? hit.damage * 0.62 : hit.damage,
@@ -542,18 +603,29 @@ export class Run {
     this.guardFeedback = feedback
     this.guardFeedbackTime = feedback === 'perfect' ? 0.72 : 1.08
   }
-  private enemyContact(e: Enemy) {
+  private enemyPan(e: Enemy) {
+    const p = this.physics.pos, yaw = this.input.yaw
+    return clamp(((e.pos.x - p.x) * Math.cos(yaw) - (e.pos.z - p.z) * Math.sin(yaw)) / 5, -1, 1)
+  }
+  private enemyContact(e: Enemy, projectile?: Crescent) {
+    if (!this.director.impact()) return
     e.landed = true
+    const p = this.physics.pos
     const dodgeAge = TUNE.dodge.duration - this.dodgeTime
-    if (this.ending > 0 || (this.dodgeTime > 0 && dodgeAge <= TUNE.dodge.invulnerable))
+    if (this.ending > 0) return
+    if (this.dodgeTime > 0 && dodgeAge <= TUNE.dodge.invulnerable) {
+      this.emit('dodge', e.id)
       return
+    }
     if (this.sword.guardLeft > 0) {
       this.sword.parry()
-      impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+      if (projectile) impactDir.copy(projectile.dir)
+      else impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
       this.hitDirection.copy(impactDir)
       this.hero.recoil(impactDir, 5.5)
       this.hero.motion.contact(3)
-      e.break()
+      vec.subVectors(e.pos, p).y = 0
+      if (!projectile || e.state !== 'dead') e.break(vec.normalize())
       this.target = e
       this.parries++
       this.stop = TUNE.combat.parryStop
@@ -565,18 +637,29 @@ export class Run {
       this.effects.clash(mid, this.input.yaw)
       this.effects.burst(mid, 64, 1.58, true)
       this.sound.parry()
+      if (e.kind === 'guardian') this.sound.stoneBreak(this.enemyPan(e))
       this.cueGuard('perfect')
       this.emit('parry', e.id)
+      if (projectile) {
+        projectile.reflected = true
+        projectile.dir.subVectors(e.pos, projectile.pos).y = 0
+        projectile.dir.normalize()
+        projectile.life = 1.9
+        projectile.mesh.material.color.setRGB(2.4, 1.73, 0.53)
+        this.emit('reflect', e.id)
+      }
       return
     }
     if (this.hurt > 0) return
-    const blocked = this.sword.guarding
-    const damage = Math.round(e.spec.damage * (blocked ? TUNE.combat.blockDamage : 1))
+    const blocked = this.sword.guarding && !e.beat.red && !projectile
+    const damage = Math.round(e.spec.damage * (projectile ? 1.18 : e.beat.weight) * (blocked ? TUNE.combat.blockDamage : 1))
     this.hp = Math.max(0, this.hp - damage)
     this.taken++
     this.hero.carry.hurt()
-    impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
+    if (projectile) impactDir.copy(projectile.dir)
+    else impactDir.subVectors(e.rig.tip, e.rig.prevTip).normalize()
     this.hitDirection.copy(impactDir)
+    if (!blocked && e.beat.red) this.physics.repel(e.pos, e.beat.style === 'hammer' ? 6 : 4.5)
     this.hero.recoil(impactDir, blocked ? 3 : 8)
     if (blocked) {
       this.hurt = 0.19
@@ -601,6 +684,86 @@ export class Run {
       this.deathTime = deathDuration
       this.slow = 0.1
       this.pulse = 0.68
+    }
+  }
+  private couldHit(e: Enemy) {
+    const p = this.physics.pos
+    const dx = p.x - e.pos.x, dz = p.z - e.pos.z, dist = Math.hypot(dx, dz)
+    const altitude = p.y - e.pos.y
+    if (dist > e.beat.reach + 0.31 || altitude > (e.radial ? 0.61 : 1.38) || altitude < -1.65)
+      return false
+    mid.copy(e.pos).y += Math.min(e.spec.h * 0.56, 1.29)
+    vec.copy(p).y += 0.81
+    vec.sub(mid)
+    if (this.physics.blocked(mid, vec.normalize(), Math.max(0, Math.hypot(dist, altitude) - .26)))
+      return false
+    if (!e.radial && swordContact(
+      e.rig.prevBase, e.rig.prevTip, e.rig.base, e.rig.tip,
+      p, 0.37, 1.85, e.kind === 'beast' ? 0.24 : 0.14, contact,
+    )) return true
+    if (!e.contactNear(0.012)) return false
+    const angle = Math.abs(deltaAngle(e.face, Math.atan2(dx, dz)))
+    if (!e.radial && angle > (e.beat.style === 'thrust' ? 0.35 : e.kind === 'guardian' ? 0.91 : 0.71))
+      return false
+    contact.copy(p).y += e.radial ? 0.19 : 0.86
+    return true
+  }
+  private launchCrescent(e: Enemy) {
+    const dir = new Vector3(Math.sin(e.face), 0, Math.cos(e.face))
+    const pos = e.pos.clone().addScaledVector(dir, 0.81)
+    pos.y = height(pos.x, pos.z) + 0.73
+    const mesh = this.effects.crescent()
+    mesh.position.copy(pos)
+    mesh.rotation.y = e.face
+    this.crescents.push({ owner: e, mesh, pos, dir, life: 1.45, reflected: false, warned: false })
+    this.sound.windSlash()
+    this.emit('crescent', e.id)
+  }
+  private advanceCrescents(dt: number) {
+    if (dt <= 0) return
+    for (let i = this.crescents.length - 1; i >= 0; i--) {
+      const wave = this.crescents[i], owner = wave.owner
+      const travel = (wave.reflected ? 17.9 : 15.5) * dt
+      const ended = this.physics.blocked(wave.pos, wave.dir, travel + 0.045)
+      wave.pos.addScaledVector(wave.dir, travel)
+      wave.pos.y = height(wave.pos.x, wave.pos.z) + 0.74
+      wave.mesh.position.copy(wave.pos)
+      wave.mesh.rotation.y = Math.atan2(wave.dir.x, wave.dir.z)
+      wave.life -= dt
+      const target = wave.reflected ? owner.pos : this.physics.pos
+      if (!wave.reflected && !wave.warned) {
+        const dx = target.x - wave.pos.x, dz = target.z - wave.pos.z
+        const along = dx * wave.dir.x + dz * wave.dir.z
+        const offset = dx * wave.dir.z - dz * wave.dir.x
+        if (along > 0 && along < 1.1 + 15.5 * .24 && Math.abs(offset) <= 1.15) {
+          wave.warned = true
+          this.sound.cue('duelist', this.enemyPan(owner), true)
+          this.emit('crescent-cue', owner.id)
+        }
+      }
+      const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : 1.1)
+      let consumed = ended || wave.life <= 0 || owner.state === 'dead'
+      if (!consumed && close && Math.abs(target.y + 0.75 - wave.pos.y) < 1.15) {
+        if (wave.reflected) {
+          const along = new Vector3(-wave.dir.z, 0.44, wave.dir.x).multiplyScalar(1.1)
+          const back = wave.pos.clone().addScaledVector(wave.dir, -travel - 0.43)
+          this.damage(owner, 38, 7, { point: wave.pos, sweep: {
+            a0: back.clone().sub(along), b0: back.clone().add(along),
+            a1: wave.pos.clone().sub(along), b1: wave.pos.clone().add(along),
+          } }, false)
+          this.effects.clash(wave.pos, this.input.yaw)
+          consumed = true
+        } else if (!this.stop && this.director.canImpact()) {
+          contact.copy(wave.pos)
+          this.enemyContact(owner, wave)
+          consumed = !wave.reflected
+        }
+      }
+      if (consumed) {
+        wave.mesh.removeFromParent()
+        wave.mesh.material.dispose()
+        this.crescents.splice(i, 1)
+      }
     }
   }
   tick(h: number) {
@@ -823,59 +986,64 @@ export class Run {
     }
     if ((oldStage === 3 || oldStage === WIND_SLASH_STAGE) && s.stage !== oldStage)
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
-    let occupied = this.enemies.filter(
-      (e) => e.state === 'windup' || e.state === 'swing',
-    ).length
-    const tokens =
-      !this.practice &&
-      this.enemies.some(
-        (e) => e.alert && (e.kind === 'guardian' || e.kind === 'duelist'),
-      )
-        ? 2
-        : 1
+    this.director.update(this.worldTime, p.pos, this.enemies, this.practice)
     for (const e of this.enemies) {
-      const old = e.state
-      e.tick(world, p.pos, this.enemies, occupied < tokens, this.physics)
-      if (e.state === 'dead') continue
-      e.hitFlash = Math.max(0, e.hitFlash - h)
-      e.rig.flash(e.hitFlash > 0)
-      if (old === 'chase' && e.state === 'windup') occupied++
+      e.rig.setHitFlash(e.materialFlash)
+      e.materialFlash = Math.max(0, e.materialFlash - h)
+      e.tick(world, p.pos, this.enemies, this.director.order(e), this.physics)
+      if (e.state === 'dead') {
+        const pending = this.defeats.get(e.id)
+        if (e.kind === 'roamer' && pending && e.phase >= .52) {
+          this.fragments.dropWeapon(e.rig.nodes.Weapon, pending.carry, pending.cut.direction)
+        }
+        if (e.deathImpact) {
+          if (e.kind === 'guardian' && pending && !pending.impact) {
+            pending.impact = true
+            this.effects.shock(e.pos, 2.4, 0xbd9d6a)
+            this.sound.enemyFoot(e.kind, this.enemyPan(e), true)
+          }
+          if (e.phase >= 1) this.releaseCorpse(e)
+        }
+        continue
+      }
+      const pan = this.enemyPan(e)
+      if (e.wakeSound && !frozen) { this.sound.enemyWake(e.kind, pan); e.wakeSound = false }
+      if (e.charge) this.sound.enemyLoad(e.kind, pan, e.beat.red)
+      if (!frozen && e.kind === 'beast' && e.feint > .8 && this.stepCount % 37 === e.id % 37)
+        this.sound.enemyWake(e.kind, pan)
+      if (e.stepSound && e.pos.distanceToSquared(p.pos) < 18 ** 2) {
+        this.sound.enemyFoot(e.kind, pan)
+        if (e.kind === 'guardian') this.effects.dust(e.pos, 5, 0.67)
+      }
+      if (e.phaseBurst) {
+        this.effects.shock(e.pos, 4.5, 0xff9b68)
+        this.effects.burst(mid.copy(e.pos).addScaledVector(up, 1.1), 32, 1.58, true)
+        this.sound.windSlash()
+        this.emit('boss-phase-two', e.id)
+      }
       if (e.flash) {
-        this.sound.cue(
-          e.kind,
-          clamp(
-            ((e.pos.x - p.pos.x) * Math.cos(i.yaw)) / 5 -
-              ((e.pos.z - p.pos.z) * Math.sin(i.yaw)) / 5,
-            -1,
-            1,
-          ),
-        )
+        this.sound.cue(e.kind, pan, e.beat.red)
         this.emit('cue', e.id)
       }
       if (e.pos.distanceToSquared(p.pos) < 32 ** 2)
         this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
       else this.effects.hideShadow(e.id)
-      if (
-        e.active &&
-        !frozen &&
-        this.stop <= 0 &&
-        e.pos.distanceToSquared(p.pos) < 18 &&
-        swordContact(
-          e.rig.prevBase,
-          e.rig.prevTip,
-          e.rig.base,
-          e.rig.tip,
-          p.pos,
-          0.37,
-          1.85,
-          e.kind === 'beast' ? 0.26 : 0.16,
-          contact,
-        )
-      )
-        this.enemyContact(e)
-      this.effects.warn(e.id, e.rig.base, e.rig.tip, e.secondsToCue)
+      if (e.shot) this.launchCrescent(e)
+      if (e.kind === 'duelist' && e.second && e.rig.exposed && e.pos.distanceToSquared(p.pos) < 24 ** 2 &&
+          !frozen && this.stepCount % 11 === 0)
+        this.effects.dust(e.rig.tip, 2, .23, 0xc85e50)
+      if (e.beat.style === 'drag' && e.state === 'windup' && e.timer > .22 && this.stepCount % 9 === 0)
+        this.effects.burst(e.rig.tip, 3, .43, true)
+      if (e.contactNear(world * 1.08) &&
+          (e.beat.style === 'stomp' || e.beat.style === 'hammer')) {
+        this.effects.shock(e.pos, e.beat.reach + 0.3, 0xdca15f)
+        this.sound.enemyFoot(e.kind, pan, true)
+      }
+      if (e.active && !frozen && this.stop <= 0 && this.couldHit(e)) this.enemyContact(e)
+      this.effects.warn(e.id, e.rig.base, e.rig.tip, e.secondsToCue, e.beat.red)
       if (this.mode !== 'play') break
     }
+    this.advanceCrescents(world)
     for (let j = this.enemies.length - 1; j >= 0; j--) {
       const e = this.enemies[j]
       if (e.removed) {

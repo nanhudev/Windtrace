@@ -206,9 +206,11 @@ async function boot() {
       const poseAlpha = game.mode === 'play' && game.stop <= 0 ? alpha : 1
       position.lerpVectors(physics.previous, physics.pos, poseAlpha)
       game.hero.root.position.copy(position)
-      game.hero.poseHistory?.display(poseAlpha)
+      game.hero.poseHistory.display(poseAlpha)
+
       for (const e of game.enemies) {
-        e.rig.root.visible = e.state !== 'dead'
+        e.rig.root.visible = !e.released
+        e.rig.poseHistory?.display(poseAlpha)
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
       game.fragments.render(poseAlpha)
@@ -309,6 +311,7 @@ async function boot() {
     } finally {
       enemyVisibility.restore()
       game.hero.poseHistory?.restore()
+      for (const enemy of game.enemies) enemy.rig.poseHistory?.restore()
     }
     qa?.afterFrame(game, ui, film, raw, frames)
     if (qa?.complete()) film.renderer.setAnimationLoop(null)

@@ -239,7 +239,23 @@ export class Sound {
     this.tone(117, 37, heavy ? 0.21 : 0.13, 0.54)
     this.tone(910, 465, 0.08, 0.13, 'triangle')
   }
-  cue(k: string, pan: number) {
+  enemyLoad(k: string, pan: number, red: boolean) {
+    const f = k === 'guardian' ? 73 : k === 'beast' ? 104 : k === 'duelist' ? 148 : 129
+    this.tone(f, f * (red ? 1.54 : 1.22), 0.3, 0.16, 'triangle', 0, pan)
+    this.tone(f * 2.16, f * 1.29, 0.19, 0.068, 'sine', 0.052, pan)
+  }
+  enemyWake(k: string, pan: number) {
+    if (k === 'guardian') {
+      this.air(430, 99, 0.55, 0.24, 0.74)
+      this.tone(93, 38, 0.4, 0.22, 'triangle', 0, pan)
+    } else if (k === 'beast') this.tone(81, 57, 0.29, 0.23, 'sawtooth', 0, pan)
+    else this.tone(710, 1190, k === 'duelist' ? 0.43 : 0.16, 0.1, 'triangle', 0.12, pan)
+  }
+  enemyFoot(k: string, pan: number, loud = false) {
+    const weight = k === 'guardian' ? 1 : k === 'beast' ? 0.32 : 0.47
+    this.tone(81 + 43 * (1 - weight), 36, 0.093 + weight * 0.065, (loud ? 0.41 : 0.19) * weight, 'triangle', 0, pan)
+  }
+  cue(k: string, pan: number, red = false) {
     const f =
       k === 'beast'
         ? 970
@@ -248,8 +264,14 @@ export class Sound {
           : k === 'duelist'
             ? 1170
             : 790
-    this.tone(f, f * 1.34, 0.105, 0.18, 'sine', 0, pan)
+    this.tone(f, f * 1.34, 0.105, red ? 0.26 : 0.18, 'sine', 0, pan)
     this.tone(f * 2.65, f * 2.14, 0.077, 0.09, 'triangle', 0.017, pan)
+    if (k === 'beast') this.tone(284, 132, .14, .11, 'sawtooth', .011, pan)
+  }
+  stoneBreak(pan: number) {
+    this.tone(78, 34, .28, .39, 'triangle', 0, pan)
+    this.tone(335, 218, .26, .19, 'sine', .01, pan)
+    this.tone(710, 680, .32, .12, 'triangle', .049, pan)
   }
   parry() {
     this.air(7400, 1800, 0.095, 0.81, 0.6)

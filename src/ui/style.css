@@ -561,3 +561,8 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
 .save-status {
   margin-bottom: 0;
 }
+
+.enemy-edge { position: absolute; width: 39px; color: #cf8746; opacity: .7; filter: drop-shadow(0 1px 4px #4b1d10); }
+.enemy-edge.red { color: #f1765a; }
+.enemy-edge.flash { color: #fff3dd; opacity: 1; filter: drop-shadow(0 1px 6px #efaa63); }
+.enemy-meter.posture-hit .enemy-posture { display: block; }

@@ -81,10 +81,11 @@ try {
     const visibility = new EnemyVisibility()
     visibility.apply([enemy], view, player, 0, 0.25, (actor) => actor.rig.batch.display)
     try {
-      const camera = g.scene.children.find((object) => object.isPerspectiveCamera)
+      const scene = g.scene.parent
+      const camera = scene.children.find((object) => object.isPerspectiveCamera)
       camera.position.copy(view)
       camera.lookAt(player.x, player.y + 1.28, player.z)
-      film.render(g.scene, camera, 0, 0, 0)
+      film.render(scene, camera, 0, 0, 0)
       const gl = film.renderer.getContext()
       return enemy.rig.batch.display.children.some((mesh) => mesh.material.alphaHash) && gl.getError() === gl.NO_ERROR
     } finally {

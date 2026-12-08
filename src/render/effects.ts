@@ -10,8 +10,8 @@ const V = () => new T.Vector3(),
   tangent = V(),
   lift = V(),
   fleck = V()
-const warningLead = 0.28
-const warningTail = 0.14
+const warningLead = 0.34
+const warningTail = 0.27
 const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
 type GroundContact = { center: T.Vector3; size: number; opacity: number }
@@ -46,9 +46,18 @@ export class Effects {
   private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
   private flare: T.CanvasTexture
   private cutSeams: CutSeam[]
+  private shockMesh = new T.RingGeometry(0.86, 1, 72)
+  private shockwaves: { mesh: T.Mesh<T.RingGeometry, T.MeshBasicMaterial>; age: number; radius: number }[] = []
+  private waveShape: T.ShapeGeometry
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
   constructor(public scene: T.Object3D) {
+    const blade = new T.Shape()
+    blade.moveTo(-1.12, -0.33)
+    blade.quadraticCurveTo(-0.48, 0.92, 1.18, 0.28)
+    blade.quadraticCurveTo(0.24, 0.64, -1.12, -0.33)
+    this.waveShape = new T.ShapeGeometry(blade, 24)
+
     const ringGeometry = new T.BufferGeometry().setFromPoints(
       Array.from({ length: 64 }, (_, j) => {
         const a = (j * 6.283185) / 64
@@ -301,7 +310,7 @@ export class Effects {
     spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
     spot.size = size * (1 + 0.18 * air)
   }
-  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number) {
+  warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number, red = false) {
     let mark = this.marks.get(id)
     if (secondsToCue > warningLead || secondsToCue <= -warningTail) {
       if (mark) mark.visible = false
@@ -331,22 +340,20 @@ export class Effects {
     mark.position.copy(tip)
     if (secondsToCue <= 0) {
       const fade = 1 + secondsToCue / warningTail
-      mark.material.color.setRGB(
-        1.31 + fade,
-        0.87 + 0.91 * fade,
-        0.47 + 1.24 * fade,
-      )
+      mark.material.map = this.flare
+      mark.material.color.setRGB(1.52 + fade, 1.52 + fade, 1.52 + fade)
       mark.material.opacity = Math.sqrt(fade)
-      mark.scale.set(0.73 + 0.16 * fade, 0.39 + 0.12 * fade, 1)
+      mark.scale.set(0.52 + 0.28 * fade, 0.45 + 0.19 * fade, 1)
     } else {
       const progress = 1 - secondsToCue / warningLead
+      mark.material.map = this.warningFlare
       mark.material.color.setRGB(
-        1.06 + 0.34 * progress,
-        0.62 + 0.32 * progress,
-        0.32 + 0.27 * progress,
+        1.42 + (red ? 0.62 : 0.53) * progress,
+        (red ? 0.35 : 0.57) + 0.47 * progress,
+        (red ? 0.11 : 0.28) + 0.30 * progress,
       )
-      mark.material.opacity = 0.62 + 0.29 * progress
-      mark.scale.set(0.58 + 0.15 * progress, 0.39 + 0.04 * progress, 1)
+      mark.material.opacity = 0.81 + 0.17 * progress
+      mark.scale.set(0.72 + 0.16 * progress, 0.46 + 0.09 * progress, 1)
     }
   }
   hideShadow(id: number) {
@@ -399,6 +406,39 @@ export class Effects {
           : new T.Color(1.4 + Math.random(), 1.15, 0.63),
       })
     }
+  }
+  dust(p: T.Vector3, n: number, strength = 1, tint = 0x997d59) {
+    const count = Math.min(n, Math.max(0, 340 - this.particles.length))
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2, r = Math.random() * 0.48
+      const life = 0.36 + Math.random() * 0.34
+      const x = Math.sin(angle), z = Math.cos(angle)
+      this.particles.push({
+        p: p.clone().add(new T.Vector3(x * r, 0.085 + 0.03 * Math.random(), z * r)),
+        v: new T.Vector3(x * 1.37, 1.2 + Math.random() * 1.48, z * 1.37).multiplyScalar(strength),
+        t: life, max: life, size: (0.074 + Math.random() * 0.10) * strength,
+        color: new T.Color(tint).multiplyScalar(0.8 + Math.random() * 0.46),
+      })
+    }
+  }
+  shock(p: T.Vector3, radius: number, tint: number) {
+    const mesh = new T.Mesh(this.shockMesh, new T.MeshBasicMaterial({
+      color: tint, transparent: true, depthWrite: false, side: T.DoubleSide,
+    }))
+    mesh.position.copy(p).y += 0.045
+    mesh.rotation.x = -Math.PI / 2
+    mesh.scale.setScalar(0.25)
+    this.scene.add(mesh)
+    this.shockwaves.push({ mesh, age: 0, radius })
+    this.dust(p, 24, 1.4)
+  }
+  crescent() {
+    const mesh = new T.Mesh(this.waveShape, new T.MeshBasicMaterial({
+      color: new T.Color(2.9, 0.34, 0.12), transparent: true,
+      blending: T.AdditiveBlending, side: T.DoubleSide, depthWrite: false,
+    }))
+    this.scene.add(mesh)
+    return mesh
   }
   bladeTrace(
     root: T.Vector3,
@@ -521,9 +561,27 @@ export class Effects {
     this.windSlash.clear()
     this.shadows.clear()
     for (const seam of this.cutSeams) seam.time = 0
+    for (const { mesh } of this.shockwaves) {
+      mesh.removeFromParent()
+      mesh.material.dispose()
+    }
+    this.shockwaves.length = 0
     this.update(0)
   }
   update(dt: number) {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const wave = this.shockwaves[i]
+      wave.age += dt
+      if (wave.age >= 0.46) {
+        wave.mesh.removeFromParent()
+        wave.mesh.material.dispose()
+        this.shockwaves.splice(i, 1)
+      } else {
+        const remaining = 1 - wave.age / 0.46
+        wave.mesh.material.opacity = 0.68 * remaining
+        wave.mesh.scale.setScalar(wave.radius * (1 - remaining ** 2))
+      }
+    }
     this.windSlash.update(dt)
     let contacts = 0
     tmp.quaternion.identity()

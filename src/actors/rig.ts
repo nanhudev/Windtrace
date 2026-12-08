@@ -5,10 +5,12 @@ import { Scabbard } from './scabbard'
 import { loadTravelerWeapon } from './weapon-model'
 import { ActorBatch } from '../render/actor-batch'
 import { daylight } from '../render/daylight'
-import { clamp, damp } from '../core/config'
+import { clamp } from '../core/config'
 import { Spring, SwordMotion } from './sword-motion'
 import { TravelerPose } from './traveler-pose'
 import { PoseHistory } from './pose-history'
+import { EnemyMotion, type EnemyFrame } from './enemy-motion'
+import { attacks } from '../game/enemy-attacks'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist'
 export type Pose =
   | 'idle'
@@ -41,35 +43,8 @@ export async function loadActors() {
   katana = weapon.katana
   saya = weapon.saya
 }
-const flashed = new WeakMap<T.Material, T.Material>()
-const coolWhite = new T.Color(0xf4f6f6)
-function flashMaterial(original: T.Material) {
-  if (!(original instanceof T.MeshStandardMaterial)) return original
-  let bright = flashed.get(original)
-  if (!bright) {
-    const material = original.clone()
-    material.color.lerp(coolWhite, .47)
-    material.emissive.copy(coolWhite)
-    material.emissiveIntensity = 1.12
-    daylight(material, 'actor')
-    flashed.set(original, material)
-    bright = material
-  }
-  return bright
-}
-const down = new T.Vector3(0, -1, 0),
-  front = new T.Vector3(0, 0, 1),
-  V = () => new T.Vector3(),
-  Q = () => new T.Quaternion()
-const A = V(),
-  B = V(),
-  C = V(),
-  D = V(),
-  E = V(),
-  F = V(),
-  G = V(),
-  q1 = Q(),
-  q2 = Q()
+const V = () => new T.Vector3()
+const still = V()
 const smoother = (t: number) => {
   t = clamp(t, 0, 1)
   return t * t * (3 - 2 * t)
@@ -128,20 +103,14 @@ export class Rig {
   prevBase = V()
   prevTip = V()
   clock = 0
-  travel = 0
-  private cloak = 0
-  private runBlend = 0
   readonly motion = new SwordMotion()
   traveler?: TravelerPose
-  readonly poseHistory?: PoseHistory
+  readonly poseHistory: PoseHistory
   readonly batch: ActorBatch
-  private flashVisible=false
-  private skins:{mesh:T.Mesh;normal:T.Material|T.Material[];bright:T.Material|T.Material[]}[]=[]
-  flash(on:boolean){
-    if(on===this.flashVisible)return
-    this.flashVisible=on
-    for(const s of this.skins)s.mesh.material=on?s.bright:s.normal
-  }
+  private enemyMotion?: EnemyMotion
+  private enemyHit = { value: 0 }
+  private runeLights: { material: T.MeshStandardMaterial; base: number }[] = []
+  private weaponSocket = 'BladeTip'
   private impactPitch = new Spring(34, 0.67)
   private impactRoll = new Spring(31, 0.62)
   recoil(direction: T.Vector3, power: number) {
@@ -169,19 +138,13 @@ export class Rig {
     this.impactRoll.reset()
     this.traveler?.reset()
     this.poseHistory?.reset()
-    this.runBlend = this.cloak = 0
-    this.bladeAngle = -1.43
-    this.bladeElevation = -0.4
-    this.bladeRoll = -0.16
     this.initialized = false
   }
   private initialized = false
-  private bladeAngle = -1.43
-  private bladeElevation = -0.4
-  private bladeRoll = -0.16
   lastPose: Pose = 'idle'
   constructor(public kind: Kind) {
     const f = library.get(kind)!
+    const materials = new Map<T.Material, T.Material>()
     this.model = f.scene.clone(true)
     this.root.add(this.model)
     if (kind === 'traveler') {
@@ -195,13 +158,23 @@ export class Rig {
           this.bandages.push(o.morphTargetInfluences)
         const prop = o.parent?.name === 'TravelerKatana' || o.parent?.name === 'TravelerSaya'
         const light = o.name === 'ChippedSteel' ? 'steel' : prop ? 'surface' : 'actor'
-        for (const mat of Array.isArray(o.material) ? o.material : [o.material])
-          if (mat instanceof T.MeshStandardMaterial) daylight(mat, light)
-        if (kind !== 'traveler') {
-          const normal = o.material
-          const bright = Array.isArray(normal) ? normal.map(flashMaterial) : flashMaterial(normal)
-          this.skins.push({ mesh: o, normal, bright })
+        const finish = (original: T.Material) => {
+          if (!(original instanceof T.MeshStandardMaterial)) return original
+          if (kind === 'traveler') {
+            daylight(original, light)
+            return original
+          }
+          let mat = materials.get(original)
+          if (!mat) {
+            mat = original.clone()
+            materials.set(original, mat)
+            daylight(mat, original.userData.moss ? 'enemy-stone' : 'enemy', this.enemyHit)
+            if (kind === 'guardian' && original.emissiveIntensity > 0 && original.emissive.getHex() !== 0)
+              this.runeLights.push({ material: mat as T.MeshStandardMaterial, base: original.emissiveIntensity })
+          }
+          return mat
         }
+        o.material = Array.isArray(o.material) ? o.material.map(finish) : finish(o.material)
         o.castShadow = true
         o.receiveShadow = true
       }
@@ -256,58 +229,26 @@ export class Rig {
         ...this.neutralArms.map(joint => joint.bone),
         ...['Spine', 'ClavR', 'ClavL', 'FootR', 'FootL', 'Weapon', 'Sheath'].map(name => this.nodes[name]),
       ])
+    } else {
+      if (kind === 'beast') {
+        for (const id of ['FR', 'FL', 'BR', 'BL']) {
+          const foot = new T.Object3D()
+          foot.name = 'Paw' + id
+          foot.position.set(0, -.30, id.startsWith('F') ? .025 : -.045)
+          this.nodes['Knee' + id].add(foot)
+          this.nodes[foot.name] = foot
+        }
+        const tip = new T.Object3D()
+        tip.position.set(0, .06, -.91)
+        this.nodes.Tail.add(tip)
+        this.nodes.TailTip = tip
+      }
+      this.enemyMotion = new EnemyMotion(kind, this.root, this.model, this.nodes)
+      const joints: T.Object3D[] = []
+      this.model.traverse((node) => { if (node.name) joints.push(node) })
+      this.poseHistory = new PoseHistory(joints)
     }
     this.batch = new ActorBatch(this.root, this.model)
-  }
-  // Two-bone reach. Hand target and blade direction are in the actor's local coordinates.
-  private reach(angle: number, elevation: number, reach: number, pose: Pose) {
-    const n = this.nodes,
-      upper = n.ArmR,
-      fore = n.ForeR,
-      hand = n.HandR
-    upper.getWorldPosition(A)
-    const guard = pose === 'guard',
-      idle = pose === 'idle' || pose === 'walk'
-    B.set(
-      guard ? -0.08 : idle ? -0.38 : Math.sin(angle) * 0.43,
-      guard ? 1.19 : idle ? 0.87 : 1.22 + Math.sin(elevation) * 0.34,
-      guard ? 0.44 : idle ? 0.13 : Math.cos(angle) * 0.43 + 0.08,
-    )
-    this.root.localToWorld(B)
-    D.subVectors(B, A)
-    let l = D.length()
-    D.normalize()
-    const scale = this.root.scale.x,
-      a = 0.285 * scale,
-      b = 0.26 * scale
-    l = clamp(l, 0.06, (a + b) * 0.99)
-    B.copy(A).addScaledVector(D, l)
-    C.set(-0.8, 1.02, -0.06)
-    this.root.localToWorld(C)
-    C.sub(A).addScaledVector(D, -C.dot(D)).normalize()
-    const along = (a * a - b * b + l * l) / (2 * l),
-      side = Math.sqrt(Math.max(0, a * a - along * along))
-    E.copy(A).addScaledVector(D, along).addScaledVector(C, side)
-    const point = (joint: T.Object3D, dir: T.Vector3) => {
-      joint.parent!.getWorldQuaternion(q1).invert()
-      dir.normalize().applyQuaternion(q1)
-      joint.quaternion.setFromUnitVectors(down, dir)
-    }
-    point(upper, F.subVectors(E, A))
-    upper.updateWorldMatrix(false, false)
-    point(fore, F.subVectors(B, E))
-    fore.updateWorldMatrix(false, false)
-    G.set(
-      Math.sin(angle) * Math.cos(elevation),
-      Math.sin(elevation),
-      Math.cos(angle) * Math.cos(elevation),
-    )
-    this.root.getWorldQuaternion(q2)
-    G.applyQuaternion(q2)
-    hand.parent!.getWorldQuaternion(q1).invert()
-    G.applyQuaternion(q1)
-    hand.quaternion.setFromUnitVectors(front, G.normalize())
-    hand.rotateZ(reach)
   }
   update(
     dt: number,
@@ -324,230 +265,23 @@ export class Rig {
   ) {
     this.clock += dt
     this.lastPose = pose
-    this.root.position.copy(pos)
-    this.root.rotation.set(0, yaw, 0)
-    if (this.traveler) {
-      this.carry.advance(dt)
-      this.traveler.update(
-        dt, speed, grounded, vertical, pose, phase, stage, turn, land,
-        this.impactPitch.step(0, dt), this.impactRoll.step(0, dt),
-      )
-      this.clothTies(speed)
-      this.sampleBlade()
-      this.poseHistory?.capture()
+    if (this.kind !== 'traveler') {
+      // The opening stages the same rigs without a live combat encounter.
+      this.updateEnemy(dt, pos, yaw, {
+        state: speed > .18 ? 'patrol' : 'idle', beat: attacks[this.kind][0].beats[0],
+        phase, age: this.clock, travelled: speed * dt, turn, feint: 0,
+        hit: still, hitPower: 0, second: false, air: 0,
+      })
       return
     }
-    const n = this.nodes,
-      beast = this.kind === 'beast'
-    this.runBlend = damp(
-      this.runBlend,
-      clamp(speed / (beast ? 5 : 6.8), 0, 1),
-      16,
-      dt,
-    )
-    const w = this.runBlend * (grounded ? 1 : 0.17)
-    this.run.weight = w
-    this.idle.weight = 1 - w
-    this.run.timeScale = 0.66 + speed * 0.095
-    for (const bind of this.neutralArms)
-      bind.bone.quaternion.copy(bind.rotation)
-    this.mixer.update(dt)
-    for (const bind of this.neutralArms)
-      bind.rotation.copy(bind.bone.quaternion)
+    this.root.position.copy(pos)
+    this.root.rotation.set(0, yaw, 0)
     this.carry.advance(dt)
-    this.travel += speed * dt
-    const stride = Math.sin(
-        (this.run.time / this.run.getClip().duration) * Math.PI * 2,
-      ),
-      breath = Math.sin(this.clock * 2.55)
-    this.model.rotation.set(0, 0, 0)
-    this.model.position.set(0, 0, 0)
-    if (beast) {
-      n.Tail.rotation.y = 0.21 * Math.sin(this.clock * 6)
-      n.Chest.position.y = 0.83 + Math.abs(stride) * 0.08 * w
-      if (pose === 'windup') {
-        n.Chest.rotation.x = -0.26 * phase
-        n.Head.rotation.x = 0.23 * phase
-      } else if (pose === 'swing') {
-        n.Chest.rotation.x = 0.18 * Math.sin(phase * Math.PI)
-        n.Head.position.z = 0.43 + 0.4 * Math.sin(Math.PI * phase)
-      } else {
-        n.Chest.rotation.x = 0
-        n.Head.position.z = 0.43
-      }
-    } else {
-      n.Pelvis.position.y =
-        0.84 +
-        Math.abs(stride) * 0.038 * w +
-        0.011 * breath * (1 - w) -
-        0.07 * clamp(land / 0.16, 0, 1)
-      n.Pelvis.rotation.z = clamp(turn, -1, 1) * 0.09 * w
-      n.Pelvis.rotation.x = -0.06 * w
-      if (!grounded) {
-        const up = clamp(vertical / 8, -1, 1)
-        n.ThighR.rotation.x = -0.47 - 0.22 * up
-        n.ThighL.rotation.x = 0.32 - 0.14 * up
-        n.ShinR.rotation.x = 0.85
-        n.ShinL.rotation.x = 0.46
-      }
-      let a = -1.43,
-        e = -0.4,
-        roll = -0.16
-      const fighting = pose === 'cut' || pose === 'swing'
-      if (fighting) {
-        const p = bladePose(stage, phase)
-        a = p.a
-        e = p.elevation
-        roll = 0.22
-        n.Pelvis.rotation.y =
-          0.19 * Math.sin(bladePose(stage, Math.min(1, phase + 0.075)).a)
-        n.Chest.rotation.y =
-          Math.sin(bladePose(stage, Math.min(1, phase + 0.028)).a) * 0.39
-        n.Chest.rotation.z = Math.cos(a) * 0.11
-        n.ArmL.rotation.set(-0.76, 0.1, -0.47)
-        n.ForeL.rotation.x = -0.91
-      }
-      if (pose === 'windup') {
-        const p = bladePose(stage, 0)
-        a = p.a - 0.12 * Math.sin(phase * Math.PI)
-        e = p.elevation + 0.43 * (1 - phase)
-        n.Chest.rotation.y = -0.36 * phase
-        n.Chest.rotation.x = -0.18 * phase
-        n.ArmL.rotation.z = -0.31
-      }
-      if (this.kind === 'guardian' && (pose === 'windup' || pose === 'swing')) {
-        const u = pose === 'windup' ? 0 : smoother((phase - 0.14) / 0.59)
-        a = -0.32 + 0.92 * u
-        e = 1.16 - 1.9 * u
-        n.Chest.rotation.x = -0.19 + 0.55 * u
-        n.Chest.rotation.y = -0.29 + 0.4 * u
-        n.Pelvis.position.y -= 0.095 * (pose === 'windup' ? phase : 1 - u)
-        n.ArmL.rotation.set(-0.92 + 0.59 * u, 0.1, -0.44)
-      }
-      if (pose === 'guard') {
-        const deflect = 0
-        a = 0.74 + deflect
-        e = 0.91 - 0.58 * deflect
-        roll = 0.65 + deflect
-        n.Chest.rotation.y = -0.24
-        n.Chest.rotation.x = 0.1
-        n.ArmL.rotation.set(-0.95, 0, -0.24)
-        n.ForeL.rotation.x = -0.76
-      }
-      if (grounded && w < 0.035) {
-        n.ThighR.rotation.set(-0.11, 0, -0.085)
-        n.ThighL.rotation.set(0.085, 0, 0.09)
-        n.ShinR.rotation.x = 0.15
-        n.ShinL.rotation.x = 0.105
-        if (!fighting && pose !== 'guard') {
-          n.ArmL.rotation.set(0.11, 0, -0.08)
-          n.ForeL.rotation.x = -0.32
-        }
-      }
-      if (fighting && grounded) {
-        const weight = Math.sin(Math.PI * clamp(phase,0,1)),
-          side = stage === 1 ? -1 : 1
-        n.Pelvis.position.y -= weight * (stage === 2 ? 0.115 : 0.08)
-        n.ThighR.rotation.set(
-          -0.12 - weight * (side > 0 ? 0.45 : 0.18),
-          0,
-          -0.1 - weight * 0.12,
-        )
-        n.ThighL.rotation.set(
-          0.09 + weight * (side > 0 ? 0.26 : 0.41),
-          0,
-          0.1 + weight * 0.13,
-        )
-        n.ShinR.rotation.x = 0.14 + weight * 0.3
-        n.ShinL.rotation.x = 0.12 + weight * 0.16
-        if (stage === 2 && fighting) {
-          n.Chest.rotation.y = .42 * Math.sin(a)
-          n.ThighR.rotation.y -= weight * 0.21
-          n.ThighL.rotation.y = weight * 0.23
-        }
-      }
-      if (pose === 'broken' || pose === 'stagger') {
-        n.Chest.rotation.x = pose === 'broken' ? 0.34 : -0.26
-        n.Chest.rotation.z = 0.17
-        n.Head.rotation.x = 0.24
-      }
-      this.cloak = damp(
-        this.cloak,
-        clamp(speed / 9 + (grounded ? 0 : 0.4) + land * 2, 0, 1.3),
-        6,
-        dt,
-      )
-      n.Cape.rotation.set(
-        0.045 + this.cloak * 0.28,
-        0.045 * Math.sin(this.clock * 3) + turn * 0.08,
-        0.012 * Math.sin(this.clock * 3.4),
-      )
-      n.Scarf.rotation.set(
-        -0.2 + this.cloak * 0.37,
-        Math.sin(this.clock * 5.5 + speed * 0.09) * 0.16 + turn * 0.15,
-        0.08,
-      )
-      if (fighting && stage === 2)
-        n.Cape.rotation.y -= 0.41 * Math.sin(phase * Math.PI)
-      n.ScarfTip.rotation.set(
-        0.19 * Math.sin(this.clock * 7),
-        0.26 * Math.sin(this.clock * 5.5 - 0.8),
-        0.08 * breath,
-      )
-      const rate = fighting
-        ? phase < 0.14
-          ? 46
-          : 116
-        : pose === 'guard'
-          ? 73
-          : pose === 'windup'
-            ? 23
-            : 14
-      this.bladeAngle = damp(this.bladeAngle,a,rate,dt)
-      this.bladeElevation = damp(this.bladeElevation, e, rate, dt)
-      this.bladeRoll = damp(this.bladeRoll, roll, rate, dt)
-      if (
-        this.scabbard &&
-        (this.carry.state === 'drawing' || this.carry.state === 'sheathing')
-      ) {
-        const pull = Math.sin(Math.PI * this.carry.phase)
-        n.Chest.rotation.y += 0.43 * pull
-      }
-      if (
-        !this.scabbard ||
-        this.carry.state === 'drawn' ||
-        this.carry.state === 'drawing'
-      )
-        this.reach(this.bladeAngle, this.bladeElevation, this.bladeRoll, pose)
-      if (this.scabbard) this.scabbard.update(this.carry, dt)
-    }
-    if (pose === 'dead') {
-      const sink = smoother(phase / 0.66),
-        fall = smoother((phase - 0.27) / 0.73)
-      if (beast) {
-        n.Chest.position.y -= sink * 0.45
-        n.Chest.rotation.z = fall * 0.59
-        n.Head.rotation.x = 0.56 * fall
-      } else {
-        n.Pelvis.position.y -= sink * 0.42
-        n.ThighR.rotation.x = -0.86 * sink
-        n.ShinR.rotation.x = 1.7 * sink
-        n.ThighL.rotation.x = -0.6 * sink
-        n.ShinL.rotation.x = 1.58 * sink
-        n.Chest.rotation.x = 0.94 * fall
-        n.Head.rotation.x = 0.45 * fall
-        n.Pelvis.rotation.z = 0.16 * fall
-        n.ArmL.rotation.x = -0.67 * fall
-      }
-    }
-    const pitchKick = this.impactPitch.step(0, dt),
-      rollKick = this.impactRoll.step(0, dt)
-    if (Math.abs(pitchKick) + Math.abs(rollKick) > 0.0001) {
-      n.Chest.rotation.x += pitchKick
-      n.Chest.rotation.z += rollKick
-      n.Head.rotation.z -= rollKick * 0.3
-      if (n.Cape) n.Cape.rotation.z -= rollKick * 0.35
-    }
+    this.traveler!.update(
+      dt, speed, grounded, vertical, pose, phase, stage, turn, land,
+      this.impactPitch.step(0, dt), this.impactRoll.step(0, dt),
+    )
+    this.clothTies(speed)
     this.sampleBlade()
   }
   private clothTies(speed: number) {
@@ -560,19 +294,40 @@ export class Rig {
       weights[1] = clamp(.19 + .15 * Math.sin(1.61 * wind + .8) - .59 * lag, 0, .82)
     }
   }
-  private sampleBlade(){
+  setHitFlash(remaining: number) {
+    this.enemyHit.value = clamp(remaining / .08, 0, 1)
+  }
+  updateEnemy(dt: number, pos: T.Vector3, yaw: number, frame: EnemyFrame) {
+    this.root.position.copy(pos)
+    this.root.rotation.set(0, yaw, 0)
+    this.carry.advance(dt)
+    this.enemyMotion!.update(dt, frame, this.carry)
+    this.scabbard?.update(this.carry, dt)
+    for (const { material, base } of this.runeLights) {
+      const light = frame.state === 'idle' ? .15 : frame.state === 'intro' ? .15 + .85 * frame.phase : 1
+      material.emissiveIntensity = base * light
+    }
+    const attack = frame.state === 'swing' || frame.state === 'windup'
+    const tail = attack && frame.beat.style === 'tail'
+    const stomp = attack && frame.beat.style === 'stomp'
+    this.captureBlade(tail ? 'Tail' : stomp ? 'ShinR' : 'BladeBase',
+      tail ? 'TailTip' : stomp ? 'FootR' : 'BladeTip')
+  }
+  private captureBlade(base = 'BladeBase', tip = 'BladeTip') {
     this.scabbard?.capture()
-    const n=this.nodes
     this.prevBase.copy(this.base)
     this.prevTip.copy(this.tip)
-    n.BladeBase.getWorldPosition(this.base)
-    n.BladeTip.getWorldPosition(this.tip)
-    if (!this.initialized) {
+    this.nodes[base].getWorldPosition(this.base)
+    this.nodes[tip].getWorldPosition(this.tip)
+    if (!this.initialized || this.weaponSocket !== tip) {
       this.prevBase.copy(this.base)
       this.prevTip.copy(this.tip)
       this.initialized = true
     }
+    this.weaponSocket = tip
+    this.poseHistory?.capture()
   }
+  private sampleBlade() { this.captureBlade() }
   dispose() {
     this.traveler?.fabric.dispose()
     this.batch.dispose()

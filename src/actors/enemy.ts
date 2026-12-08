@@ -1,447 +1,405 @@
-import { Vector3 } from 'three'
+import { Vector3, type Mesh } from 'three'
 import { distantSilhouette } from './distant'
-import type { Mesh } from 'three'
-import { Rig, type Kind, type Pose } from './rig'
+import { Rig, type Kind } from './rig'
 import { height } from '../world/terrain'
 import { TUNE, clamp, deltaAngle, damp } from '../core/config'
 import type { Physics } from '../core/physics'
+import { attacks, cueLead, impactStart, impactEnd, pickAttack, type EnemyAttack } from '../game/enemy-attacks'
+import type { FightOrder } from '../game/combat-director'
+
 export type EnemyKind = Exclude<Kind, 'traveler'>
 export const foes = {
-  roamer: {
-    name: '草原游荡者',
-    rank: 'normal',
-    hp: 52,
-    speed: 3.7,
-    reach: 1.65,
-    r: 0.4,
-    h: 1.85,
-    wind: 0.72,
-    cut: 0.4,
-    rest: 0.68,
-    damage: 13,
-  },
-  beast: {
-    name: '疾风兽',
-    rank: 'normal',
-    hp: 44,
-    speed: 5.6,
-    reach: 4.1,
-    r: 0.51,
-    h: 1.37,
-    wind: 0.47,
-    cut: 0.46,
-    rest: 0.74,
-    damage: 15,
-  },
-  guardian: {
-    name: '石甲守卫',
-    rank: 'elite',
-    hp: 121,
-    speed: 2.85,
-    reach: 2.55,
-    r: 0.62,
-    h: 2.76,
-    wind: 1.05,
-    cut: 0.57,
-    rest: 0.98,
-    damage: 25,
-  },
-  duelist: {
-    name: '草原剑士',
-    rank: 'boss',
-    hp: 212,
-    speed: 4.55,
-    reach: 1.95,
-    r: 0.45,
-    h: 2.16,
-    wind: 0.62,
-    cut: 0.36,
-    rest: 0.65,
-    damage: 18,
-  },
+  roamer: { name: '草原游荡者', rank: 'normal', hp: 52, speed: 3.6, reach: 2.27,
+    r: 0.39, h: 1.87, damage: 13, death: 0.51 },
+  beast: { name: '疾风兽', rank: 'normal', hp: 44, speed: 5.8, reach: 4.35,
+    r: 0.48, h: 1.44, damage: 15, death: 0.42 },
+  guardian: { name: '石甲守卫', rank: 'elite', hp: 121, speed: 2.56, reach: 2.83,
+    r: 0.68, h: 2.8, damage: 25, death: 0.88 },
+  duelist: { name: '残塔草原剑士', rank: 'boss', hp: 212, speed: 4.73, reach: 2.98,
+    r: 0.44, h: 2.13, damage: 18, death: 1.3 },
 } as const
 export type EnemyRank = (typeof foes)[EnemyKind]['rank']
 export type State =
-  | 'idle'
-  | 'patrol'
-  | 'returning'
-  | 'chase'
-  | 'windup'
-  | 'swing'
-  | 'recover'
-  | 'stagger'
-  | 'broken'
-  | 'dead'
-const probe = new Vector3(),
-  dir = new Vector3()
-const detailRange = 12
+  | 'idle' | 'patrol' | 'returning' | 'intro' | 'awaken' | 'chase'
+  | 'windup' | 'swing' | 'recover' | 'stagger' | 'broken' | 'dead'
+
+const probe = new Vector3(), wanted = new Vector3(), sample = new Vector3(), route = new Vector3()
+const yawOffsets = [0.58, -0.58, 1.22, -1.22, 1.68, -1.68]
+const poseHit = new Vector3()
+const side = new Vector3(), own = new Vector3()
+const PI = Math.PI
+
 export class Enemy {
-  rig: Rig
-  home = new Vector3()
+  readonly rig: Rig
+  readonly spec
+  readonly home = new Vector3()
+  readonly pos = new Vector3()
+  readonly previous = new Vector3()
+  readonly knock = new Vector3()
+  readonly hitDirection = new Vector3()
+  hp: number
   camp = -1
   patrolRadius = 0
+  state: State = 'chase'
+  timer = 0
+  duration = 1
+  face = 0
+  speed = 0
+  ready = 0.55
+  lastPoseStep = 0
+  serial = 0
+  landed = false
+  flash = false
+  charge = false
+  materialFlash = 0
+  hitPower = 0
+  removed = false
+  released = false
+  second = false
+  phaseBurst = false
+  wakeSound = false
+  stepSound = false
+  outer = false
+  feint = 0
+  shot = false
+  deathImpact = false
+  attack: EnemyAttack
+  attackIndex = 0
+  attackLive = false
+  private parriedBeats = 0
+  private warned = false
+  private charged = false
+  private nextPhase = false
+  private air = 0
+  private walked = 0
+  private turnMemory = 0
   private distant?: Mesh
   private dormantClock = 0
-  get alert() {
-    return (
-      this.state !== 'idle' &&
-      this.state !== 'patrol' &&
-      this.state !== 'returning' &&
-      this.state !== 'dead'
-    )
+  private lastSide = 0
+
+  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number) {
+    this.rig = new Rig(kind)
+    this.spec = foes[kind]
+    this.hp = this.spec.hp
+    this.attack = attacks[kind][0]
+    this.pos.set(x, height(x, z), z)
+    this.previous.copy(this.pos)
+    this.home.copy(this.pos)
+    this.pose(0)
   }
-  station(camp: number, patrol: number, viewer: Vector3) {
+  get alert() {
+    return this.state !== 'idle' && this.state !== 'patrol' && this.state !== 'returning' && this.state !== 'dead'
+  }
+  get beat() { return this.attack.beats[this.attackIndex] }
+  get phase() { return clamp(this.timer / this.duration, 0, 1) }
+  get secondsToImpact() {
+    if (this.state === 'windup') return (this.duration - this.timer) + this.beat.swing * this.beat.contact
+    if (this.state === 'swing' && !this.landed) return this.beat.swing * this.beat.contact - this.timer
+    return Infinity
+  }
+  get secondsToCue() { return this.secondsToImpact - cueLead }
+  get active() {
+    return this.state === 'swing' && !this.landed && this.beat.style !== 'crescent' &&
+      this.secondsToImpact <= impactStart && this.secondsToImpact >= -impactEnd
+  }
+  get radial() { return this.beat.style === 'tail' || this.beat.style === 'stomp' }
+  get posture() {
+    return this.state === 'broken' ? 1 - this.phase : this.parriedBeats / this.attack.beats.length
+  }
+  get armored() {
+    return this.kind === 'guardian' && this.state !== 'broken' || this.kind === 'duelist' &&
+      (this.state === 'windup' || this.state === 'swing')
+  }
+  get canPunish() { return this.state === 'broken' }
+
+  station(camp: number, patrol: number, viewer?: Vector3) {
     this.camp = camp
     this.patrolRadius = patrol
     this.home.copy(this.pos)
     this.enter(patrol ? 'patrol' : 'idle', 1)
-    this.face = this.kind === 'duelist' ? Math.PI * 0.08 : this.slot
-    this.rig.update(0, this.pos, this.face, 0, true, 0)
-    this.distant = distantSilhouette(this.kind, this.rig.root)
-    this.showDistant(Math.hypot(viewer.x - this.pos.x, viewer.z - this.pos.z) > detailRange)
-  }
-  private showDistant(far: boolean) {
-    if (!this.distant) return
-    this.distant.visible = far
-    this.rig.model.visible = !far
+    this.face = this.kind === 'duelist' ? PI * 0.08 : camp === 0 && !patrol ? 0 : this.slot
+    this.pose(0)
+    if (!viewer || this.pos.distanceToSquared(viewer) > 25 ** 2) {
+      this.distant = distantSilhouette(this.kind, this.rig.root)
+      this.distant.visible = true
+      this.rig.model.visible = false
+    }
   }
   wake() {
-    if (
-      this.state !== 'idle' &&
-      this.state !== 'patrol' &&
-      this.state !== 'returning'
-    )
-      return
-    this.enter('chase', 1)
-    this.ready = 0.5
-    this.showDistant(false)
-    this.rig.carry.draw('alert')
+    if (this.alert || this.state === 'dead') return
+    this.enter('intro', this.kind === 'duelist' ? 1.38 : this.kind === 'guardian' ? 0.64 : 0.36)
+    this.ready = 0.12
+    this.wakeSound = true
+    if (this.distant) this.distant.visible = false
+    this.rig.model.visible = true
+    if (this.kind === 'roamer') this.rig.carry.draw('alert')
   }
   retreat() {
     if (!this.alert) return
     this.enter('returning', 1)
     this.landed = true
-    this.warned = false
-    this.combo = 0
+    this.attackLive = false
   }
-  spec
-  hp: number
-  state: State = 'chase'
-  timer = 0
-  duration = 1
-  pos = new Vector3()
-  previous = new Vector3()
-  lastPoseStep = 0
-  face = 0
-  speed = 0
-  ready = 0.55
-  stage = 0
-  serial = 0
-  landed = false
-  warned = false
-  flash = false
-  combo = 0
-  knock = new Vector3()
-  hitFlash = 0
-  get armored() {
-    return this.kind === 'duelist' &&
-      (this.state === 'windup' || this.state === 'swing')
-  }
-  removed = false
-  constructor(
-    public id: number,
-    public kind: EnemyKind,
-    x: number,
-    z: number,
-    public slot: number,
-  ) {
-    this.rig = new Rig(kind)
-    this.spec = foes[kind]
-    this.hp = this.spec.hp
-    this.pos.set(x, height(x, z), z)
-    this.previous.copy(this.pos)
-    this.rig.update(0, this.pos, 0, 0, true, 0)
-  }
-  enter(s: State, d: number) {
+  enter(s: State, duration: number) {
     this.state = s
     this.timer = 0
-    this.duration = d
+    this.duration = duration
   }
-  wind() {
-    this.combo = this.kind === 'duelist' ? this.serial % 3 : 0
-    this.stage =
-      this.kind === 'guardian' ? 1 : this.kind === 'duelist' ? this.combo : 0
+  wind(move = attacks[this.kind][0]) {
+    if (this.rig.scabbard && move.beats[0].style !== 'iai' && this.rig.carry.state === 'sheathed')
+      this.rig.carry.draw('alert')
+    this.attack = move
+    this.attackIndex = this.parriedBeats = 0
     this.serial++
-    this.warned = false
-    this.landed = false
-    this.enter(
-      'windup',
-      this.spec.wind *
-        (this.kind === 'duelist' ? [1.22, 0.76, 1.64][this.combo] : 1),
-    )
+    this.attackLive = true
+    this.loadBeat()
   }
-  get phase() {
-    return clamp(this.timer / this.duration, 0, 1)
+  private loadBeat() {
+    this.landed = this.warned = this.charged = false
+    const move = this.beat
+    if (move.style === 'iai' && this.rig.carry.state === 'drawn') {
+      this.rig.carry.sheath(false)
+      this.rig.carry.duration = 0.29
+    }
+    this.enter('windup', move.wind)
   }
-  // Use the same clock for the sound and the two stages of the visual cue.
-  get secondsToCue() {
-    const lead = (this.kind === 'beast' ? 0.08 : 0.055) + TUNE.combat.cueAdvance
-    if (this.state === 'windup') return this.duration - this.timer - lead
-    if (this.state === 'swing' && !this.landed) return -lead - this.timer
-    return Infinity
-  }
-  get active() {
-    return (
-      this.state === 'swing' &&
-      !this.landed &&
-      this.phase >= (this.kind === 'beast' ? 0.1 : 0.16) &&
-      this.phase < 0.79
-    )
+  contactNear(seconds: number) {
+    return this.state === 'swing' && Math.abs(this.secondsToImpact) <= seconds
   }
   take(n: number, kx: number, kz: number, power: number) {
     if (this.state === 'dead') return false
     this.wake()
-    const rooted = this.armored
     this.hp = Math.max(0, this.hp - n)
-    this.hitFlash = 0.084
-    this.knock.set(kx * power, 0, kz * power).multiplyScalar(rooted ? 0.08 : 1)
-    if (this.hp <= 0) {
-      this.enter('dead', 0.62)
+    const armor = (this.kind === 'guardian' || this.armored) && power <= 6 && this.state !== 'broken'
+    this.knock.set(kx, 0, kz).multiplyScalar(power * (armor ? 0.22 : 0.72))
+    this.hitDirection.set(kx, 0, kz)
+    this.hitPower = armor ? 0.32 : clamp(power / 5, 0.5, 1.4)
+    this.materialFlash = 0.08
+    if (!this.hp) {
+      this.attackLive = false
+      this.enter('dead', this.spec.death)
       return true
     }
-    if (
-      this.state !== 'broken' &&
-      !rooted &&
-      (this.kind !== 'guardian' || this.state !== 'windup' || power > 6)
-    )
-      this.enter('stagger', power > 5 ? 0.28 : 0.15)
+    if (this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * 0.5)
+      this.nextPhase = true
+    if (this.state !== 'broken' && this.state !== 'awaken' && !armor) {
+      this.attackLive = false
+      this.enter('stagger', power > 5 ? 0.26 : 0.15)
+    }
     return false
   }
-  break() {
-    this.enter(
-      'broken',
-      this.kind === 'guardian'
-        ? TUNE.combat.heavyBreakTime
-        : TUNE.combat.breakTime,
-    )
+  break(direction?: Vector3) {
     this.landed = true
-  }
-  move(dx: number, dz: number, dt: number, physics: Physics) {
-    const len = Math.hypot(dx, dz)
-    if (len < 0.0001) return
-    dir.set(dx / len, 0, dz / len)
-    probe.copy(this.pos)
-    probe.y += Math.min(0.8, this.spec.h * 0.48)
-    if (physics.blocked(probe, dir, len * dt + this.spec.r * 0.74)) {
-      const sign = Math.sin(this.slot) > 0 ? 1 : -1
-      const a = dir.x
-      dir.x = -dir.z * sign
-      dir.z = a * sign
-      if (physics.blocked(probe, dir, len * dt + this.spec.r * 0.74)) return
+    this.air = 0
+    const shove = this.kind === 'guardian' ? 2.9 : this.kind === 'beast' ? 6.8 : 4.8
+    if (direction) {
+      this.knock.copy(direction).multiplyScalar(shove)
+      this.hitDirection.copy(direction)
+      this.hitPower = 1.2
     }
-    this.pos.x = clamp(this.pos.x + dir.x * len * dt, -86, 86)
-    this.pos.z = clamp(this.pos.z + dir.z * len * dt, -86, 86)
+    // A boss's multihit attack keeps its cadence after an early deflection.
+    if (this.kind === 'duelist' && this.attackIndex < this.attack.beats.length - 1) {
+      this.parriedBeats++
+      this.enter('recover', Math.max(0.24, this.beat.swing - this.timer + this.beat.recovery))
+    } else {
+      this.attackLive = false
+      this.enter('broken', this.kind === 'guardian' ? 2.05 : this.kind === 'beast' ? 1.72
+        : this.parriedBeats >= 2 ? 2.1 : TUNE.combat.breakTime)
+    }
+  }
+  private pose(dt: number, physics?: Physics, turn = 0, travelled = 0) {
+    poseHit.copy(this.hitDirection).applyAxisAngle(up, -this.face)
+    const hit = this.hitPower
+    this.rig.updateEnemy(dt, this.pos, this.face, {
+      state: this.state, beat: this.beat, phase: this.phase, age: this.timer, travelled, feint: this.feint,
+      turn, hit: poseHit, hitPower: hit, second: this.second, air: this.air, physics,
+    })
+  }
+  private steer(dx: number, dz: number, dt: number, physics: Physics, others: Enemy[]) {
+    if (dt <= 0) return
+    const speed = Math.hypot(dx, dz)
+    if (speed < 0.001) return
+    wanted.set(dx / speed, 0, dz / speed)
+    side.set(0, 0, 0)
+    for (const e of others) {
+      if (e === this || e.state === 'dead' || Math.abs(e.pos.y - this.pos.y) > 1) continue
+      own.subVectors(this.pos, e.pos).y = 0
+      const distance = own.length()
+      const safe = this.spec.r + e.spec.r + 0.24
+      if (distance < safe && distance > 0.001)
+        side.addScaledVector(own, (safe - distance) * 1.4 / (safe * distance))
+    }
+    wanted.add(side.clampLength(0, 1.15)).normalize()
+    probe.copy(this.pos).y += Math.min(0.78, this.spec.h * 0.53)
+    const step = speed * dt
+    const scan = Math.max(step + 0.055, this.spec.r * 1.38)
+    route.copy(wanted)
+    let gap = physics.enemyClearance(probe, route, scan, this.spec.r * 0.69)
+    if (gap < scan - 0.025) {
+      let best = -Infinity, chosenSide = this.lastSide
+      const x = wanted.x, z = wanted.z
+      for (const angle of yawOffsets) {
+        const u = Math.cos(angle), w = Math.sin(angle)
+        sample.set(x * u + z * w, 0, z * u - x * w)
+        const clearance = physics.enemyClearance(probe, sample, scan, this.spec.r * 0.69)
+        const score = clearance / scan + 0.45 * u + 0.08 * this.lastSide * Math.sign(angle)
+        if (score > best && clearance > 0.04) {
+          best = score
+          gap = clearance
+          route.copy(sample)
+          chosenSide = Math.sign(angle)
+        }
+      }
+      this.lastSide = chosenSide
+    }
+    this.pos.addScaledVector(route, Math.min(step, Math.max(0, gap - 0.018)))
+    this.pos.x = clamp(this.pos.x, -86, 86)
+    this.pos.z = clamp(this.pos.z, -86, 86)
     this.pos.y = height(this.pos.x, this.pos.z)
   }
-  tick(
-    dt: number,
-    target: Vector3,
-    others: Enemy[],
-    allow: boolean,
-    physics: Physics,
-  ) {
+  private facePlayer(dx: number, dz: number, rate: number, dt: number) {
+    this.face += clamp(deltaAngle(this.face, Math.atan2(dx, dz)), -dt * rate, dt * rate)
+  }
+  private restOrReturn(dt: number, distance: number, physics: Physics, others: Enemy[]) {
+    const returning = this.state === 'returning'
+    const angle = this.slot + this.timer * (this.kind === 'beast' ? 0.24 : 0.31)
+    const patrolling = this.state === 'patrol'
+    const x = this.home.x + (patrolling ? this.patrolRadius * Math.sin(angle) : 0)
+    const z = this.home.z + (patrolling ? this.patrolRadius * 0.71 * Math.cos(angle) : 0)
+    const dx = x - this.pos.x, dz = z - this.pos.z, length = Math.hypot(dx, dz)
+    if (length > 0.13) {
+      this.facePlayer(dx, dz, 3.2, dt)
+      const speed = Math.min(returning ? 3.05 : 0.8, length * 2)
+      this.steer(dx * speed / length, dz * speed / length, dt, physics, others)
+    } else if (returning) {
+      this.enter(this.patrolRadius ? 'patrol' : 'idle', 1)
+      this.rig.carry.sheath(false)
+    }
+    const far = distance > 25 && !returning && this.rig.carry.state === 'sheathed'
+    if (this.distant) {
+      this.distant.visible = far
+      this.rig.model.visible = !far
+    }
+    this.dormantClock += dt
+    if (far || this.dormantClock < 1 / 32) return
+    this.pose(this.dormantClock, physics, 0, this.pos.distanceTo(this.previous))
+    this.dormantClock = 0
+  }
+
+  tick(dt: number, player: Vector3, others: Enemy[], order: FightOrder, physics: Physics) {
     this.previous.copy(this.pos)
     this.lastPoseStep = dt
-    this.flash = false
+    this.flash = this.charge = this.shot = this.phaseBurst = this.stepSound = this.deathImpact = false
     this.timer += dt
-    if (this.state === 'dead') {
-      if (this.timer >= this.duration) this.removed = true
-      return
-    }
     this.ready = Math.max(0, this.ready - dt)
-    const dx = target.x - this.pos.x,
-      dz = target.z - this.pos.z,
-      d = Math.max(0.001, Math.hypot(dx, dz)),
-      sx = dx / d,
-      sz = dz / d
-    let movement = 0
-    if (
-      this.state === 'idle' ||
-      this.state === 'patrol' ||
-      this.state === 'returning'
-    ) {
-      const returning = this.state === 'returning'
-      const angle = this.slot + this.timer * 0.31
-      const x =
-        this.home.x +
-        (returning || this.state === 'idle'
-          ? 0
-          : this.patrolRadius * Math.sin(angle))
-      const z =
-        this.home.z +
-        (returning || this.state === 'idle'
-          ? 0
-          : 0.7 * this.patrolRadius * Math.cos(angle))
-      const xDiff = x - this.pos.x,
-        zDiff = z - this.pos.z,
-        destination = Math.hypot(xDiff, zDiff)
-      if (destination > 0.13) {
-        movement = Math.min(returning ? 3.1 : 0.72, destination * 2)
-        this.face += clamp(
-          deltaAngle(this.face, Math.atan2(xDiff, zDiff)),
-          -dt * 3.3,
-          dt * 3.3,
-        )
-        this.move(
-          (movement * xDiff) / destination,
-          (movement * zDiff) / destination,
-          dt,
-          physics,
-        )
-      } else if (returning) {
-        this.enter(this.patrolRadius ? 'patrol' : 'idle', 1)
-        this.rig.carry.sheath(false)
-      }
-      const far = d > detailRange && !returning && this.rig.carry.state === 'sheathed'
-      this.showDistant(far)
-      this.speed = damp(this.speed, movement, 9, dt)
-      if (far) {
-        this.rig.root.position.copy(this.pos)
-        this.rig.root.rotation.y = this.face
-      } else {
-        this.dormantClock += dt
-        if (d < detailRange || this.dormantClock >= 1 / 30) {
-          this.rig.update(
-            this.dormantClock,
-            this.pos,
-            this.face,
-            this.speed,
-            true,
-            0,
-            this.speed > 0.21 ? 'walk' : 'idle',
-          )
-          if (this.kind === 'beast' && this.speed < 0.21)
-            this.rig.nodes.Head.rotation.x =
-              0.18 + 0.065 * Math.sin(this.timer * 1.7)
-          this.dormantClock = 0
+    this.hitPower = damp(this.hitPower, 0, 12, dt)
+    if (this.state === 'dead') {
+      if (this.released && this.timer >= this.duration + 0.15) this.removed = true
+      else if (!this.released) {
+        if (this.kind === 'beast' && this.knock.lengthSq() > 0.002) {
+          this.steer(this.knock.x, this.knock.z, dt, physics, others)
+          this.knock.multiplyScalar(Math.exp(-7 * dt))
         }
+        this.pose(dt)
+        this.deathImpact = this.phase >= (this.kind === 'guardian' ? 0.63 : 0.96)
       }
       return
     }
-    this.showDistant(false)
-    if (this.state === 'chase') {
-      const face = Math.atan2(dx, dz)
-      this.face += clamp(deltaAngle(this.face, face), -dt * 8, dt * 8)
-      if (
-        allow &&
-        this.ready <= 0 &&
-        d <= this.spec.reach + 0.1 &&
-        Math.abs(target.y - this.pos.y) < 1.7
-      ) {
-        this.wind()
+    if (dt <= 0) return
+    const dx = player.x - this.pos.x, dz = player.z - this.pos.z
+    const distance = Math.max(0.001, Math.hypot(dx, dz))
+    if (!this.alert) {
+      this.restOrReturn(dt, distance, physics, others)
+      return
+    }
+    this.outer = !order.primary && this.state === 'chase'
+    this.feint = this.outer ? Math.max(0, Math.sin(this.timer * 2.08 + this.slot) - .88) / .12 : 0
+    const oldFace = this.face
+    if ((this.nextPhase || this.kind === 'duelist' && !this.second && this.hp < this.spec.hp * .5) && this.state !== 'intro') {
+      this.nextPhase = false
+      this.second = true
+      this.phaseBurst = true
+      this.attackLive = false
+      this.enter('awaken', 0.73)
+    }
+    if (this.state === 'intro' || this.state === 'awaken') {
+      this.facePlayer(dx, dz, this.kind === 'duelist' ? 3.1 : 6.8, dt)
+      if (this.kind === 'duelist' && this.state === 'intro' && this.phase > 0.24 && distance > 2.45)
+        this.steer(dx * .79 / distance, dz * .79 / distance, dt, physics, others)
+      if (this.state === 'intro' && this.phase > 0.43 && this.rig.carry.state === 'sheathed') {
+        if (this.rig.carry.draw('alert') && this.kind === 'duelist') this.rig.carry.duration = 0.64
+      }
+      if (this.timer >= this.duration) this.enter('chase', 1)
+    } else if (this.state === 'chase') {
+      this.facePlayer(dx, dz, this.kind === 'guardian' ? 3.6 : 8, dt)
+      const behind = Math.cos(deltaAngle(this.face, Math.atan2(dx, dz))) < 0.26
+      const move = pickAttack(this.kind, this.serial, distance, behind, this.second)
+      if (order.primary && this.ready <= 0 && distance <= move.beats[0].reach + 0.16 &&
+          Math.abs(player.y - this.pos.y) < 1.4 && order.reserve(move)) {
+        this.wind(move)
       } else {
-        const stop = allow
-          ? this.spec.reach * 0.82
-          : 2.3 + 0.5 * Math.sin(this.slot)
-        let mx = sx * clamp((d - stop) * 2, -0.8, 1),
-          mz = sz * clamp((d - stop) * 2, -0.8, 1)
-        if (!allow && d < 4) {
-          mx += sz * 0.48 * Math.sin(this.slot)
-          mz -= sx * 0.48 * Math.sin(this.slot)
+        const center = order.primary ? player : order.anchor
+        const vx = center.x - this.pos.x, vz = center.z - this.pos.z, length = Math.hypot(vx, vz)
+        const stay = order.primary ? this.spec.reach * (this.kind === 'beast' ? 0.84 : 0.67) : 0.2
+        if (length > stay + 0.07) {
+          const speed = Math.min((length - stay) * 4, this.spec.speed * (order.primary ? 1 : 0.72))
+          this.steer(vx * speed / length, vz * speed / length, dt, physics, others)
+        } else if (order.primary && distance < stay * 0.67) {
+          this.steer(-dx * 1.4, -dz * 1.4, dt, physics, others)
         }
-        for (const o of others) {
-          if (o === this || o.state === 'dead') continue
-          const x = this.pos.x - o.pos.x,
-            z = this.pos.z - o.pos.z,
-            l = Math.hypot(x, z),
-            gap = this.spec.r + o.spec.r + 0.3
-          if (l > 0.001 && l < gap) {
-            mx += (x / l) * (gap - l) * 2
-            mz += (z / l) * (gap - l) * 2
-          }
-        }
-        const len = Math.hypot(mx, mz)
-        movement = this.spec.speed * Math.min(1, len)
-        this.move(
-          (mx / (len || 1)) * movement,
-          (mz / (len || 1)) * movement,
-          dt,
-          physics,
-        )
       }
     } else if (this.state === 'windup') {
-      if (this.phase < 0.63)
-        this.face += clamp(
-          deltaAngle(this.face, Math.atan2(dx, dz)),
-          -dt * 4.5,
-          dt * 4.5,
-        )
-      if (!this.warned && this.secondsToCue <= 0) {
-        this.warned = true
-        this.flash = true
-      }
-      if (this.timer >= this.duration) {
-        this.landed = false
-        this.enter('swing', this.spec.cut)
-      }
+      const b = this.beat
+      if (this.phase < 0.63) this.facePlayer(dx, dz, b.style === 'cross-leap' ? 5.3 : 7.1, dt)
+      if (!this.charged) { this.charged = true; this.charge = true }
+      if (!this.warned && this.secondsToCue <= 0) { this.warned = true; this.flash = true }
+      if (b.style === 'thrust' && this.phase < 0.4)
+        this.steer(-Math.sin(this.face) * 1.29, -Math.cos(this.face) * 1.29, dt, physics, others)
+      if (b.style === 'cross-leap' && this.phase < 0.6)
+        this.steer(Math.cos(this.face) * 2.8, -Math.sin(this.face) * 2.8, dt, physics, others)
+      if (b.style === 'iai' && this.timer >= this.duration - 0.085 && this.rig.carry.state !== 'drawn')
+        this.rig.carry.draw('attack')
+      if (this.timer >= this.duration) this.enter('swing', b.swing)
     } else if (this.state === 'swing') {
-      const lunge =
-        this.kind === 'beast'
-          ? 13.3
-          : this.kind === 'duelist'
-            ? 3.5
-            : this.kind === 'guardian'
-              ? 1.3
-              : 1.65
-      if (this.phase < 0.66 && d > this.spec.r + 0.35)
-        this.move(
-          Math.sin(this.face) * lunge,
-          Math.cos(this.face) * lunge,
-          dt,
-          physics,
-        )
+      const b = this.beat
+      const drive = Math.sin(PI * Math.min(1, this.phase * 1.56)) * b.drive
+      const close = distance >= this.spec.r + 0.36
+      if (close && this.phase < 0.64)
+        this.steer(Math.sin(this.face) * drive, Math.cos(this.face) * drive, dt, physics, others)
+      if (b.style === 'leap' || b.style === 'cross-leap')
+        this.air = Math.sin(PI * this.phase) * (b.style === 'leap' ? 0.37 : 0.25)
+      if (b.style === 'crescent' && !this.landed && this.secondsToImpact <= 0) {
+        this.landed = true
+        this.shot = true
+      }
       if (this.timer >= this.duration) {
-        if (this.kind === 'duelist' && this.combo < 2 && d < 2.9) {
-          this.wind()
-        } else this.enter('recover', this.spec.rest)
+        this.air = 0
+        this.enter('recover', b.recovery)
       }
     } else if (this.timer >= this.duration) {
-      this.enter('chase', 1)
-      this.ready = this.kind === 'duelist' ? 0.18 : 0.32
+      if (this.state === 'recover' && this.attackLive && this.attackIndex + 1 < this.attack.beats.length) {
+        this.attackIndex++
+        this.loadBeat()
+      } else {
+        this.attackLive = false
+        this.parriedBeats = 0
+        this.enter('chase', 1)
+        this.ready = this.second ? 0.24 : 0.38
+      }
     }
-    if (
-      d < this.spec.r + 0.31 &&
-      Math.abs(this.pos.y - target.y) < 1.4
-    )
-      this.move(
-        -sx * Math.min(5, (this.spec.r + 0.31 - d) * 32),
-        -sz * Math.min(5, (this.spec.r + 0.31 - d) * 32),
-        dt,
-        physics,
-      )
-    if (this.knock.lengthSq() > 0.001) {
-      this.move(this.knock.x, this.knock.z, dt, physics)
-      this.knock.multiplyScalar(Math.exp(-12 * dt))
+    if (this.knock.lengthSq() > 0.002) {
+      this.steer(this.knock.x, this.knock.z, dt, physics, others)
+      this.knock.multiplyScalar(Math.exp(-10 * dt))
     }
-    this.speed = damp(this.speed, movement, 14, dt)
-    const pose: Pose =
-      this.state === 'chase'
-        ? this.speed > 0.2
-          ? 'walk'
-          : 'idle'
-        : this.state === 'recover'
-          ? 'idle'
-          : this.state
-    this.rig.update(
-      dt,
-      this.pos,
-      this.face,
-      this.speed,
-      true,
-      0,
-      pose,
-      this.phase,
-      this.stage,
-    )
+    const travelled = this.pos.distanceTo(this.previous)
+    this.speed = damp(this.speed, travelled / dt, 14, dt)
+    this.walked += travelled
+    if (this.walked >= (this.kind === 'guardian' ? 0.79 : this.kind === 'beast' ? 1.22 : 0.83)) {
+      this.walked = 0
+      this.stepSound = true
+    }
+    this.turnMemory = damp(this.turnMemory, clamp(deltaAngle(oldFace, this.face) / dt * 0.24, -1, 1), 13, dt)
+    this.pose(dt, physics, this.turnMemory, travelled)
   }
 }
+const up = new Vector3(0, 1, 0)
