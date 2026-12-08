@@ -2,12 +2,12 @@
   "seed": 77331,
   "result": "won",
   "wave": 4,
-  "parries": 4,
-  "counters": 4,
+  "parries": 5,
+  "counters": 5,
   "kills": 10,
-  "hits": 26,
-  "hp": 99,
-  "seconds": 19.77499999999952,
+  "hits": 29,
+  "hp": 74,
+  "seconds": 22.933333333332673,
   "enemies": [
     "roamer",
     "beast",
@@ -35,7 +35,7 @@
     },
     {
       "wave": 3,
-      "hp": 87,
+      "hp": 62,
       "choices": [
         "haste",
         "wave",
@@ -66,179 +66,186 @@
     },
     {
       "phase": "challenge",
-      "t": 1.558,
+      "t": 1.75,
       "name": "kill",
       "w": 1,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 1.558,
+      "t": 1.75,
       "name": "riposte-hit",
       "w": 1,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 2.775,
+      "t": 2.833,
       "name": "kill",
       "w": 1,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 3.808,
+      "t": 3.867,
       "name": "wave",
       "w": 2,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 4.883,
+      "t": 4.942,
       "name": "parry",
       "w": 2,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 6.15,
+      "t": 5.158,
       "name": "kill",
       "w": 2,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 7.617,
-      "name": "kill",
+      "t": 5.158,
+      "name": "riposte-hit",
       "w": 2,
       "hp": 100
     },
     {
       "phase": "challenge",
-      "t": 8.833,
+      "t": 6.683,
       "name": "hurt",
       "w": 2,
       "hp": 75
     },
     {
       "phase": "challenge",
-      "t": 11.017,
+      "t": 7.958,
       "name": "kill",
       "w": 2,
       "hp": 75
     },
     {
       "phase": "challenge",
-      "t": 12.05,
+      "t": 8.617,
+      "name": "kill",
+      "w": 2,
+      "hp": 75
+    },
+    {
+      "phase": "challenge",
+      "t": 9.65,
       "name": "wave",
       "w": 3,
       "hp": 87
     },
     {
       "phase": "challenge",
-      "t": 13.3,
+      "t": 11.55,
+      "name": "hurt",
+      "w": 3,
+      "hp": 62
+    },
+    {
+      "phase": "challenge",
+      "t": 12.892,
       "name": "parry",
       "w": 3,
-      "hp": 87
+      "hp": 62
     },
     {
       "phase": "challenge",
-      "t": 13.467,
-      "name": "riposte-hit",
-      "w": 3,
-      "hp": 87
-    },
-    {
-      "phase": "challenge",
-      "t": 13.6,
-      "name": "kill",
-      "w": 3,
-      "hp": 87
-    },
-    {
-      "phase": "challenge",
-      "t": 13.6,
-      "name": "riposte-hit",
-      "w": 3,
-      "hp": 87
-    },
-    {
-      "phase": "challenge",
-      "t": 14.267,
+      "t": 14.383,
       "name": "parry",
       "w": 3,
-      "hp": 87
-    },
-    {
-      "phase": "challenge",
-      "t": 14.392,
-      "name": "kill",
-      "w": 3,
-      "hp": 87
-    },
-    {
-      "phase": "challenge",
-      "t": 14.392,
-      "name": "riposte-hit",
-      "w": 3,
-      "hp": 87
+      "hp": 62
     },
     {
       "phase": "challenge",
       "t": 14.642,
       "name": "kill",
       "w": 3,
-      "hp": 87
+      "hp": 62
     },
     {
       "phase": "challenge",
       "t": 14.642,
       "name": "riposte-hit",
       "w": 3,
-      "hp": 87
+      "hp": 62
     },
     {
       "phase": "challenge",
-      "t": 15.675,
+      "t": 15.95,
+      "name": "parry",
+      "w": 3,
+      "hp": 62
+    },
+    {
+      "phase": "challenge",
+      "t": 16.092,
+      "name": "kill",
+      "w": 3,
+      "hp": 62
+    },
+    {
+      "phase": "challenge",
+      "t": 16.092,
+      "name": "riposte-hit",
+      "w": 3,
+      "hp": 62
+    },
+    {
+      "phase": "challenge",
+      "t": 17.7,
+      "name": "kill",
+      "w": 3,
+      "hp": 62
+    },
+    {
+      "phase": "challenge",
+      "t": 18.733,
       "name": "wave",
       "w": 4,
-      "hp": 99
+      "hp": 74
     },
     {
       "phase": "challenge",
-      "t": 18.35,
+      "t": 21.825,
       "name": "kill",
       "w": 4,
-      "hp": 99
+      "hp": 74
     },
     {
       "phase": "challenge",
-      "t": 18.742,
+      "t": 21.9,
       "name": "kill",
       "w": 4,
-      "hp": 99
+      "hp": 74
     }
   ],
   "performance": {
-    "samples": 1081,
-    "seconds": 18.62,
-    "meanFPS": 58.05,
-    "p50ms": 17,
-    "p95ms": 20,
-    "p99ms": 29,
-    "above33ms": 7,
+    "samples": 2606,
+    "seconds": 21.73,
+    "meanFPS": 119.93,
+    "p50ms": 8.300000000000182,
+    "p95ms": 9.19999999999709,
+    "p99ms": 9.300000000000182,
+    "above33ms": 0,
     "resolution": [
-      1986,
-      1203
+      1262,
+      1206
     ],
     "pixelRatio": 2,
     "viewport": [
-      1324,
-      802
+      841,
+      804
     ],
-    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Safari/605.1.15",
-    "draws": 122,
-    "triangles": 383139
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.167 Safari/537.36 Antigravity/2.37.0",
+    "draws": 135,
+    "triangles": 405275
   },
-  "frames": 1216
+  "frames": 4325
 }

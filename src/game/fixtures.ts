@@ -42,6 +42,52 @@ export async function mechanics(g: Run) {
     }
   }
   const strike = () => g.input.strike++
+  const sendQ = (down: boolean, repeat = false) =>
+    document.dispatchEvent(
+      new KeyboardEvent(down ? 'keydown' : 'keyup', {
+        code: 'KeyQ',
+        key: 'q',
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  const rightClick = () => {
+    g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 2 }))
+    window.dispatchEvent(new PointerEvent('pointerup', { button: 2 }))
+  }
+  begin()
+  sendQ(true)
+  tick(1)
+  const qWindow = g.sword.guardLeft
+  tick(22)
+  rightClick()
+  tick(1)
+  const mouseDuringCooldown = g.sword.guardLeft
+  tick(60)
+  sendQ(true, true)
+  tick(1)
+  const heldWindow = g.sword.guardLeft
+  sendQ(false)
+  rightClick()
+  tick(1)
+  const mouseWindow = g.sword.guardLeft
+  tick(22)
+  sendQ(true)
+  sendQ(false)
+  tick(1)
+  const qDuringCooldown = g.sword.guardLeft
+  g.pause()
+  sendQ(true)
+  sendQ(false)
+  const pausedInput = g.input.guard
+  record(
+    'Q 与右键共用窗口和冷却，长按和暂停输入均不会追加防反',
+    qWindow === TUNE.combat.guardWindow && mouseWindow === qWindow &&
+      mouseDuringCooldown === 0 && qDuringCooldown === 0 &&
+      heldWindow === 0 && pausedInput === 0,
+    { qWindow, mouseWindow, mouseDuringCooldown, qDuringCooldown, heldWindow, pausedInput },
+  )
   begin('haste')
   const baseDuration = TUNE.combat.attacks[0].duration
   strike()
@@ -183,7 +229,8 @@ export async function mechanics(g: Run) {
   for (let j = 0; j < 170 && when < 0; j++) {
     if (clockEnemy.flash) guardTime = g.elapsed + 0.083
     if (guardTime >= 0 && g.elapsed >= guardTime) {
-      g.input.guard++
+      sendQ(true)
+      sendQ(false)
       guardTime = -1
     }
     g.tick(TUNE.step)
@@ -205,7 +252,7 @@ export async function mechanics(g: Run) {
     moved = g.physics.pos.x - xStart,
     yawDelta = Math.abs(g.input.yaw - yawStart)
   record(
-    '慢动作期间保留移动和视角输入',
+    'Q 成功防反并进入慢动作，期间保留移动和视角输入',
     when >= 0 && ratio < 0.36 && moved > 1 && yawDelta > 0.09,
     { parryAt: when, worldToWallRatio: ratio, moved, yawDelta },
   )

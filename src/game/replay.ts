@@ -151,7 +151,10 @@ export function beforeTick(g: Run) {
   if (dist < 1.36 && !busy) key('KeyS', true)
   else key('KeyS', false)
   if (guardAt >= 0 && g.elapsed >= guardAt) {
-    tap(g, 2)
+    if (g.wave % 2 === 1) {
+      key('KeyQ', true)
+      key('KeyQ', false)
+    } else tap(g, 2)
     guardAt = -1
   }
   if (tapAt >= 0 && g.elapsed >= tapAt) {

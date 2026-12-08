@@ -24,12 +24,14 @@ export class Input {
         return
       }
       if (!this.active) return
+      if (e.code === 'KeyQ' && (e.metaKey || e.ctrlKey || e.altKey)) return
       if (
         [
           'KeyW',
           'KeyA',
           'KeyS',
           'KeyD',
+          'KeyQ',
           'Space',
           'Escape',
           'ArrowUp',
@@ -40,6 +42,7 @@ export class Input {
       )
         e.preventDefault()
       if (!e.repeat) {
+        if (e.code === 'KeyQ') this.guard = 1
         if (e.code === 'Space') this.jump++
         if (e.code === 'Escape') this.onPause()
       }
@@ -50,7 +53,7 @@ export class Input {
       if (!this.active) return
       this.dragged = true
       if (e.button === 0) this.strike++
-      if (e.button === 2) this.guard++
+      if (e.button === 2) this.guard = 1
       if (!this.locked) this.grab()
     })
     window.addEventListener('pointerup', () => (this.dragged = false))

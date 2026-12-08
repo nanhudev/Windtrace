@@ -1,10 +1,10 @@
 {
   "before": {
     "hp": 0,
-    "parries": 1,
-    "taken": 7,
+    "parries": 0,
+    "taken": 8,
     "wave": 1,
-    "elapsed": 13.233333333333222,
+    "elapsed": 12.308333333333275,
     "earlyGuard": true
   },
   "after": {
