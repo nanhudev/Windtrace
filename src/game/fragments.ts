@@ -134,7 +134,7 @@ export class Fragments {
     bodies: number[]
   } | null = null
   constructor(
-    private scene: T.Scene,
+    private scene: T.Object3D,
     private physics: Physics,
   ) {}
   sever(

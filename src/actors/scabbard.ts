@@ -131,6 +131,9 @@ export class Scabbard {
     private length: number,
   ) {}
   get handAtMouth() { return this.reachWeight }
+  steadySheath(weight: number) {
+    reachHand(this.n, 'L', this.mouth, weight, this.root)
+  }
   private localPose(
     object: Object3D,
     position: Vector3,

@@ -16,18 +16,24 @@ import { Film } from './render/film'
 import { World } from './world/world'
 import { Interface } from './ui/interface'
 import { height } from './world/terrain'
+import { Session } from './flow/session'
+import { Opening } from './cinematic/opening'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
 async function boot() {
   const film = new Film(canvas),
     scene = new T.Scene(),
+    gameplay = new T.Group(),
     camera = new ChaseCamera(),
     input = new Input(canvas)
+  scene.add(gameplay)
   await Promise.all([initPhysics(), loadActors()])
   const physics = new Physics(),
-    effects = new Effects(scene),
-    game = new Run(scene, physics, input, effects, new Sound()),
+    effects = new Effects(gameplay),
+    game = new Run(gameplay, physics, input, effects, new Sound()),
+    session = new Session(game),
     world = new World(scene, film.renderer, physics),
-    ui = new Interface(game, camera, film),
+    ui = new Interface(session, camera, film),
+    opening = new Opening(scene, game.sound),
     hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
     entry = new EntryShot(),
@@ -39,6 +45,7 @@ async function boot() {
     camera.resize(innerWidth, innerHeight)
     titleCam.aspect = innerWidth / innerHeight
     titleCam.updateProjectionMatrix()
+    opening.resize(innerWidth, innerHeight)
   }
   window.addEventListener('resize', resize)
   resize()
@@ -51,7 +58,39 @@ async function boot() {
     previousMode = game.mode,
     measure = 0
   const position = new T.Vector3(),
-    heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5)
+    heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5),
+    openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
+  const titleView = (t: number) => {
+    titleCam.position.set(
+      1.59 + 0.14 * Math.sin(t * 0.12),
+      heroTitle.y + 1.45 + 0.035 * Math.sin(t * 0.3),
+      8.91 + 0.09 * Math.sin(t * 0.14),
+    )
+    titleCam.lookAt(heroTitle.x - 1.24, heroTitle.y + 1.21, heroTitle.z + 0.1)
+  }
+  titleView(0)
+  game.flow.subscribe((state, previous) => {
+    if (state.mode === 'opening') {
+      const launch = state.target === 'play'
+      const chase = launch ? camera : new ChaseCamera()
+      chase.fov = camera.fov
+      chase.distance = camera.distance
+      chase.resize(innerWidth, innerHeight)
+      chase.reset()
+      chase.update(0, launch ? physics.pos : openingSpawn, 0, {
+        yaw: 0,
+        pitch: TUNE.camera.pitch,
+        firstPerson: false,
+      }, physics, 0)
+      const destination = state.target === 'title' ? titleCam : camera.camera
+      gameplay.visible = false
+      hands.update(false)
+      opening.start(chase.camera, destination, !launch)
+    } else if (previous.mode === 'opening') {
+      opening.stop()
+      gameplay.visible = true
+    }
+  })
   let qa: typeof import('./game/replay') | undefined
   const query = new URL(location.href).searchParams
   const inspectTraveler = import.meta.env.DEV && query.get('qa') === 'traveler'
@@ -83,8 +122,32 @@ async function boot() {
       ui.fps = 1000 / (a.reduce((s, v) => s + v, 0) / (a.length || 1) || 16.67)
       ui.p95 = a[Math.floor(a.length * 0.95)] || 0
     }
-    let active: T.PerspectiveCamera
-    if (game.mode === 'title') {
+    let active: T.PerspectiveCamera,
+      sceneryTime = visualTime,
+      scenerySpeed = 0,
+      gust = 0
+    if (game.mode === 'opening') {
+      entry.cancel()
+      const frame = opening.advance(document.hidden ? 0 : clamp(raw, 0, 0.25))
+      previousMode = game.mode
+      if (frame.done) {
+        if (game.flow.state.mode === 'opening' && game.flow.state.target === 'play') visualTime += frame.time
+        session.finishOpening()
+        return
+      }
+      active = frame.camera
+      position.copy(frame.position)
+      gameplay.visible = frame.handoff
+      if (frame.handoff) {
+        const toPause = game.flow.state.mode === 'opening' && game.flow.state.target === 'pause'
+        game.hero.root.visible = !toPause || !camera.eyeView
+        hands.update(toPause && camera.eyeView)
+        if (toPause) position.copy(physics.pos)
+      }
+      if (!frame.handoff || (game.flow.state.mode === 'opening' && game.flow.state.target === 'play'))
+        sceneryTime += frame.time
+      gust = frame.gust
+    } else if (game.mode === 'title') {
       entry.cancel()
       visualTime += dt
       const t = visualTime
@@ -100,17 +163,14 @@ async function boot() {
       )
       effects.shadow(0, heroTitle, height(0, 5), 1.31)
       effects.update(0)
-      titleCam.position.set(
-        1.59 + 0.14 * Math.sin(t * 0.12),
-        heroTitle.y + 1.45 + .035 * Math.sin(t * .3),
-        8.91 + 0.09 * Math.sin(t * 0.14),
-      )
-      titleCam.lookAt(heroTitle.x - 1.24, heroTitle.y + 1.21, heroTitle.z + .1)
+      titleView(t)
+      sceneryTime = visualTime
       active = titleCam
       position.copy(heroTitle)
       for (const e of game.enemies) e.rig.root.visible = false
     } else {
-      const entering = game.mode === 'play' && previousMode === 'title' && !qa
+      const entering = game.mode === 'play' && previousMode === 'title' && !qa &&
+        physics.pos.distanceToSquared(openingSpawn) < 0.25
       if (game.mode === 'play' && previousMode !== 'play') {
         acc = 0
         if (
@@ -149,7 +209,10 @@ async function boot() {
       const speed = Math.hypot(physics.vel.x, physics.vel.z)
       if (game.mode === 'play' && game.stop <= 0)
         visualTime += dt * game.worldRate
-      if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
+      sceneryTime = visualTime
+      scenerySpeed = Math.hypot(physics.vel.x, physics.vel.z)
+      if (session.settings.reducedFlash) camera.impact = 0
+      else if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
       camera.update(
         dt,
         position,
@@ -203,34 +266,38 @@ async function boot() {
       } else if (effects.debug.visible) effects.hitboxes([])
     }
     previousMode = game.mode
-    const sceneTime = qa?.review(active, position, visualTime) ?? visualTime
+    const sceneTime = qa?.review(active, position, sceneryTime) ?? sceneryTime
     world.update(
       sceneTime,
       position,
-      Math.hypot(physics.vel.x, physics.vel.z),
+      scenerySpeed,
       active,
-      game.dodgeTime > 0,
+      game.mode === 'play' && game.dodgeTime > 0,
+      gust,
     )
-    game.hero.traveler?.fabric.present()
     active.updateMatrixWorld()
     foregroundFade.anchor.value.copy(position)
     foregroundFade.anchor.value.y += 1.17
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
       ? camera.battle * .9 : 0
-    game.sound.cinema(game.mode === 'play' ? game.film : 0)
+    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust)
+    session.update(dt)
     ui.update(dt, active, entry.progress)
-    game.hero.batch.sync()
-    for (const enemy of game.enemies) enemy.rig.batch.sync()
+    if (gameplay.visible) {
+      game.hero.traveler?.fabric.present()
+      game.hero.batch?.sync()
+      for (const enemy of game.enemies) enemy.rig.batch?.sync()
+    }
     try {
-      if (game.mode !== 'title')
-        enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, enemy => enemy.rig.batch.display)
+      if (game.mode !== 'title' && game.mode !== 'opening')
+        enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
       film.render(
         scene,
         active,
         nowT,
-        game.mode === 'title' ? 0 : game.film,
-        game.mode === 'play' ? game.pulse : 0,
-        effects.windSlash.mesh.visible,
+        game.mode === 'title' || game.mode === 'opening' ? 0 : game.film,
+        game.mode === 'play' && !session.settings.reducedFlash ? game.pulse : 0,
+        gameplay.visible && game.mode !== 'opening' && effects.windSlash.mesh.visible,
       )
     } finally {
       enemyVisibility.restore()

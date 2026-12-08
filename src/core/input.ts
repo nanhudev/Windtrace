@@ -12,6 +12,7 @@ export class Input {
   pitch: number = TUNE.camera.pitch
   firstPerson = false
   sensitivity = 1
+  invertY = false
   active = false
   locked = false
   strike = 0
@@ -33,6 +34,7 @@ export class Input {
       canvas.addEventListener(name, (e) => e.preventDefault())
     document.addEventListener('keydown', (e) => {
       if (e.code === 'F3') {
+        if (!this.active) return
         e.preventDefault()
         if (!e.repeat) this.onDebug()
         return
@@ -98,7 +100,7 @@ export class Input {
       if (this.active && (this.locked || this.mouseButtons !== 0)) {
         this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
         this.pitch = this.limitPitch(
-          this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity,
+          this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity * (this.invertY ? -1 : 1),
         )
       }
     })

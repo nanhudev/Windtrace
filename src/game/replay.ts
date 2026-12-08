@@ -372,7 +372,7 @@ export function afterFrame(
       })
     if (
       g.elapsed >= 7.06 ||
-      (g.modeBeforePause === 'play' && !motionMovie && g.elapsed >= 6.95)
+      (g.flow.state.mode === 'pause' && !motionMovie && g.elapsed >= 6.95)
     ) {
       void report('V021-motion-' + motionMark, {
         frames: motionFrames,

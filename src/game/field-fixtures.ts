@@ -405,7 +405,7 @@ export async function fieldChecks(g: Run) {
     document.querySelector<HTMLElement>('[data-action="retry"]')?.click()
   expect(
     '试炼死亡与重新挑战',
-    died && g.mode === 'play' && g.hp === 100 && g.fieldCount === 1,
+    died && g.flow.state.mode === 'play' && g.hp === 100 && g.fieldCount === 1,
     { died, mode: g.mode, hp: g.hp },
   )
   g.title()

@@ -304,3 +304,74 @@ kbd { color: var(--gold); font-family: var(--numbers); font-size: .95em; }
   .action::before, .arrow, .ghost::after, .growth > i, .battle-hint { transition-duration: .06s; }
   .wind-seal > span { animation: none; }
 }
+
+.box { max-height: calc(100dvh - 32px); overflow: auto; }
+.preference-box {
+  width: min(560px, 92vw);
+  min-width: 0;
+}
+.preference-tabs,
+.preference-actions,
+.title-secondary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.preference-tabs {
+  border-bottom: 1px solid #d4c8aa45;
+  gap: 3px;
+}
+.preference-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: #cdd3bf;
+  background: transparent;
+  padding: 10px 14px;
+  font: 13px 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.preference-tabs button[aria-pressed='true'] {
+  border-color: #e2c280;
+  color: #fff0cb;
+}
+.preference-body {
+  min-height: 174px;
+  padding: 10px 0 12px;
+}
+.preference-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 10px 0;
+  color: #cdd3bf;
+  font: 13px 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.preference-toggle input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: #cfb176;
+}
+.preference-actions {
+  padding-top: 14px;
+  border-top: 1px solid #d4c8aa45;
+}
+.settings-status:empty {
+  display: none;
+}
+.settings-status,
+.journey-detail {
+  color: #ddcda7;
+  font-size: 12px;
+  letter-spacing: 0.09em;
+}
+.journey-detail {
+  margin: 13px 0 0;
+}
+.title-secondary {
+  margin-top: 16px;
+}
+.save-status {
+  margin-bottom: 0;
+}

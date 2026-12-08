@@ -1,4 +1,4 @@
-import { Vector3, Scene } from 'three'
+import { Vector3, Object3D } from 'three'
 import { Physics } from '../core/physics'
 import { TUNE, WIND_SLASH_STAGE, clamp, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
@@ -12,7 +12,9 @@ import { Fragments } from './fragments'
 import { findCut, sweepPlane, type ContactPlane, type Sweep } from './cut-geometry'
 import { Effects } from '../render/effects'
 import { Sound } from './audio'
-export type Mode = 'title' | 'play' | 'pause' | 'won' | 'lost'
+import { GameFlow, type PlayMode } from '../flow/flow'
+import type { JourneySave } from '../flow/persistence'
+export type { Mode } from '../flow/flow'
 type GuardFeedback = 'early' | 'blocked' | 'late' | 'perfect'
 type Strike = {
   point: Vector3
@@ -27,7 +29,10 @@ const contact = new Vector3(),
   windDirection = new Vector3()
 const deathDuration = 1.08
 export class Run {
-  mode: Mode = 'title'
+  readonly flow = new GameFlow()
+  get mode() {
+    return this.flow.state.mode
+  }
   hero = new Rig('traveler')
   sword = new Sword()
   enemies: Enemy[] = []
@@ -107,9 +112,7 @@ export class Run {
   private target: Enemy | null = null
   debug = false
   events: { t: number; name: string; id?: number }[] = []
-  changed = () => {}
   onEvent = (_name: string) => {}
-  modeBeforePause: Mode = 'play'
   practice = false
   deathTime = 0
   get learnedWindSlash() {
@@ -133,7 +136,7 @@ export class Run {
     )
   }
   constructor(
-    public scene: Scene,
+    public scene: Object3D,
     public physics: Physics,
     public input: Input,
     public effects: Effects,
@@ -141,6 +144,9 @@ export class Run {
   ) {
     this.fragments = new Fragments(scene, physics)
     this.hero.traveler?.setFootGround(physics)
+    this.flow.subscribe((state, previous) => {
+      if (state.mode !== previous.mode) this.input.setActive(state.mode === 'play')
+    })
     this.effects.player = physics.pos
     this.effects.onAbsorb = () => this.sound.absorb()
     if (this.hero.scabbard)
@@ -160,14 +166,18 @@ export class Run {
     if (this.events.length > 240) this.events.shift()
     this.onEvent(name)
   }
-  setMode(mode: Mode) {
-    this.mode = mode
-    this.input.setActive(mode === 'play')
-    this.changed()
+  private setMode(mode: PlayMode) {
+    this.flow.go(mode)
   }
-  start(seed = (Math.random() * 4294967295) >>> 0, practice = false) {
+  start(
+    seed = (Math.random() * 4294967295) >>> 0,
+    practice = false,
+    options: { checkpoint?: JourneySave; opening?: boolean } = {},
+  ) {
+    if (this.mode === 'opening') return
+    const saved = practice ? undefined : options.checkpoint
     this.practice = practice
-    this.seed = seed
+    this.seed = saved?.seed ?? seed
     for (const e of this.enemies) {
       e.rig.dispose()
       this.effects.remove(e.id)
@@ -217,14 +227,44 @@ export class Run {
     this.hp = TUNE.health
     this.deathTime = 0
     this.physics.reset(0, 5)
-    this.input.yaw = 0
-    this.input.pitch = TUNE.camera.pitch
-    this.input.firstPerson = false
+    if (saved) {
+      const [x, z] = saved.position
+      for (let i = 0; i <= 24; i++) {
+        const radius = 0.24 * Math.sqrt(i)
+        const px = clamp(x + Math.cos(i * 2.39996) * radius, -88.7, 88.7)
+        const pz = clamp(z + Math.sin(i * 2.39996) * radius, -88.7, 88.7)
+        if (!this.physics.freeSpawn(px, pz)) continue
+        this.physics.reset(px, pz)
+        break
+      }
+    }
+    this.input.yaw = saved?.yaw ?? 0
+    this.input.pitch = saved?.pitch ?? TUNE.camera.pitch
+    this.input.firstPerson = saved?.firstPerson ?? false
+    if (saved) {
+      this.physics.facing = saved.facing
+      this.lastFace = this.physics.facing
+      this.hp = saved.hp
+      this.elapsed = saved.elapsed
+      this.worldTime = saved.elapsed
+      this.parries = saved.parries
+      this.counters = saved.counters
+      this.openingReleased = saved.tutorialReleased
+      this.growth.level = saved.level
+      this.growth.xp = saved.xp
+      this.growth.earned = saved.earned
+      this.region = closestCamp(this.physics.pos.x, this.physics.pos.z)
+    }
     this.sound.init()
     if (practice) this.spawn('roamer', -0.45, 0.52)
     else
       camps.forEach((c, camp) =>
         c.posts.forEach(([kind, x, z, patrol]) => {
+          const health = saved?.foes[this.uid]
+          if (health === 0) {
+            this.defeated.add(++this.uid)
+            return
+          }
           let px = x,
             pz = z
           for (let i = 1; i <= 32 && !this.physics.freeSpawn(px, pz); i++) {
@@ -232,11 +272,36 @@ export class Run {
             px = x + Math.cos(i * 2.39996) * r
             pz = z + Math.sin(i * 2.39996) * r
           }
-          this.spawn(kind, px, pz, camp, patrol)
+          const enemy = this.spawn(kind, px, pz, camp, patrol)
+          if (health !== undefined) enemy.hp = Math.min(enemy.hp, health)
         }),
       )
+    this.kills = this.defeated.size
     this.hero.update(0, this.physics.pos, this.physics.facing, 0, true, 0)
-    this.setMode('play')
+    if (!options.opening || !this.flow.opening('play')) this.setMode('play')
+  }
+  checkpoint(): JourneySave | null {
+    if (this.practice || this.hp <= 0 || this.remaining <= 0) return null
+    const foes = Array<number>(totalFoes).fill(0)
+    for (const foe of this.enemies)
+      if (foe.id <= totalFoes && !this.defeated.has(foe.id)) foes[foe.id - 1] = foe.hp
+    return {
+      seed: this.seed,
+      position: [this.physics.pos.x, this.physics.pos.z],
+      yaw: deltaAngle(0, this.input.yaw),
+      facing: deltaAngle(0, this.physics.facing),
+      pitch: this.input.pitch,
+      firstPerson: this.input.firstPerson,
+      hp: this.hp,
+      elapsed: this.elapsed,
+      level: this.growth.level,
+      xp: this.growth.xp,
+      earned: this.growth.earned,
+      parries: this.parries,
+      counters: this.counters,
+      tutorialReleased: this.openingReleased,
+      foes,
+    }
   }
   spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
     const id = ++this.uid
@@ -272,6 +337,7 @@ export class Run {
     this.region = closestCamp(p.x, p.z)
   }
   title() {
+    if (this.mode === 'opening') return
     for (const e of this.enemies) {
       e.rig.dispose()
       this.effects.remove(e.id)
@@ -288,13 +354,11 @@ export class Run {
     this.setMode('title')
   }
   pause() {
-    if (this.mode === 'play') {
-      this.modeBeforePause = 'play'
-      this.setMode('pause')
-    }
+    if (this.mode === 'play') this.setMode('pause')
   }
   resume() {
-    if (this.mode === 'pause') this.setMode(this.modeBeforePause)
+    const state = this.flow.state
+    if (state.mode === 'pause' && state.panel === 'home') this.setMode('play')
   }
   private nearest() {
     let e: Enemy | null = null,

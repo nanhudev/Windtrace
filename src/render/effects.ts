@@ -48,7 +48,7 @@ export class Effects {
   private cutSeams: CutSeam[]
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
-  constructor(public scene: T.Scene) {
+  constructor(public scene: T.Object3D) {
     const ringGeometry = new T.BufferGeometry().setFromPoints(
       Array.from({ length: 64 }, (_, j) => {
         const a = (j * 6.283185) / 64

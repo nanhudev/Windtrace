@@ -236,13 +236,13 @@ export class World {
     this.scene.add(birds)
     return birds
   }
-  update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false) {
+  update(t: number, p: T.Vector3, speed: number, cam: T.Camera, windStep = false, gust = 0) {
     this.sky.position.copy(cam.position)
     this.skyMat.uniforms.time.value = t
     daylightTime.value = t
-    this.grass.update(t, p, speed, cam, windStep)
-    this.scenery.update(t)
-    this.air.update(t, p)
+    this.grass.update(t + gust * 0.28, p, speed, cam, windStep)
+    this.scenery.update(t + gust * 0.36)
+    this.air.update(t + gust * 0.32, p)
     const bird = this.bird
     for (let i = 0; i < flockSize; i++) {
       const a = t * 0.052 + i * 0.155

@@ -1,20 +1,36 @@
 import { clamp } from '../core/config'
+export type OpeningCue = 'wind' | 'bell' | 'sheath'
+
 export class Sound {
   ctx?: AudioContext
   mix?: GainNode
   bus?: BiquadFilterNode
+  effects?: GainNode
   wind?: GainNode
   noise?: AudioBuffer
   volume = 0.72
+  effectsVolume = 1
+  ambienceVolume = 1
   muted = false
+  private openingMix?: GainNode
+  private openingVoices = new Set<AudioScheduledSourceNode>()
   init() {
     if (!this.ctx) {
-      const c = (this.ctx = new AudioContext())
+      if (typeof AudioContext === 'undefined') return
+      let c: AudioContext
+      try {
+        c = new AudioContext()
+      } catch {
+        return
+      }
+      this.ctx = c
       this.mix = c.createGain()
       this.bus = c.createBiquadFilter()
       this.bus.type = 'lowpass'
       this.bus.frequency.value = 14500
       this.bus.connect(this.mix)
+      this.effects = c.createGain()
+      this.effects.connect(this.bus)
       this.mix.connect(c.destination)
       const buffer = c.createBuffer(1, c.sampleRate * 3, c.sampleRate),
         d = buffer.getChannelData(0)
@@ -28,7 +44,7 @@ export class Sound {
       n.buffer = buffer
       n.loop = true
       this.wind = c.createGain()
-      this.wind.gain.value = 0.035
+      this.wind.gain.value = 0.035 * this.ambienceVolume
       n.connect(lp).connect(this.wind).connect(this.bus)
       n.start()
       this.level()
@@ -36,23 +52,21 @@ export class Sound {
     if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {})
   }
   level() {
-    if (this.ctx && this.mix)
-      this.mix.gain.setTargetAtTime(
-        this.muted ? 0 : this.volume * 0.57,
-        this.ctx.currentTime,
-        0.07,
-      )
+    if (!this.ctx || !this.mix) return
+    const now = this.ctx.currentTime
+    this.mix.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.57, now, 0.07)
+    this.effects?.gain.setTargetAtTime(this.effectsVolume, now, 0.07)
   }
-  private path(t: number, duration: number, level: number, pan = 0) {
+  private path(t: number, duration: number, level: number, pan: number, opening: boolean, attack: number) {
     const c = this.ctx!,
       g = c.createGain(),
       p = c.createStereoPanner()
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), t + 0.005)
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), t + attack)
     g.gain.exponentialRampToValueAtTime(0.0001, t + duration)
     p.pan.value = clamp(pan, -1, 1)
-    g.connect(p).connect(this.bus!)
-    return g
+    g.connect(p).connect((opening ? this.openingMix : this.effects) ?? this.bus!)
+    return { g, p }
   }
   private tone(
     freq: number,
@@ -62,21 +76,25 @@ export class Sound {
     type: OscillatorType = 'sine',
     delay = 0,
     pan = 0,
+    opening = false,
   ) {
     if (!this.ctx) return
     const c = this.ctx,
       t = c.currentTime + delay,
       o = c.createOscillator(),
-      g = this.path(t, dur, volume, pan)
+      { g, p } = this.path(t, dur, volume, pan, opening, 0.005)
     o.type = type
     o.frequency.setValueAtTime(freq, t)
     o.frequency.exponentialRampToValueAtTime(end, t + dur)
     o.connect(g)
     o.start(t)
     o.stop(t + dur + 0.012)
+    if (opening) this.openingVoices.add(o)
     o.onended = () => {
       o.disconnect()
       g.disconnect()
+      p.disconnect()
+      this.openingVoices.delete(o)
     }
   }
   private air(
@@ -86,13 +104,15 @@ export class Sound {
     amp: number,
     q = 0.8,
     pan = 0,
+    opening = false,
+    attack = 0.005,
   ) {
     if (!this.ctx || !this.noise) return
     const c = this.ctx,
       t = c.currentTime,
       n = c.createBufferSource(),
       b = c.createBiquadFilter(),
-      g = this.path(t, dur, amp, pan)
+      { g, p } = this.path(t, dur, amp, pan, opening, attack)
     n.buffer = this.noise
     n.loop = true
     b.type = 'bandpass'
@@ -102,11 +122,43 @@ export class Sound {
     n.connect(b).connect(g)
     n.start(t, Math.random())
     n.stop(t + dur + 0.01)
+    if (opening) this.openingVoices.add(n)
     n.onended = () => {
       n.disconnect()
       b.disconnect()
       g.disconnect()
+      p.disconnect()
+      this.openingVoices.delete(n)
     }
+  }
+  beginOpening() {
+    if (!this.ctx || !this.bus) return
+    this.openingMix = this.ctx.createGain()
+    this.openingMix.connect(this.bus)
+  }
+  openingCue(cue: OpeningCue, strength = 1) {
+    if (!this.openingMix) return
+    if ((cue === 'wind' ? this.ambienceVolume : this.effectsVolume) <= 0) return
+    if (cue === 'wind') {
+      this.air(180, 420, 2.6, 0.38 * strength * this.ambienceVolume, 0.5, -0.23, true, 0.9)
+    } else if (cue === 'bell') {
+      this.tone(143, 141, 2.65, 0.25 * this.effectsVolume, 'sine', 0, -0.27, true)
+      this.tone(387, 384, 1.71, 0.10 * this.effectsVolume, 'sine', 0.014, -0.27, true)
+      this.tone(640, 637, 0.86, 0.047 * this.effectsVolume, 'sine', 0.021, -0.22, true)
+    } else {
+      this.air(1480, 540, 0.18, 0.08 * this.effectsVolume, 1.4, 0.13, true)
+      this.tone(341, 184, 0.13, 0.055 * this.effectsVolume, 'sine', 0.024, 0.11, true)
+    }
+  }
+  endOpening() {
+    const mix = this.openingMix
+    if (!mix) return
+    const now = this.ctx!.currentTime
+    mix.gain.setTargetAtTime(0, now, 0.017)
+    for (const voice of this.openingVoices) voice.stop(now + 0.055)
+    this.openingVoices.clear()
+    this.openingMix = undefined
+    window.setTimeout(() => mix.disconnect(), 85)
   }
   swing(stage: number) {
     this.air(
@@ -213,7 +265,7 @@ export class Sound {
     this.tone(141, 45, 0.25, 0.5, 'triangle')
     this.air(1100, 250, 0.16, 0.33)
   }
-  cinema(amount: number) {
+  cinema(amount: number, gust = 0) {
     if (this.ctx && this.bus) {
       this.bus.frequency.setTargetAtTime(
         14500 - amount * 10400,
@@ -221,7 +273,7 @@ export class Sound {
         0.045,
       )
       this.wind?.gain.setTargetAtTime(
-        0.036 + amount * 0.045,
+        (0.036 + amount * 0.045 + gust * 0.064) * this.ambienceVolume,
         this.ctx.currentTime,
         0.13,
       )
