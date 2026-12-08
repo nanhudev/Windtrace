@@ -1,3 +1,4 @@
+import { sayaMouthRim } from '../actors/weapon-model'
 import { BladeTrails } from './blade-trails'
 import { CombatSignals } from './combat-signals'
 import { groundSun } from './daylight'
@@ -11,7 +12,7 @@ const V = () => new T.Vector3(),
   tint = new T.Color()
 type GroundContact = { id: number; center: T.Vector3; size: number; opacity: number }
 const maxContacts = 32
-const lipX = .019, lipRadiusX = .061, lipRadiusZ = .024
+const { x: lipX, rx: lipRadiusX, rz: lipRadiusZ } = sayaMouthRim
 const lipFacets = [
   [lipX, lipRadiusZ, 1, 0], [lipX, -lipRadiusZ, 1, 0],
   [lipX + lipRadiusX, 0, 0, 1], [lipX - lipRadiusX, 0, 0, 1],

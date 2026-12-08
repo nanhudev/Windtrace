@@ -19,18 +19,26 @@ class Foot {
   normal = new Vector3(0, 1, 0)
   planted = false
   ready = false
+  constructor(readonly thigh: Object3D, readonly shin: Object3D, readonly ankle: Object3D) {}
 }
+
+const REST = -2, GAIT = -1
 
 export class Footwork {
   ground?: Pick<Physics, 'footGround'> & Partial<Pick<Physics, 'height'>>
   readonly contacts: Vector3[] = []
-  private feet = [new Foot(), new Foot()]
-  private lastMode = ''
+  private readonly feet: [Foot, Foot]
+  private lastMode: number | undefined
 
-  constructor(private root: Object3D, private n: Record<string, Object3D>) {}
+  constructor(private root: Object3D, n: Record<string, Object3D>) {
+    this.feet = [
+      new Foot(n.ThighR, n.ShinR, n.FootR),
+      new Foot(n.ThighL, n.ShinL, n.FootL),
+    ]
+  }
 
   reset() {
-    this.lastMode = ''
+    this.lastMode = undefined
     this.contacts.length = 0
     for (const f of this.feet) f.ready = f.planted = false
   }
@@ -40,10 +48,10 @@ export class Footwork {
     stage: number, phase: number, dead: number, pace: number, stride: number,
     velocity: Vector3, brake: number, dash: number,
   ) {
-    const root = this.root, n = this.n
+    const root = this.root
     this.contacts.length = 0
     const drive = stage >= 0
-    const mode = drive ? 'cut' + stage : speed > .28 ? 'gait' : 'rest'
+    const mode = drive ? stage : speed > .28 ? GAIT : REST
     const plantStrength = (1 - air) * (1 - dead) * (1 - clamp(dash * 1.9, 0, 1))
     const duty = .45 - (.285 - .02 * stance) * pace
     root.getWorldQuaternion(rootQ)
@@ -52,8 +60,8 @@ export class Footwork {
     heading.copy(velocity.lengthSq() > .045 ? velocity : frontAxis).normalize()
 
     for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? -1 : 1, key = i === 0 ? 'R' : 'L'
-      const foot = this.feet[i], ankle = n['Foot' + key]
+      const side = i === 0 ? -1 : 1
+      const foot = this.feet[i], ankle = foot.ankle
       const gait = (cycle + i * .5) % 1
       const lead = (i === 0) !== (stage === 1)
       const retract = stage === 2 && !lead
@@ -61,9 +69,9 @@ export class Footwork {
       const end = retract ? .29 : drive ? (lead ? .48 : .95) : 1
       const clock = drive ? phase : gait
       const u = clamp((clock - start) / (end - start), 0, 1)
-      const lifted = clock > start && clock < end && mode !== 'rest'
+      const lifted = clock > start && clock < end && mode !== REST
       const extension = drive ? (lead ? .39 : retract ? -.24 : -.10)
-        : mode === 'rest' ? .11 * brake : stride * duty * .53
+        : mode === REST ? .11 * brake : stride * duty * .53
 
       goal.copy(root.position)
         .addScaledVector(sideAxis, side * (.124 + .062 * stance + .026 * brake) * root.scale.x)
@@ -94,7 +102,7 @@ export class Footwork {
         foot.planted = false
         foot.at.lerpVectors(foot.from, goal, ease(u))
         foot.at.y += Math.sin(Math.PI * u) ** 1.4 * (drive ? .13 : .14 + .27 * pace * (1 - .26 * stance))
-      } else if (mode === 'rest' || plantStrength < .38) {
+      } else if (mode === REST || plantStrength < .38) {
         foot.at.lerp(goal, 1 - Math.exp(-(8 + 6 * brake) * dt))
         foot.normal.lerp(surfaceUp, 1 - Math.exp(-20 * dt)).normalize()
         foot.planted = true
@@ -110,7 +118,7 @@ export class Footwork {
       pole.copy(root.position).addScaledVector(sideAxis, side * .21)
         .addScaledVector(heading, .77)
       pole.y += .44
-      solveLimb(n['Thigh' + key], n['Shin' + key], ankle, foot.at, pole, plantStrength, root.scale.x)
+      solveLimb(foot.thigh, foot.shin, ankle, foot.at, pole, plantStrength, root.scale.x)
       const toe = lifted ? -.24 * Math.sin(u * 2 * Math.PI) * (drive ? .64 : pace)
         : gait < duty ? .16 * ease((gait - duty * .56) / (duty * .44)) * pace : 0
       rotation.setFromEuler(tilt.set(toe, 0, -side * .024)).premultiply(rootQ)

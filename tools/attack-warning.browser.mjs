@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { launch, url } from './browser.mjs'
-import { verifyDuel } from './duel.browser.mjs'
+import { sampleCombatPerformance, verifyDuel } from './duel.browser.mjs'
 
 const { browser, page } = await launch({ width: 960, height: 540 })
 page.setDefaultTimeout(40_000)
@@ -16,6 +16,9 @@ async function rig() {
   await page.evaluate(async () => {
     const { g: game, step, render, film } = window.travelerReview
     const { TUNE } = await import('/src/core/config.ts')
+    const { contactTime, cueLead } = await import('/src/game/enemy-attacks.ts')
+    const emitCue = game.sound.cue.bind(game.sound)
+    game.sound.cue = (...args) => { qa.cueCount++; return emitCue(...args) }
     const drawScene = film.render.bind(film)
     let sceneArgs
     film.render = (...args) => {
@@ -24,7 +27,8 @@ async function rig() {
       drawScene(...args)
     }
     const qa = window.steelCheck = {
-      game,
+      game, cueCount: 0, tickMs: TUNE.step * 1000,
+      windupToFlash: beat => (contactTime(beat) - cueLead) * 1000,
       draw(hidden) {
         if (!hidden) render()
         else {
@@ -165,19 +169,26 @@ try {
   assert.equal(initial.windup, false)
   const cue = await page.evaluate(() => {
     const { game, step } = window.steelCheck
-    step(8, g => g.trialEnemy.secondsToCue <= .22 && !!g.effects.signals.marker(g.trialEnemy.id))
+    step(8, g => g.trialEnemy.state === 'windup')
+    const windup = game.elapsed - game.trialEnemy.timer
+    step(2, g => g.trialEnemy.secondsToCue <= .22 && !!g.effects.signals.marker(g.trialEnemy.id))
     const mark = game.effects.signals.marker(game.trialEnemy.id)
-    return { charge: mark?.material.uniforms.tint.value.getHexString(), error: mark?.position.distanceTo(game.trialEnemy.rig.tip) }
+    return { windup, charge: mark?.material.uniforms.tint.value.getHexString(), error: mark?.position.distanceTo(game.trialEnemy.rig.tip) }
   })
   assert.ok(cue.error < .005, JSON.stringify(cue))
   await capture('charge', true)
   const flash = await page.evaluate(() => {
     const { game, step } = window.steelCheck
     step(2, g => g.trialEnemy.flash)
-    return game.effects.signals.marker(game.trialEnemy.id)?.material.uniforms.tint.value.getHexString()
+    const qa = window.steelCheck
+    return { color: game.effects.signals.marker(game.trialEnemy.id)?.material.uniforms.tint.value.getHexString(),
+      time: game.elapsed, authored: qa.windupToFlash(game.trialEnemy.beat), tick: qa.tickMs, sounds: qa.cueCount }
   })
-  assert.equal(flash, 'dce1e2')
-  assert.notEqual(cue.charge, flash)
+  assert.equal(flash.color, 'dce1e2')
+  assert.notEqual(cue.charge, flash.color)
+  assert.equal(flash.sounds, 1)
+  const windupMs = (flash.time - cue.windup) * 1000
+  assert.ok(Math.abs(windupMs - flash.authored) <= flash.tick, JSON.stringify({ windupMs, flash }))
   const white = await capture('steel-tip', true)
   assert.ok(white.anchored && white.pixels >= 6, JSON.stringify({ anchored: white.anchored, contrastingPixels: white.pixels }))
   const parries = []
@@ -257,7 +268,8 @@ try {
   assert.equal(execution.feedback, 'execute')
   await capture('field-cleared')
   assert.equal(await page.locator('.weapon-hud, .insight-hint, .growth').count(), 0)
-  console.log(JSON.stringify({ trial: { initial, whitePixels: white.pixels, parries, next }, field, opening, execution, errors }))
+  console.log(JSON.stringify({ trial: { initial, windupMs, whitePixels: white.pixels, parries, next }, field, opening, execution, errors }))
+  await sampleCombatPerformance(page)
   if (process.argv.includes('--duel')) await verifyDuel(page, url)
   if (process.argv.includes('--extended')) await extended()
   if (process.argv.includes('--performance')) await benchmark()

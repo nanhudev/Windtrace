@@ -26,7 +26,6 @@ const settle = (n: number) => {
   return t * t * t * (10 + t * (-15 + 6 * t))
 }
 export const sheathPhases = { flick: .14, align: .48, slide: .52, slow: .67, pause: .80, latch: .83, seat: .86 } as const
-const terrainStations = [.58, .81, 1] as const
 
 // Fraction of travel left on the saya axis. Leave the last ~19 mm for the latch.
 export function sheathExtension(phase: number) {
@@ -46,6 +45,7 @@ export function sheathFocus(carry: Carry) {
 }
 const mouthY = 0.104,
   guardZ = 0.129
+const groundProbeFractions = [.58, .81, 1] as const
 export type MetalBeat = 'draw' | 'flick' | 'slide' | 'seat'
 
 // Analytic two-link IK, with a side-specific elbow pole. Rotations are applied over the sampled locomotion pose.
@@ -57,9 +57,11 @@ function reachHand(
   root: Object3D,
 ) {
   if (weight < 0.001) return
-  P.set(side === 'L' ? .77 : -.78, side === 'L' ? .82 : 1.05, side === 'L' ? -.24 : -.09)
+  const left = side === 'L'
+  P.set(left ? .77 : -.78, left ? .82 : 1.05, left ? -.24 : -.09)
   root.localToWorld(P)
-  solveLimb(nodes['Arm'+side],nodes['Fore'+side],nodes['Hand'+side],target,P,weight,root.scale.x)
+  solveLimb(left ? nodes.ArmL : nodes.ArmR, left ? nodes.ForeL : nodes.ForeR,
+    left ? nodes.HandL : nodes.HandR, target, P, weight, root.scale.x)
 }
 export class Scabbard {
   mouth = v()
@@ -180,13 +182,16 @@ export class Scabbard {
     const heading=this.trail.set(axis.x,0,axis.z).normalize()
     let pitch=axis.y
     for(let i=0;i<2;i++) {
+      const previousPitch=pitch
       const horizontal=Math.sqrt(1-pitch*pitch)
-      for (const fraction of terrainStations) {
-        const distance=length*fraction
+      for (let probe=0; probe<groundProbeFractions.length; probe++) {
+        const distance=length*groundProbeFractions[probe]
         const sample=this.desiredAxis.copy(pivot).addScaledVector(heading,-distance*horizontal)
         const ground=this.ground(sample)
         pitch=Math.min(pitch,clamp((pivot.y-ground-.185)/distance,-.32,.92))
       }
+      // Unchanged pitch would cast all three rays at exactly the same points.
+      if (pitch === previousPitch) break
     }
     if (pitch>=axis.y-1e-5) return
     const desired=this.desiredAxis.copy(heading).multiplyScalar(Math.sqrt(1-pitch*pitch))

@@ -18,6 +18,13 @@ const tau = 2 * Math.PI
 const segments = 24
 const seat = 0.129
 const mouth = 0.104
+const wallX = .0042, wallZ = .004, rimBead = .0009
+const mouthSection: Section = [0, .056, .0187, .019]
+// Outer koiguchi ellipse in Mouth socket space. The latch glint follows this same rim.
+export const sayaMouthRim = {
+  x: mouthSection[3]!, y: 0,
+  rx: mouthSection[1] + wallX + rimBead, rz: mouthSection[2] + wallZ + rimBead,
+} as const
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
 function geometry(points: Point[], indices: number[]) {
@@ -164,7 +171,7 @@ export function buildTravelerWeapon(tip: number) {
   saya.name = 'TravelerSaya'
   // The bore widens towards the mouth to clear the curve along the entire slide.
   const stations: Section[] = [
-    [0, 0.056, 0.0187, 0.019], [0.006, 0.0555, 0.0186, 0.019],
+    mouthSection, [0.006, 0.0555, 0.0186, 0.019],
     [0.024, 0.055, 0.0184, 0.019], [0.128, 0.0545, 0.0180, 0.019],
     [0.405, 0.0525, 0.0175, 0.020], [0.753, 0.049, 0.0168, 0.022],
     [1.087, 0.042, 0.0159, 0.031], [1.300, 0.035, 0.0142, 0.037],
@@ -176,8 +183,8 @@ export function buildTravelerWeapon(tip: number) {
   const bore = stations.map(([z, rx, ry, x]) =>
     roundRow([z, rx + 0.0017, ry + 0.0014, x], z / 1.52, toSaya))
   const shell = stations.map(([z, rx, ry, x], i) => {
-    const metalLip = i < 2 ? 0.0009 : 0
-    return roundRow([z, rx + 0.0042 + metalLip, ry + 0.004 + metalLip, x], z / 1.52, toSaya)
+    const metalLip = i < 2 ? rimBead : 0
+    return roundRow([z, rx + wallX + metalLip, ry + wallZ + metalLip, x], z / 1.52, toSaya)
   })
   const heel = roundRow([1.520, 0.0065, 0.0049, 0.064], 1, toSaya)
   addPart(saya, 'SayaShell', grid(shell.slice(2, -2), false, true), fittings, 'lacquer')

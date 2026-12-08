@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Box3, Matrix4, Mesh, SkinnedMesh, Triangle, Vector3, type BufferGeometry } from 'three'
+import { Box3, Line3, Matrix4, Mesh, SkinnedMesh, Triangle, Vector3, type BufferGeometry } from 'three'
 import { loadActors, Rig } from '../src/actors/rig'
 import { IAI_STAGE, TUNE } from '../src/core/config'
 
@@ -24,7 +24,7 @@ function bladeSections(geometry: BufferGeometry) {
   return sections
 }
 
-test('the exposed blade clears the posed hands, sleeves and coat throughout draw and return', async () => {
+test('the exposed edge clears the skinned hands, sleeves and hood during draw, return and hammer binds', async () => {
   await loadActors()
   const rig = new Rig('traveler'), p = new Vector3()
   try {
@@ -38,23 +38,40 @@ test('the exposed blade clears the posed hands, sleeves and coat throughout draw
     const slab = new Box3(), tri = new Triangle()
     const paths = [
       ['manual', 0], ['attack', 0], ['guard', 0], ['sheath', 0], ['flourish', 0],
-      ['manual', .46], ['guard', .46], ['attack', .54], ['attack', .68], ['attack', .91],
+      ['manual', .46], ['guard', .46], ['attack', .54], ['attack', .68], ['attack', .91], ['roof', 0], ['flank', 0],
     ] as const
     for (const [action, interruption] of paths) {
       rig.resetAction()
       rig.carry.reset()
       for (let i = 0; i < 30; i++) rig.update(h, p, 0, 0, true, 0)
-      if (interruption || action === 'sheath' || action === 'flourish') {
+      const guarding = action === 'roof' || action === 'flank'
+      const hammer = action === 'flank'
+        ? new Line3(new Vector3(.468, 1.415, .42), new Vector3(1.057, .295, -1.272))
+        : new Line3(new Vector3(.342, 1.993, .096), new Vector3(.339, 2.644, -1.914))
+      hammer.start.multiplyScalar(rig.root.scale.x)
+      hammer.end.multiplyScalar(rig.root.scale.x)
+      if (guarding) {
+        rig.carry.draw('manual')
+        for (let i = 0; i < 80; i++) rig.update(h, p, 0, 0, true, 0, 'guard', 1)
+        rig.trackGuard(hammer.start, hammer.end)
+      } else if (interruption || action === 'sheath' || action === 'flourish') {
         rig.carry.draw('manual')
         for (let i = 0; i < 80; i++) rig.update(h, p, 0, 0, true, 0)
         rig.carry.sheath(true, action === 'flourish')
         for (let i = 0; i < Math.ceil(interruption * TUNE.carry.sheath / h); i++)
           rig.update(h, p, 0, 0, true, 0)
       }
-      if (action !== 'sheath' && action !== 'flourish') rig.carry.draw(action)
-      const pose = action === 'attack' ? 'cut' : action === 'guard' ? 'guard' : 'idle'
-      for (let tick = 0; tick < Math.ceil(rig.carry.duration / h); tick++) {
-        const phase = tick * h / (pose === 'guard' ? TUNE.combat.guardRaise : TUNE.combat.iai.duration)
+      if (!guarding && action !== 'sheath' && action !== 'flourish') rig.carry.draw(action)
+      const pose = action === 'attack' ? 'cut' : action === 'guard' || guarding ? 'guard' : 'idle'
+      const ticks = guarding ? 55 : Math.ceil(rig.carry.duration / h)
+      for (let tick = 0; tick < ticks; tick++) {
+        if (guarding && tick === 29) {
+          rig.meetGuard(hammer.start, hammer.end)
+          assert.ok(new Line3(rig.base, rig.tip).distanceSqToLine3(hammer) < .001 ** 2)
+          rig.motion.deflect()
+          rig.trackGuard()
+        }
+        const phase = guarding ? 1 : tick * h / (pose === 'guard' ? TUNE.combat.guardRaise : TUNE.combat.iai.duration)
         rig.update(h, p, 0, 0, true, 0, pose, Math.min(1, phase), IAI_STAGE)
         inverse.copy(Weapon.matrixWorld).invert()
         const visibleEnd = Weapon.parent === Sheath
