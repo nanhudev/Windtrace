@@ -40,7 +40,7 @@ async function inspect(id, name) {
     }, profile)
     await page.goto(base + '/?__map_lab=' + id + '&runtime=game', { waitUntil: 'commit' })
     await page.waitForURL('**/map-game.html?__map_lab=' + id)
-    await action('start').click()
+    await click('start')
     await page.locator('#hud').waitFor({ state: 'visible' })
     await page.getByText(name, { exact: true }).first().waitFor({ state: 'visible' })
     console.log(id + ' entered with main HUD')
