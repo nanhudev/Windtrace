@@ -96,7 +96,7 @@ jobs:
   check-traveler-pages:
     needs: deploy
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[traveler]')
-    runs-on: macos-15
+    runs-on: windows-latest
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
