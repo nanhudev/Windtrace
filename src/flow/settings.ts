@@ -86,7 +86,7 @@ export class SettingsManager {
   private listeners = new Set<(settings: Readonly<Settings>) => void>()
   canPersist: boolean
 
-  constructor(private storage: BrowserStorage | undefined = availableStorage()) {
+  constructor(private storage: BrowserStorage | null | undefined = availableStorage()) {
     this.saved = Object.freeze(normalizeSettings(parse(read(storage, preferencesKey))))
     this.canPersist = !!storage
   }

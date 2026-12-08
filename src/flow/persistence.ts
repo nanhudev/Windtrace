@@ -136,7 +136,7 @@ export class JourneyStore {
   private raw: string | null = null
   private legacy = false
 
-  constructor(private storage = availableStorage()) {
+  constructor(private storage: BrowserStorage | null | undefined = availableStorage()) {
     this.refresh()
     this.seenOpening = read(storage, introKey) === '1' || read(storage, previousIntroKey) === '1'
     const best = Number(read(storage, trialBestKey))

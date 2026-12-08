@@ -152,7 +152,7 @@ export class HUD {
       (g.xpNotice > 0 ? '   +' + (g.lastXP - g.lastXPBonus) + (g.lastXPBonus > 0 ? '  鎏金 +' + g.lastXPBonus : '') : '')
     this.markTechniques(g)
     this.region.textContent = g.practice ? g.trial.lesson.name : g.area
-    this.counter.textContent = g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
+    this.counter.textContent = g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
     this.clock.textContent = seconds(g.elapsed)
     this.markZone(g, dt, entry)
     this.markWayfinding(g, camera)
@@ -224,7 +224,7 @@ export class HUD {
       this.lastZone = this.nextZone
       this.zoneTime = 2.4
       this.zoneTitle.textContent = this.lastZone
-      this.zoneSubtitle.textContent = g.practice ? g.trial.lesson.help : camps[g.region].subtitle
+      this.zoneSubtitle.textContent = g.map ? g.map.subtitle ?? '' : g.practice ? g.trial.lesson.help : camps[g.region].subtitle
     }
     this.zoneTime = Math.max(0, this.zoneTime - dt)
     const fade = Math.min(clamp01((2.4 - this.zoneTime)/.32),

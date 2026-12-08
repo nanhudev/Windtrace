@@ -49,6 +49,10 @@ try {
   assert.ok(run.insights[0].time <= 45)
   assert.ok(run.parries > 0 && run.counters > 0 && run.cuts.length > 0)
   assert.ok(run.cuts.every((c) => c.caps > 0 && c.shapes.every((n) => n > 0)))
+  const motion = await scenario('motion', 'V021-motion-after')
+  assert.ok(motion.frames.length > 3 && motion.inputs > 0)
+  const performance = await scenario('benchmark', 'V03-performance')
+  assert.ok(performance.performance.frames > 0, 'Benchmark must record rendered frames')
   assert.deepEqual(errors, [])
   console.log(
     'Field complete.',

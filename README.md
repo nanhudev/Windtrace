@@ -2,9 +2,14 @@
 
 [在浏览器中游玩《风息之刃》](https://nanhudev.github.io/Windtrace/) · [在 GitHub 中查看源码](https://github.com/nanhudev/Windtrace)
 
-GitHub Actions 在每次合入 main 时运行测试、构建发行版并更新试玩页。桌面键鼠可操作。
+GitHub Actions 在每次合入 main 时运行测试、构建并更新试玩页。桌面键鼠可操作。
 
-V0.3.0 是一款桌面键鼠动作游戏。旅人从风息古道出发，循塔顶微光挑战草原剑士。六处固定驻点共 13 名敌人，其中两名风翎斥候会射出可弹返的风矢。标题页的「防反试炼」依次练习单斩、扑击与快慢刀，达到「听风」「逐影」「问道」各阶目标即可晋级。
+![风息草原实机截图](QA/Chapter-One-Environment.jpg)
+
+<!-- 战斗 GIF 展示位。 -->
+[精准防反实机画面](QA/P2-parry.jpg)
+
+V0.3.0 是一款桌面键鼠动作游戏。旅人从风息古道出发，循塔顶微光挑战草原剑士。六处固定驻点共 15 名敌人，其中两名风翎斥候会射出可弹返的风矢。标题页的「防反试炼」依次练习单斩、扑击与快慢刀，达到「听风」「逐影」「问道」各阶目标即可晋级。
 
 ## 序章与继续旅途
 
@@ -16,15 +21,15 @@ V0.3.0 是一款桌面键鼠动作游戏。旅人从风息古道出发，循塔�
 
 设置分为「画面与性能」「镜头与操控」「音频」「游戏与存档」。改动实时预览，「保存并返回」写入本地设置，「取消」或 Esc 回到打开设置前的状态。「恢复本页默认」只恢复当前分页。方向键切换分页、控件与滑块值。音量滑块在松手时试听。
 
-## 直接游玩发行包
+## 在线试玩与本地运行
 
-解压整个文件夹，在含有 package.json 的目录打开终端。预构建页面、程序、模型、纹理和声音算法都随包提供。
+公开试玩通过 GitHub Pages 提供。要在本机离线玩，从源码执行 `npm ci` 和 `npm run build`，再在仓库目录启动本地服务。
 
 ```sh
 npm start
 ```
 
-在这台电脑的桌面浏览器打开 http://127.0.0.1:4188/ 。这个命令只需要安装 Node.js。预构建版本可以离线运行。关闭终端服务后，已打开的页面可以继续玩，重新载入页面需要重新启动服务。
+在这台电脑的桌面浏览器打开 http://127.0.0.1:4188/ 。构建完成后，本地服务只需 Node.js。游玩期间保持服务运行。
 
 只有 Python 的电脑可以在同一目录运行以下命令。
 
@@ -100,12 +105,14 @@ npm start
 | src/world | 风息草原地形、遗迹、植被、天空与局部光束 |
 | src/render | 自由镜头、后处理、刀轨和碰撞反馈 |
 | src/ui | 标题、战斗 HUD、设置与结算 |
-| public/assets | 场景植被和地表资源。角色几何与表面材质由 Three.js 生成 |
-| tools/actors.mjs、tools/sculpt.mjs | 可编辑资产源。运行 npm run assets 可重建地表纹理 |
+| src/maps | 独立地图接口、懒加载入口和场景资源生命周期 |
+| tools/actors.mjs、tools/vegetation.mjs | 可复建的离线参考资产，输出到 `.runtime/asset-references/` |
 | QA | 已运行的阶段记录、截图、机制和性能结果 |
 
-启动开发服务后，打开 http://127.0.0.1:4187/?qa=acceptance 复现全图清剿及精英通关。用同一开发入口的 qa=mechanics 与 qa=systems 复验战斗、重开和探索，用 qa=motion 复验实机三连斩。打开 http://127.0.0.1:4187/?qa=benchmark 复现一分钟战斗性能采样。浏览器需保持该页面处于前台。可用本地 Chrome 的环境也可运行 npm run test:browser 自动启动浏览器。发行构建仅包含正常游戏入口。
+启动开发服务后，打开 http://127.0.0.1:4187/?qa=acceptance 复现全图清剿及精英通关。用同一开发入口的 qa=mechanics 与 qa=systems 复验战斗、重开和探索，用 qa=motion 复验实机三连斩。打开 http://127.0.0.1:4187/?qa=benchmark 复现一分钟战斗性能采样。浏览器需保持该页面处于前台。可用本地 Chrome 的环境也可运行 npm run test:browser 自动启动浏览器。正式游戏入口不会载入开发回放代码或实验地图。
 
 开发服务启动后，运行 `node tools/flow.browser.mjs` 可从主菜单验证序章、长按跳过、暂停中重播、设置回滚与保存、F3 提示避让、跨刷新读档与清空确认。
+
+[跨模块接入、性能预算与合并规范](INTEGRATION.md) · [项目版权与第三方许可](LICENSE)
 
 完整设计与版本记录见 PROJECT_BIBLE.md、ART_BIBLE.md、COMBAT_BIBLE.md、ROADMAP.md、CHANGELOG.md 和 TEST_REPORT.md。

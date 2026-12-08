@@ -410,11 +410,11 @@ function groundCover(directory) {
   model.save(`${directory}/meadow-groundcover.glb`)
 }
 
-const output = fileURLToPath(new URL('../public/assets/vegetation', import.meta.url))
+const output = fileURLToPath(new URL('../.runtime/asset-references/vegetation', import.meta.url))
 mkdirSync(output, { recursive: true })
 for (const kind of vegetationKinds) {
   for (const [suffix, image] of Object.entries(vegetationMaps(kind))) {
-    writeFileSync(new URL(`../public/assets/${kind}-${suffix}.png`, import.meta.url), image)
+    writeFileSync(new URL(`../.runtime/asset-references/${kind}-${suffix}.png`, import.meta.url), image)
   }
 }
 matureTree(output)

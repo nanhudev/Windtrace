@@ -20,23 +20,37 @@ import { Interface } from './ui/interface'
 import { boundaryWind, height } from './world/terrain'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
+import type { MapMount } from './maps/mount'
+import { ordinaryMotion } from './maps/types'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
-export async function boot(sound: Sound) {
-  const film = new Film(canvas),
-    scene = new T.Scene(),
-    gameplay = new T.Group(),
-    camera = new ChaseCamera(),
-    input = new Input(canvas)
+export async function boot(sound: Sound, createMap?: (renderer: T.WebGLRenderer, scene: T.Scene) => MapMount) {
+  const film = new Film(canvas), scene = new T.Scene()
+  let mount: MapMount | undefined
+  try {
+    await Promise.all([initPhysics(), loadActors()])
+    mount = createMap?.(film.renderer, scene)
+    await startMountedGame(sound, film, scene, mount)
+  } catch (error) {
+    try { mount?.dispose() } finally { film.renderer.dispose() }
+    throw error
+  }
+}
+
+async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?: MapMount) {
+  const gameplay = new T.Group(), camera = new ChaseCamera(), input = new Input(canvas)
   scene.add(gameplay)
-  await Promise.all([initPhysics(), loadActors()])
-  const physics = new Physics(),
-    effects = new Effects(gameplay),
-    game = new Run(gameplay, physics, input, effects, sound),
+  const map = mount?.map
+  const physics = mount ? new Physics({
+    world: mount.physics, height: (x, z) => mount.map.height(x, z),
+    spawn: mount.map.getSpawn().at, size: mount.map.size ?? 256, movement: input => mount.map.movement?.(input) ?? ordinaryMotion,
+  }) : new Physics()
+  const effects = new Effects(gameplay),
+    game = new Run(gameplay, physics, input, effects, sound, map),
     session = new Session(game),
-    world = new World(scene, film.renderer, physics),
-    fauna = new Fauna(scene),
-    ui = new Interface(session, camera, film, world),
-    opening = new Opening(scene, game.sound),
+    world = map ? null : new World(scene, film.renderer, physics),
+    fauna = world ? new Fauna(scene) : null,
+    ui = new Interface(session, camera, film, world ?? mount ?? null),
+    opening = world ? new Opening(scene, game.sound) : null,
     hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
@@ -49,7 +63,7 @@ export async function boot(sound: Sound) {
     camera.resize(innerWidth, innerHeight)
     titleCam.aspect = innerWidth / innerHeight
     titleCam.updateProjectionMatrix()
-    opening.resize(innerWidth, innerHeight)
+    opening?.resize(innerWidth, innerHeight)
   }
   resize()
   const budget = new FrameBudget()
@@ -62,7 +76,7 @@ export async function boot(sound: Sound) {
     acc = 0,
     previousMode = game.mode
   const position = new T.Vector3(),
-    heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5),
+    heroTitle = map ? physics.pos.clone() : new T.Vector3(0, height(0, 5) + 0.02, 5),
     openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
   let titleSpace = 0
   const titleView = (t: number, dt = 0) => {
@@ -75,9 +89,9 @@ export async function boot(sound: Sound) {
     const portraitDistance = narrow * 2.8 + portrait * 5.1
     const sideOffset = .292 + .013 * narrow + .04 * clamp(portrait / .6, 0, 1)
     titleCam.position.set(
-      1.59 + 0.14 * Math.sin(t * 0.12) + .31 * titleSpace,
+      heroTitle.x + 1.59 + 0.14 * Math.sin(t * 0.12) + .31 * titleSpace,
       heroTitle.y + 1.45 + 0.035 * Math.sin(t * 0.3) + .07 * titleSpace,
-      8.91 + 0.09 * Math.sin(t * 0.14) + (1.18 + portraitDistance) * titleSpace,
+      heroTitle.z + 3.91 + 0.09 * Math.sin(t * 0.14) + (1.18 + portraitDistance) * titleSpace,
     )
     titleCam.lookAt(heroTitle.x - 1.24 * (1 - titleSpace), heroTitle.y + 1.21, heroTitle.z + 0.1)
     const lens = 48 + (camera.fov - TUNE.camera.fov) * .72 * titleSpace
@@ -94,14 +108,14 @@ export async function boot(sound: Sound) {
     wake()
     if (state.mode !== previous.mode) budget.reset()
     if (state.mode === 'opening' || state.mode === 'play') {
-      if (game.seed !== warmedSeed) {
+      if (!map && game.seed !== warmedSeed) {
         warmedSeed = game.seed
         game.hero.batch.sync()
         for (const enemy of game.enemies) enemy.rig.batch.sync()
         void film.warm(scene, camera.camera)
       }
     }
-    if (state.mode === 'opening') {
+    if (state.mode === 'opening' && opening) {
       acc = 0
       game.sound.resetCinema()
       const launch = state.target === 'play'
@@ -120,7 +134,7 @@ export async function boot(sound: Sound) {
       hands.update(false)
       opening.start(chase.camera, destination, !launch)
     } else if (previous.mode === 'opening') {
-      opening.stop()
+      opening?.stop()
       game.sound.resetCinema()
       acc = 0
       gameplay.visible = true
@@ -130,16 +144,16 @@ export async function boot(sound: Sound) {
   const query = new URL(location.href).searchParams
   const inspectTraveler = import.meta.env.DEV && query.get('qa') === 'traveler'
   const fastReplay = import.meta.env.DEV && query.has('fast') && query.get('qa') === 'acceptance'
-  if (inspectTraveler) {
+  if (inspectTraveler && world) {
     const { installTravelerReview } = await import('./game/traveler-review')
     installTravelerReview(game, world, ui, film, camera)
-  } else if (import.meta.env.DEV && query.has('qa')) {
+  } else if (import.meta.env.DEV && world && query.has('qa')) {
     qa = await import('./game/replay')
     qa.initReplay(game, ui, film)
   }
   document.getElementById('loading')!.hidden = true
-  if (inspectTraveler) return
-  let running = false
+  if (inspectTraveler && world) return
+  let running = false, closing = false
   let frameTime = 0
   const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
@@ -164,7 +178,7 @@ export async function boot(sound: Sound) {
       sceneryTime = visualTime,
       scenerySpeed = 0,
       gust = 0
-    if (game.mode === 'opening') {
+    if (game.mode === 'opening' && opening) {
       entry.cancel()
       const frame = opening.advance(document.hidden ? 0 : clamp(raw, 0, 0.25))
       previousMode = game.mode
@@ -199,7 +213,7 @@ export async function boot(sound: Sound) {
         true,
         0,
       )
-      effects.shadow(0, heroTitle, height(0, 5), 1.31)
+      effects.shadow(0, heroTitle, physics.height(heroTitle.x, heroTitle.z), 1.31)
       effects.update(0)
       titleView(t, dt)
       sceneryTime = visualTime
@@ -207,7 +221,7 @@ export async function boot(sound: Sound) {
       position.copy(heroTitle)
       for (const e of game.enemies) e.rig.root.visible = false
     } else {
-      const entering = game.mode === 'play' && previousMode === 'title' && !qa &&
+      const entering = !map && game.mode === 'play' && previousMode === 'title' && !qa &&
         physics.pos.distanceToSquared(openingSpawn) < 0.25
       if (game.mode === 'play' && previousMode !== 'play') {
         acc = 0
@@ -300,7 +314,7 @@ export async function boot(sound: Sound) {
     }
     previousMode = game.mode
     const sceneTime = qa?.review(active, position, sceneryTime) ?? sceneryTime
-    world.update(
+    world?.update(
       sceneTime,
       position,
       scenerySpeed,
@@ -308,13 +322,20 @@ export async function boot(sound: Sound) {
       game.mode === 'play' && game.dodgeTime > 0,
       gust,
     )
-    fauna.update(dt,physics.pos,game.mode === 'play')
+    fauna?.update(dt, physics.pos, game.mode === 'play')
+    if (map) {
+      map.update(game.mode === 'play' ? dt * game.worldRate : 0, sceneTime, position, physics.vel, active, {
+        grounded: physics.grounded, motion: physics.traversal ?? ordinaryMotion, mode: 'walk',
+        footstep: game.mode === 'play' && !!game.hero.traveler?.footContacts[0],
+      })
+      map.drainSounds?.()
+    }
     active.updateMatrixWorld()
     foregroundFade.anchor.value.copy(position)
     foregroundFade.anchor.value.y += 1.17
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
       ? .34 + camera.battle * .56 : 0
-    const rimGust = game.mode === 'play' ? boundaryWind(position.x, position.z) * .65 : 0
+    const rimGust = game.mode === 'play' ? map ? physics.traversal?.wind ?? 0 : boundaryWind(position.x, position.z) * .65 : 0
     game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + rimGust)
     session.update(dt)
     ui.update(dt, active, entry.progress)
@@ -361,13 +382,21 @@ export async function boot(sound: Sound) {
     }
   }
   wake = () => {
-    if (running) return
+    if (running || closing) return
     running = true
     prev = performance.now()
     film.renderer.setAnimationLoop(frame)
   }
   window.addEventListener('resize', () => { resize(); wake() })
   canvas.addEventListener('webglcontextrestored', wake)
+  if (mount) window.addEventListener('pagehide', event => {
+    if (event.persisted) return
+    closing = true
+    film.renderer.setAnimationLoop(null)
+    try { game.title() } finally {
+      try { mount.dispose() } finally { film.renderer.dispose() }
+    }
+  })
   session.settingsManager.subscribe(() => {
     if (!film.autoResolution) {
       budget.scale = 1

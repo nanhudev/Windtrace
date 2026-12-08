@@ -34,11 +34,11 @@ export class WindFront {
   rank = 1
   layer = 0
   serial = 0
-  constructor(readonly slot: number) {
+  constructor(readonly slot: number, ground = height) {
     const stroke: TechniqueStroke = {
       resonant: false, chargingStride: false, cloudbreak: false, landed: false, sentWave: false, chained: false,
     }
-    this.arc = new GroundArc(new Vector3(), 0, stroke)
+    this.arc = new GroundArc(new Vector3(), 0, stroke, ground)
   }
 
   start(kind: FrontKind, origin: Vector3, facing: number, serial: number, enhanced: boolean, rank: number, layer: number) {
@@ -59,7 +59,10 @@ export class WindFront {
 export const frontCapacity = 8
 
 export class WindMoves {
-  readonly fronts = Array.from({ length: frontCapacity }, (_, slot) => new WindFront(slot))
+  readonly fronts: WindFront[]
+  constructor(ground = height) {
+    this.fronts = Array.from({ length: frontCapacity }, (_, slot) => new WindFront(slot, ground))
+  }
   private serial = 0
   readonly vortices = Array.from({ length: 8 }, () => ({ origin: new Vector3(), radius: 0, life: 0, rank: 1 }))
 
@@ -85,12 +88,12 @@ export class WindMoves {
   }
 }
 
-export function inReleaseFan(origin: Vector3, facing: number, foot: Vector3, radius: number) {
+export function inReleaseFan(origin: Vector3, facing: number, foot: Vector3, radius: number, ground = height) {
   const x = foot.x - origin.x, z = foot.z - origin.z
   const sin = Math.sin(facing), cos = Math.cos(facing)
   const forward = x * sin + z * cos
   const across = x * cos - z * sin
   const width = release.width * (0.45 + 0.55 * Math.max(0, forward) / release.range)
   return forward >= -radius && forward <= release.range + radius && Math.abs(across) <= width / 2 + radius &&
-    foot.y - height(foot.x, foot.z) <= 1.55
+    foot.y - ground(foot.x, foot.z) <= 1.55
 }

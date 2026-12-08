@@ -12,8 +12,9 @@ export class Session {
   private saveClock = 0
 
   constructor(readonly game: Run, storage: BrowserStorage | undefined = availableStorage()) {
-    this.saves = new JourneyStore(storage)
-    this.settingsManager = new SettingsManager(storage)
+    this.saves = new JourneyStore(game.map ? null : storage)
+    this.settingsManager = new SettingsManager(game.map ? null : storage)
+    if (game.map) this.settingsManager.update({ lookMode: 'drag', quality: 0 })
     game.trialBest = this.saves.trialBest
     game.onCheckpointChange = () => this.save()
     game.flow.subscribe((state, previous) => {
@@ -74,6 +75,10 @@ export class Session {
 
   startNewGame() {
     if (this.game.mode !== 'title' && this.game.mode !== 'won' && this.game.mode !== 'lost') return false
+    if (this.game.map) {
+      this.game.start()
+      return true
+    }
     this.clearSave(true)
     this.ownsJourney = true
     this.game.start(undefined, false, { opening: this.settings.autoOpening && !this.saves.seenOpening })
@@ -105,7 +110,7 @@ export class Session {
   }
 
   practice() {
-    if (!['title', 'won', 'lost'].includes(this.game.mode)) return
+    if (this.game.map || !['title', 'won', 'lost'].includes(this.game.mode)) return
     this.ownsJourney = false
     this.game.start(undefined, true)
   }
@@ -116,6 +121,7 @@ export class Session {
   }
 
   replayOpening() {
+    if (this.game.map) return
     const mode = this.game.mode
     if (mode !== 'title' && mode !== 'pause') return
     this.game.sound.init()

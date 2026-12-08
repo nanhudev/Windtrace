@@ -6,7 +6,8 @@ import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
 import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
-import { height, track } from '../world/terrain'
+import { track } from '../world/terrain'
+import type { WorldMapModule } from '../maps/types'
 import { Sword, swordContact, windSlashHit } from './combat'
 import { ContactFeedback, impactProfiles, type ImpactKind } from './impact'
 import { camps, closestCamp, fixedPosts, Growth, totalFoes } from './field'
@@ -119,7 +120,9 @@ export class Run {
   seed = 0
   growth = new Growth()
   readonly wind = new WindGauge()
-  private windMoves = new WindMoves()
+  private readonly windMoves: WindMoves
+  private mapCut = -1
+  private readonly mapCutDirection = new Vector3()
   private cast = {
     id: null as WindArt | null, time: 0, released: false, enhanced: false, facing: 0,
     origin: new Vector3(), seen: new Set<number>(), ghosts: 0,
@@ -175,7 +178,7 @@ export class Run {
       : this.dodgeSlow > 0 ? duelRules.perfectDodgeRate : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
-    return this.practice ? '防反试炼' : camps[this.region].name
+    return this.map?.name ?? (this.practice ? '防反试炼' : camps[this.region].name)
   }
   get cameraTarget() {
     if (this.lock.target) return this.lock.target.pos
@@ -258,6 +261,7 @@ export class Run {
     return this.growth.owned.has('wind-slash')
   }
   get openingPhase(): 'parry' | 'followup' | 'travel' | null {
+    if (this.map) return null
     if (this.practice)
       return this.parries === 0 ? 'parry' : this.counters === 0 ? 'followup' : null
     if (this.region !== 0) return null
@@ -322,7 +326,9 @@ export class Run {
     public input: Input,
     public effects: Effects,
     public sound: Sound,
+    readonly map?: WorldMapModule,
   ) {
+    this.windMoves = new WindMoves(physics.height)
     this.fragments = new Fragments(scene, physics)
     this.hero.traveler?.setFootGround(physics)
     this.flow.subscribe((state, previous) => {
@@ -362,6 +368,7 @@ export class Run {
     this.waves = []
     this.echoes = []
     this.windMoves.clear()
+    this.mapCut = -1
     this.cast.id = null
     this.pursuitFollow = 0
     this.pursuitTarget = null
@@ -417,7 +424,8 @@ export class Run {
     options: { checkpoint?: JourneySave; opening?: boolean } = {},
   ) {
     if (this.mode === 'opening') return
-    const saved = practice ? undefined : options.checkpoint
+    practice = practice && !this.map
+    const saved = practice || this.map ? undefined : options.checkpoint
     this.practice = practice
     this.seed = saved?.seed ?? seed
     this.resetField()
@@ -444,7 +452,7 @@ export class Run {
     this.uid = 0
     this.ending = this.xpNotice = this.lastXP = this.lastXPBonus = 0
     this.lastKill = -99
-    this.fieldCount = practice ? 1 : totalFoes
+    this.fieldCount = this.map ? 0 : practice ? 1 : totalFoes
     this.region = 0
     this.applyTechniques()
 
@@ -478,7 +486,9 @@ export class Run {
         0
     this.hp = TUNE.health
     this.deathTime = 0
-    this.physics.reset(0, 5)
+    const spawn = this.map?.getSpawn()
+    if (spawn) this.physics.reset(spawn.at[0], spawn.at[2], spawn.at[1])
+    else this.physics.reset(0, 5)
     if (saved) {
       const [x, z] = saved.position
       for (let i = 0; i <= 24; i++) {
@@ -493,6 +503,12 @@ export class Run {
     this.input.yaw = saved?.yaw ?? 0
     this.input.pitch = saved?.pitch ?? TUNE.camera.pitch
     this.input.firstPerson = saved?.firstPerson ?? false
+    if (spawn) {
+      const facing = Math.atan2(spawn.look[0] - spawn.at[0], spawn.look[1] - spawn.at[2])
+      this.physics.facing = this.lastFace = facing
+      this.input.yaw = deltaAngle(0, facing + Math.PI)
+      this.input.pitch = spawn.camera?.pitch ?? TUNE.camera.pitch
+    }
     if (saved) {
       this.physics.facing = saved.facing
       this.lastFace = this.physics.facing
@@ -507,7 +523,7 @@ export class Run {
     }
     this.sound.init()
     if (practice) this.spawnTrial()
-    else for (const {camp, post: [kind, x, z, patrol]} of fixedPosts) {
+    else if (!this.map) for (const {camp, post: [kind, x, z, patrol]} of fixedPosts) {
       const health = saved?.foes[this.uid]
       if (health === 0) {
         this.defeated.add(++this.uid)
@@ -527,19 +543,19 @@ export class Run {
     this.safePosition.copy(this.physics.pos)
     this.safeClock = 0
     this.hero.update(0, this.physics.pos, this.physics.facing, 0, true, 0)
-    if (!options.opening || !this.flow.opening('play')) this.setMode('play')
+    if (this.map || !options.opening || !this.flow.opening('play')) this.setMode('play')
   }
   private rememberSafePosition() {
     const { pos, grounded } = this.physics
     if (!grounded || Math.abs(pos.x) > 88.7 || Math.abs(pos.z) > 88.7 ||
-        Math.abs(pos.y - height(pos.x, pos.z)) > 0.16 ||
+        Math.abs(pos.y - this.physics.height(pos.x, pos.z)) > 0.16 ||
         !this.physics.freeSpawn(pos.x, pos.z) ||
         this.enemies.some((enemy) => enemy.hp > 0 && enemy.pos.distanceToSquared(pos) < (enemy.spec.r + 0.7) ** 2)) return
     this.safePosition.copy(pos)
   }
 
   checkpoint(): JourneySave | null {
-    if (this.practice || this.hp <= 0) return null
+    if (this.map || this.practice || this.hp <= 0) return null
     this.rememberSafePosition()
     const foes = Array<number>(totalFoes).fill(0)
     for (const foe of this.enemies)
@@ -615,6 +631,7 @@ export class Run {
   }
 
   private watchPosts() {
+    if (this.map) return
     const p = this.physics.pos
     const nearest = closestCamp(p.x, p.z)
     const altar = camps[bossCamp]
@@ -1324,7 +1341,7 @@ export class Run {
     this.sound.windSlash()
     if (detonate) {
       skillPoint.copy(cast.origin).addScaledVector(skillDirection.set(Math.sin(cast.facing), 0, Math.cos(cast.facing)), 6)
-      skillPoint.y = height(skillPoint.x, skillPoint.z)
+      skillPoint.y = this.physics.height(skillPoint.x, skillPoint.z)
       this.effects.wind.ring(skillPoint, 4.4, true, .68)
       this.effects.wind.particles(skillPoint, cast.facing, 5.5, 'gold')
       this.pulse = Math.max(this.pulse, .8)
@@ -1343,7 +1360,7 @@ export class Run {
       this.emit('release-cut')
     }
     for (const e of this.enemies) {
-      if (e.state === 'dead' || !inReleaseFan(cast.origin, cast.facing, e.pos, e.spec.r)) continue
+      if (e.state === 'dead' || !inReleaseFan(cast.origin, cast.facing, e.pos, e.spec.r, this.physics.height)) continue
       skillPoint.copy(e.pos).y += e.spec.h * .55
       if (!this.windPath(cast.origin, skillPoint)) continue
       if (detonate) e.break(undefined, true)
@@ -1709,7 +1726,7 @@ export class Run {
   }
   private couldHit(e: Enemy, ground = false, origin = this.physics.pos) {
     const p = ground ? jumpFoot.copy(origin) : origin
-    if (ground) p.y = height(p.x, p.z)
+    if (ground) p.y = this.physics.height(p.x, p.z)
     const dx = p.x - e.pos.x, dz = p.z - e.pos.z, dist = Math.hypot(dx, dz)
     const altitude = p.y - e.pos.y
     if (dist > e.beat.reach + 0.31 || altitude > (e.radial ? 0.61 : 1.38) || altitude < -1.65)
@@ -1748,7 +1765,7 @@ export class Run {
   private launchCrescent(e: Enemy) {
     const dir = new Vector3(Math.sin(e.face), 0, Math.cos(e.face))
     const pos = e.pos.clone().addScaledVector(dir, crescentStart)
-    pos.y = height(pos.x, pos.z) + 0.73
+    pos.y = this.physics.height(pos.x, pos.z) + 0.73
     const arrow = e.kind === 'wisp'
     if (arrow) dir.subVectors(this.physics.pos, pos).setY(0).normalize()
     const mesh = this.effects.crescent(arrow)
@@ -1781,7 +1798,7 @@ export class Run {
         const step = Math.min(travel, distance)
         if (this.physics.sceneryBlocked(wave.pos, wave.dir, step)) return true
         wave.pos.addScaledVector(wave.dir, step)
-        wave.pos.y = height(wave.pos.x, wave.pos.z) + .74
+        wave.pos.y = this.physics.height(wave.pos.x, wave.pos.z) + .74
         travel -= step
         if (step === distance) wave.rewind--
       }
@@ -1791,7 +1808,7 @@ export class Run {
     }
     const ended = this.physics.blocked(wave.pos, wave.dir, travel + .045)
     wave.pos.addScaledVector(wave.dir, travel)
-    wave.pos.y = height(wave.pos.x, wave.pos.z) + .74
+    wave.pos.y = this.physics.height(wave.pos.x, wave.pos.z) + .74
     const last = (wave.tracePoints - 1) * 2
     if (!wave.reflected && wave.tracePoints * 2 < wave.trace.length &&
       Math.hypot(wave.pos.x - wave.trace[last], wave.pos.z - wave.trace[last + 1]) >= .16) {
@@ -1931,7 +1948,7 @@ export class Run {
     this.safeClock += h
     if (this.safeClock >= 0.25) {
       this.safeClock = 0
-      this.rememberSafePosition()
+      if (!this.map) this.rememberSafePosition()
     }
     this.xpNotice = Math.max(0, this.xpNotice - h)
     this.guardFX = Math.max(0, this.guardFX - h)
@@ -2169,7 +2186,7 @@ export class Run {
       const foot = this.hero.traveler?.footContacts[0]
       if (p.grounded && foot) {
         this.sound.step(track(foot.x, foot.z) < 1.5 ||
-          foot.y - height(foot.x, foot.z) > 0.22)
+          foot.y - this.physics.height(foot.x, foot.z) > 0.22)
         if (++this.stepCount % 3 === 0) this.sound.cloak()
       }
     }
@@ -2184,13 +2201,18 @@ export class Run {
         (learned.has('afterimage') && (dodging || this.dodgeCooldown === 0))
         ? 'jade' : 'default'
     this.effects.techniques.bladeAura(base, tip, this.hero.exposed ? aura : 'default')
+    if (this.map?.slash && s.active && !frozen && this.hero.exposed && this.mapCut !== s.seq) {
+      this.mapCut = s.seq
+      this.mapCutDirection.set(Math.sin(p.facing), 0, Math.cos(p.facing))
+      this.map.slash({ origin: p.pos, forward: this.mapCutDirection })
+    }
     const vacuum = this.growth.rank('vacuum')
     if (!casting && !frozen && s.stage === 2 && s.active && this.hero.exposed &&
         (learned.has('whitewake') || vacuum > 0) && !this.stroke.sentWave) {
       this.stroke.sentWave = true
       this.sound.windStep()
       if (learned.has('whitewake')) {
-        this.waves.push({ arc: new GroundArc(p.pos, p.facing, this.stroke), facing: p.facing })
+        this.waves.push({ arc: new GroundArc(p.pos, p.facing, this.stroke, p.height), facing: p.facing })
         this.emit('whitewake')
       }
       if (vacuum) {
@@ -2290,7 +2312,7 @@ export class Run {
         }
       }
       if (e.pos.distanceToSquared(p.pos) < 32 ** 2)
-        this.effects.shadow(e.id, e.pos, height(e.pos.x, e.pos.z), e.spec.r * 3)
+        this.effects.shadow(e.id, e.pos, this.physics.height(e.pos.x, e.pos.z), e.spec.r * 3)
       else this.effects.hideShadow(e.id)
       if (e.shot) this.launchCrescent(e)
       if (e.kind === 'duelist' && e.second && e.rig.exposed && e.pos.distanceToSquared(p.pos) < 24 ** 2 &&
@@ -2304,7 +2326,7 @@ export class Run {
         this.sound.enemyFoot(e.kind, pan, true)
       }
       if (e.active && !frozen && this.stop <= 0) {
-        const vaulted = e.beat.danger && !p.grounded && p.pos.y - height(p.pos.x, p.pos.z) > 0.44
+        const vaulted = e.beat.danger && !p.grounded && p.pos.y - this.physics.height(p.pos.x, p.pos.z) > 0.44
         if (this.couldHit(e, vaulted)) this.enemyContact(e, undefined, vaulted)
         else if (this.inPerfectStep && !this.dodgedPrecisely && this.couldHit(e, false, this.dodgeOrigin) && this.director.impact()) {
           e.landed = true
@@ -2346,7 +2368,7 @@ export class Run {
         this.enemies.splice(j, 1)
       }
     }
-    this.effects.shadow(0, p.pos, height(p.pos.x, p.pos.z), 1.31)
+    this.effects.shadow(0, p.pos, this.physics.height(p.pos.x, p.pos.z), 1.31)
     this.effects.update(this.slow > 0 && !frozen ? h * 0.55 : world)
     if (!frozen) this.dodgeTime = Math.max(0, this.dodgeTime - h)
     if (this.ending > 0 && this.mode === 'play') {

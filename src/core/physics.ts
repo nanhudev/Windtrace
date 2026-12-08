@@ -2,6 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
 import { boundaryWind, groundGrid, height } from '../world/terrain'
 import { TUNE, clamp, approach, deltaAngle } from './config'
+import type { MotionInput, Traversal } from '../maps/types'
 export async function initPhysics() {
   await RAPIER.init()
 }
@@ -12,15 +13,29 @@ const enemyGroundOffsets = [[0,0],[1,0],[-1,0],[0,1],[0,-1]]
 const down = { x: 0, y: -1, z: 0 }
 // Group 1 is the traversable world. Group 8 adds the visible scenery hulls.
 export const corpseContacts = 0x00020009
+type TerrainSource = {
+  world: RAPIER.World
+  height(x: number, z: number): number
+  spawn: readonly [x: number, y: number, z: number]
+  size: number
+  movement?(input: MotionInput): Readonly<Traversal>
+}
+
 export class Physics {
-  world = new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
-  character = this.world.createCharacterController(0.018)
+  readonly world: RAPIER.World
+  private readonly character: RAPIER.KinematicCharacterController
+  readonly height: typeof height
+  private readonly rimWind: typeof boundaryWind
+  private readonly sampleTraversal?: TerrainSource['movement']
+  private readonly wish = new Vector3()
+  private traversalTime = 0
+  traversal?: Readonly<Traversal>
   private cameraBall = new RAPIER.Ball(0.21)
   private spawnBall = new RAPIER.Ball(0.62)
   private enemyGroundSample = new Vector3()
   private enemyGroundNormal = new Vector3()
   private enemyBall = new RAPIER.Ball(0.3)
-  private terrain: RAPIER.Collider
+  private terrain?: RAPIER.Collider
   private upright = { x: 0, y: 0, z: 0, w: 1 }
   crowd: { pos: Vector3; spec: { r: number; h: number }; state: string }[] = []
   body: RAPIER.RigidBody
@@ -34,10 +49,20 @@ export class Physics {
   coyote = 0
   buffered = 0
   land = 0
-  constructor() {
-    const g = groundGrid()
+  constructor(source?: TerrainSource) {
+    this.world = source?.world ?? new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
+    this.character = this.world.createCharacterController(0.018)
+    this.height = source?.height ?? height
+    this.sampleTraversal = source?.movement
+    this.rimWind = source ? (x, z) => Math.max(
+      clamp((Math.abs(x) - source.size / 2 + 8) / 6, 0, 1),
+      clamp((Math.abs(z) - source.size / 2 + 8) / 6, 0, 1),
+    ) : boundaryWind
     this.world.timestep = TUNE.step
-    this.terrain = this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p, g.ix))
+    if (!source) {
+      const g = groundGrid()
+      this.terrain = this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p, g.ix))
+    }
     this.body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased(),
     )
@@ -51,10 +76,18 @@ export class Physics {
     this.character.enableSnapToGround(0.33)
     this.character.setMaxSlopeClimbAngle(0.85)
     this.character.setMinSlopeSlideAngle(0.98)
-    this.reset(0, 5)
+    if (source) this.reset(source.spawn[0], source.spawn[2], source.spawn[1])
+    else this.reset(0, 5)
   }
-  reset(x: number, z: number) {
-    this.pos.set(x, height(x, z) + 0.04, z)
+  reset(x: number, z: number, hint?: number) {
+    let y = this.height(x, z)
+    if (hint !== undefined) {
+      this.world.step()
+      const origin = Math.max(y, hint) + .65
+      const ground = this.world.castRay(new RAPIER.Ray({ x, y: origin, z }, down), 3.4, true, scenery | solid)
+      if (ground) y = origin - ground.timeOfImpact
+    }
+    this.pos.set(x, y + 0.04, z)
     this.previous.copy(this.pos)
     this.vel.set(0, 0, 0)
     this.push.set(0, 0, 0)
@@ -62,6 +95,8 @@ export class Physics {
     this.coyote = 0.095
     this.buffered = 0
     this.land = 0
+    this.traversalTime = 0
+    this.traversal = undefined
     this.facing = Math.PI
     const t = { x, y: this.pos.y + 0.88, z }
     this.body.setTranslation(t, true)
@@ -69,7 +104,7 @@ export class Physics {
     this.world.timestep = TUNE.step
     this.world.step()
   }
-  rock(x: number, z: number, r: number, h: number, y = height(x, z)) {
+  rock(x: number, z: number, r: number, h: number, y = this.height(x, z)) {
     this.world.createCollider(
       RAPIER.ColliderDesc.cylinder(h / 2, r).setTranslation(x, y + h / 2, z),
     )
@@ -128,14 +163,24 @@ export class Physics {
           ? TUNE.move.groundAccel
           : TUNE.move.brake
         : TUNE.move.airAccel
-    const tx = dx * speed,
-      tz = dz * speed,
+    if (this.sampleTraversal) {
+      this.traversalTime += worldDt
+      this.wish.set(dx, 0, dz)
+      this.traversal = this.sampleTraversal({
+        pos: this.pos, velocity: this.vel, wish: this.wish, grounded: this.grounded,
+        sprint: speed >= TUNE.move.speed, time: this.traversalTime,
+      })
+    }
+    const traversal = this.traversal
+    const limit = speed * (traversal?.speed ?? 1)
+    const tx = dx * limit,
+      tz = dz * limit,
       ax = tx - this.vel.x,
       az = tz - this.vel.z,
       mag = Math.hypot(ax, az),
-      factor = Math.min(1, (acc * dt) / (mag || 1))
-    this.vel.x += ax * factor
-    this.vel.z += az * factor
+      factor = Math.min(1, (acc * dt * (traversal?.traction ?? 1)) / (mag || 1))
+    this.vel.x += ax * factor + (traversal?.pushX ?? 0) * dt
+    this.vel.z += az * factor + (traversal?.pushZ ?? 0) * dt
     if (hasInput)
       this.facing += clamp(
         deltaAngle(this.facing, Math.atan2(dx, dz)),
@@ -169,7 +214,7 @@ export class Physics {
       mx += ((x + mx) / l) * correct
       mz += ((z + mz) / l) * correct
     }
-    const rimWind = boundaryWind(this.pos.x,this.pos.z)
+    const rimWind = this.rimWind(this.pos.x, this.pos.z)
     if (rimWind > 0) {
       const radius = Math.hypot(this.pos.x,this.pos.z)
       const x = this.pos.x/radius, z = this.pos.z/radius
@@ -275,7 +320,7 @@ export class Physics {
     return false
   }
   enemySpawn(x: number, z: number, radius: number) {
-    const base = height(x, z)
+    const base = this.height(x, z)
     const width = Math.max(.26, radius * .76)
     const point = this.enemyGroundSample, normal = this.enemyGroundNormal
     for (const [dx,dz] of enemyGroundOffsets) {
@@ -291,7 +336,7 @@ export class Physics {
   }
   freeSpawn(x: number, z: number) {
     return !this.world.intersectionWithShape(
-      { x, y: height(x, z) + 0.8, z },
+      { x, y: this.height(x, z) + 0.8, z },
       this.upright,
       this.spawnBall,
       solid,

@@ -23,7 +23,7 @@
 
 草花可在 8 秒后清理碎枝和碎叶，35 秒后恢复。上述替换与时间由后续玩法调用，本轮交付可独立查看的模型。
 
-运行 `node tools/vegetation.mjs` 可复建三组 GLB 与 `meadow-*.png` 的底色、法线、遮蔽和粗糙度贴图。 [模型预览](../../../QA/Vegetation-Asset-Review.jpg) · [地图光影对比](../../../QA/Meadow-Lighting-Comparison.jpg)
+运行 `node tools/vegetation.mjs` 可在 `.runtime/asset-references/` 复建三组 GLB 与 `meadow-*.png` 参考贴图。 [模型预览](../../../QA/Vegetation-Asset-Review.jpg) · [地图光影对比](../../../QA/Meadow-Lighting-Comparison.jpg)
 
 ## 验证记录
 

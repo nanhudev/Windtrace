@@ -22,7 +22,7 @@ class Foot {
 }
 
 export class Footwork {
-  ground?: Pick<Physics, 'footGround'>
+  ground?: Pick<Physics, 'footGround'> & Partial<Pick<Physics, 'height'>>
   readonly contacts: Vector3[] = []
   private feet = [new Foot(), new Foot()]
   private lastMode = ''
@@ -70,8 +70,9 @@ export class Footwork {
         .addScaledVector(frontAxis, -side * .13 * stance)
         .addScaledVector(drive ? frontAxis : heading, extension)
       const p = root.position
-      const ground = height(p.x, p.z)
-      const surface = Math.abs(p.y - ground) < .2 ? height(goal.x, goal.z) + (p.y - ground) : p.y
+      const sample = this.ground?.height ?? height
+      const ground = sample(p.x, p.z)
+      const surface = Math.abs(p.y - ground) < .2 ? sample(goal.x, goal.z) + (p.y - ground) : p.y
       goal.y = surface
       surfaceUp.copy(up)
       if (air < .30 && dead < .1 && dash < .25) this.ground?.footGround(goal, surfaceUp)

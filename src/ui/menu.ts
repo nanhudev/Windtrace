@@ -94,7 +94,7 @@ function preferences(session: Session, tab: SettingsTab) {
     story: () => toggle('autoOpening', '首次旅程自动播放序章') +
       toggle('autoSheath', '脱战自动收刀') + choice('sheathSeconds', '收刀等待', ['4 秒', '7 秒', '10 秒']) +
       choice('enemyBars', '敌人血条', ['交战显示', '常显', '隐藏']) +
-      `<div class="preference-links">${ghost('replay-opening', '重温序章')}${ghost('clear-save', '清空存档', !hasSave)}</div>`,
+      `<div class="preference-links">${session.game.map ? '' : ghost('replay-opening', '重温序章') + ghost('clear-save', '清空存档', !hasSave)}</div>`,
   }
   return box(`
     <h2 id="panel-heading">设置</h2>
@@ -192,6 +192,11 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <p class="caption">踏入草原后，新旅途会覆盖当前存档。</p>
     <div class="menu-actions">${backAction('back', '返回')}${ghost('confirm-new', '确认开启新旅途')}</div>
   `, 'confirmation')
+  if (state.mode === 'title' && g.map) return box(`
+    <h2 id="panel-heading">${g.map.name}</h2>
+    <p class="caption">${g.map.subtitle ?? ''}</p>
+    <div class="stack">${action('start', '开始探索')}${ghost('settings', '设置')}</div>
+  `)
   if (state.mode === 'title') return titleMarkup(session.getSaveSummary(), session.saves.result)
   if (state.mode === 'pause') {
     const status = session.saves.status

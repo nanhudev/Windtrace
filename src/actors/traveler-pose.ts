@@ -5,7 +5,6 @@ import { WIND_SLASH_STAGE, clamp, damp } from '../core/config'
 import { Carry } from './carry'
 import type { Physics } from '../core/physics'
 import { Footwork } from './footwork'
-import { height } from '../world/terrain'
 import { TravelerFabric } from './fabric'
 import { solveLimb, worldRotation } from './limbs'
 import { Scabbard, sheathFocus } from './scabbard'
@@ -88,7 +87,7 @@ export class TravelerPose {
     this.scabbard.setGround(at=>{
       this.groundContact.copy(at)
       return physics.footGround(this.groundContact,this.groundNormal,this.root.position.y)
-        ? this.groundContact.y : height(at.x,at.z)
+        ? this.groundContact.y : physics.height(at.x, at.z)
     })
   }
   get footContacts() {

@@ -30,7 +30,7 @@ export class Interface {
     private session: Session,
     public camera: ChaseCamera,
     public film: Film,
-    private world: World,
+    private world: Pick<World, 'setShadowQuality'> | null,
   ) {
     this.session.settingsManager.subscribe(() => this.apply())
     this.apply()
@@ -271,7 +271,7 @@ export class Interface {
     this.film.contactAO = o.contactAO
     this.film.autoResolution = o.autoResolution
     this.film.setResolutionScale(o.resolutionScale)
-    this.world.setShadowQuality(o.shadowQuality)
+    this.world?.setShadowQuality(o.shadowQuality)
     cloudUniforms.cloudShadows.value = o.cloudShadows
     this.game.sound.volume = o.volume
     this.game.sound.effectsVolume = o.effectsVolume

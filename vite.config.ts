@@ -25,6 +25,7 @@ function fontAssets(): Plugin {
     name: 'windtrace-font-assets',
     apply: 'build',
     buildStart() {
+      this.emitFile({ type: 'asset', fileName: 'LICENSE', source: readFileSync(new URL('./LICENSE', import.meta.url)) })
       for (const name of ['windtrace-cjk.woff2', 'OFL.txt']) {
         const fileName = 'fonts/' + name
         this.emitFile({ type: 'asset', fileName, source: readFileSync(new URL('./public/' + fileName, import.meta.url)) })
@@ -43,7 +44,7 @@ function mapPreview(): Plugin {
         if (resolve(ctx.filename) !== resolve(config.root, 'index.html')) return
         return [{
           tag: 'script', injectTo: 'head-prepend',
-          children: "(()=>{const m=new URLSearchParams(location.search).get('__map_lab');if(m==='shrine'||m==='desert'||m==='snow')location.replace('./map-preview.html?__map_lab='+m)})()",
+          children: "(()=>{const p=new URLSearchParams(location.search),m=p.get('__map_lab');if(m==='shrine'||m==='desert'||m==='snow')location.replace((p.get('runtime')==='game'?'./map-game.html':'./map-preview.html')+'?__map_lab='+m)})()",
         }]
       },
     },
@@ -55,16 +56,17 @@ function mapPreview(): Plugin {
         root: config.root,
         mode: config.mode,
         base: './',
-        publicDir: false,
+        publicDir: config.publicDir,
         plugins: [streamRapier(config.root)],
         build: {
           target: 'es2022',
           outDir: resolve(config.root, config.build.outDir),
           assetsDir: 'map-lab-assets',
+          copyPublicDir: false,
           emptyOutDir: false,
           chunkSizeWarningLimit: 4600,
           rollupOptions: {
-            input: resolve(config.root, 'map-preview.html'),
+            input: ['map-preview.html', 'map-game.html'].map(page => resolve(config.root, page)),
             output: { assetFileNames: asset => asset.names.includes('rapier.wasm')
               ? 'assets/[name]-[hash][extname]' : 'map-lab-assets/[name]-[hash][extname]', manualChunks: { physics: ['@dimforge/rapier3d-compat'], three: ['three'] } },
           },

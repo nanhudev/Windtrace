@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Windtrace · 风息之刃",
   "scripts": {
-    "test": "tsx --test tools/*.test.ts",
+    "test": "node --import tsx --test tools/*.test.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

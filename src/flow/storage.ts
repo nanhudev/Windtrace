@@ -4,11 +4,11 @@ export function availableStorage(): BrowserStorage | undefined {
   try { return window.localStorage } catch { return undefined }
 }
 
-export function read(storage: BrowserStorage | undefined, key: string) {
+export function read(storage: BrowserStorage | null | undefined, key: string) {
   try { return storage?.getItem(key) ?? null } catch { return null }
 }
 
-export function write(storage: BrowserStorage | undefined, key: string, value: string) {
+export function write(storage: BrowserStorage | null | undefined, key: string, value: string) {
   if (!storage) return false
   try {
     storage.setItem(key, value)

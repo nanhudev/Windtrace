@@ -1,20 +1,14 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as T from 'three'
-import { ordinaryMotion, type Activity, type MapId, type PreviewMode, type Traversal, type Waypoint, type WorldMapModule } from '../maps/types'
+import { ordinaryMotion, type Activity, type MapId, type PreviewMode, type Traversal, type Waypoint } from '../maps/types'
 import { clamp } from '../maps/shared/terrain'
 import { MapAudio } from './audio'
 import { Explorer } from './motion'
 import { Traveler } from './traveler'
 import './style.css'
+import { loadMapFactory, mapId } from '../maps/loader'
+import { mountMap, type MapMount } from '../maps/mount'
 
-const loaders = {
-  shrine: () => import('../maps/shrine/index'),
-  desert: () => import('../maps/desert/index'),
-  snow: () => import('../maps/snow/index'),
-}
-function mapId(value: string | null | undefined): MapId | undefined {
-  return value === 'shrine' || value === 'desert' || value === 'snow' ? value : undefined
-}
 type Target = string | Readonly<{ x: number; y?: number; z: number; look?: readonly [number, number] }>
 interface LabState {
   readonly map: MapId
@@ -40,11 +34,8 @@ declare global {
     readonly __MAP_LAB__?: Readonly<{ readonly state: LabState | null; teleport(target: Target): boolean }>
   }
 }
-interface Mount {
-  map: WorldMapModule
+interface Mount extends MapMount {
   size: number
-  scene: T.Scene
-  physics: RAPIER.World
   player: Explorer
   traveler: Traveler
   waypoints: readonly Readonly<Waypoint>[]
@@ -191,9 +182,7 @@ function run() {
   }
 
   function release(mount: Mount) {
-    mount.traveler.dispose()
-    mount.map.dispose()
-    mount.physics.free()
+    try { mount.traveler.dispose() } finally { mount.dispose() }
   }
   async function load(id: MapId) {
     const token = ++serial
@@ -202,28 +191,27 @@ function run() {
     notice.textContent = report
     for (const b of mapButtons) b.disabled = b.dataset.map === id
     const exposure = renderer.toneMappingExposure
-    let map: WorldMapModule | undefined, physics: RAPIER.World | undefined
+    let pending: MapMount | undefined, avatar: Traveler | undefined
     try {
-      const [module] = await Promise.all([loaders[id](), physicsReady ??= RAPIER.init()])
+      const [factory] = await Promise.all([loadMapFactory(id), physicsReady ??= RAPIER.init()])
       if (token !== serial || !running) return
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
       if (token !== serial || !running) return
-      map = module.createMap()
-      const scene = new T.Scene()
-      physics = new RAPIER.World({ x: 0, y: -21, z: 0 })
-      map.build(scene, renderer, physics)
-      const player = new Explorer(physics, map), traveler = new Traveler(scene)
+      pending = mountMap(factory, renderer)
+      const { map, scene, physics } = pending
+      const player = new Explorer(physics, map), traveler = avatar = new Traveler(scene)
       traveler.root.visible = mode === 'walk'
       const spawn = map.getSpawn()
       const points = map.getWaypoints()
       const waypointsWithSpawn = points.some(({ id }) => id === spawn.id) ? points : [spawn, ...points]
-      const next = { map, scene, physics, player, traveler, size: map.size ?? 256,
+      const next = { ...pending, player, traveler, size: map.size ?? 256,
         waypoints: Object.freeze(waypointsWithSpawn.map((w) => Object.freeze({
           ...w, camera: w.camera && Object.freeze({ ...w.camera }), at: Object.freeze([...w.at] as [number, number, number]), look: Object.freeze([...w.look] as [number, number]),
         }))),
       }
       const old = active
       active = next
+      pending = avatar = undefined
       if (old) release(old)
       time = budget = nextUI = 0
       title.textContent = map.name
@@ -242,7 +230,9 @@ function run() {
       history.replaceState(null, '', url)
       notice.hidden = true
     } catch (error) {
-      if (active?.map !== map) { map?.dispose(); physics?.free(); renderer.toneMappingExposure = exposure }
+      if (pending) {
+        try { avatar?.dispose() } finally { pending.dispose(); renderer.toneMappingExposure = exposure }
+      }
       notice.textContent = '地图载入失败。请选择地图重试。'
       console.error(error)
     } finally {
