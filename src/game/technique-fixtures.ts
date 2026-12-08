@@ -114,9 +114,12 @@ export async function techniqueChecks(g: Run, film: Film) {
   g.hero.carry.advance(1)
   const slopeFoes = [near('roamer', -32.15, -41), near('beast', -26.2, -42.5)]
   tap()
-  let painted = false
+  let painted = false, nextLink = 0
   tick(200, () => {
-    if (g.sword.stage >= 0 && g.sword.stage < 2 && g.sword.phase > .49) tap()
+    if (nextLink < 2 && g.sword.stage === nextLink && g.sword.phase > 0.49) {
+      tap()
+      nextLink++
+    }
   }, () => {
     if (!painted && shown('whitewake-crescent') && events('whitewake-hit').length > 0) {
       painted = true
@@ -124,7 +127,8 @@ export async function techniqueChecks(g: Run, film: Film) {
     }
   })
   check('the actual third strike launches a visible crescent that hits both sides of a hill',
-    painted && slopeFoes.every((enemy) => enemy.hp === enemy.spec.hp - techniqueTune.wave.damage),
+    painted && events('whitewake').length === 1 && events('whitewake-hit').length === 2 &&
+    slopeFoes.every((enemy) => enemy.hp === enemy.spec.hp - techniqueTune.wave.damage),
     { hits: events('whitewake-hit').map((event) => event.id), hp: slopeFoes.map((enemy) => enemy.hp) })
 
   equip('afterimage', 'swallow', 'stride', 'return')
