@@ -48,8 +48,8 @@ void main() {
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
-    if (z < 37.) {
-      float radius = clamp(48. / max(1., z), 2., 13.);
+    if (z < 30.) {
+      float radius = clamp(39. / max(1., z), 2., 10.);
       float angle = .392699 + mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.) * .19635;
       float occlusion = 0.;
       for (int i = 0; i < 8; i++) {
@@ -58,7 +58,7 @@ void main() {
         float dz = z - depth(v + offset);
         occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
       }
-      color *= 1. - .29 * occlusion / 8.;
+      color *= 1. - .16 * occlusion / 8. * (1. - smoothstep(19., 30., z));
     }
     vec2 spread = pixel * density * 4.;
     vec2 x = vec2(spread.x, 0.);
@@ -76,18 +76,18 @@ void main() {
     (1.-smoothstep(.46,.77,color.g/max(.01,color.r))) * (1.-smoothstep(.7,1.25,color.r));
   float silver = pow(max(light,0.),1.15)*1.28;
   vec3 desaturated = mix(vec3(silver), color, max(hot*.96,cinnabar*.94));
-  vec3 exposed = mix(color * 1.32, desaturated * 1.19, mono);
+  vec3 exposed = mix(color * 1.39, desaturated * 1.19, mono);
   vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
   float printLight = luma(mapped);
   float shade = 1. - smoothstep(.09,.48,printLight);
   float gold = smoothstep(.51,.96,printLight);
-  mapped *= 1. + (shade*vec3(-.035,.033,.059)+gold*vec3(.056,.020,-.039))*(1.-mono);
+  mapped *= 1. + (shade*vec3(-.012,.018,.037)+gold*vec3(.029,.010,-.018))*(1.-mono);
   mapped *= mix(vec3(1.), vec3(.80, 1.045, 1.09), cold * .42 * (1.-mono));
   vec3 display = srgb(mapped);
 
   vec2 lens = (v * 2. - 1.) * vec2(.96, 1.04);
   float edge = smoothstep(.68, 1.46, length(lens));
-  display *= 1. - edge * (vignette * .48 + mono * .04);
+  display *= 1. - edge * (vignette * .34 + mono * .04);
   float frameNumber = mod(floor(time * 24.), 1024.);
   display += (hash(floor(gl_FragCoord.xy), frameNumber) - .5) * .0014;
   gl_FragColor = vec4(display + impact * .025, 1.);

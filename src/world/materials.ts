@@ -24,12 +24,13 @@ function noise(period: number, random: () => number) {
 export function surfaceMaps(kind: SurfaceKind): Maps {
   const ready = cache.get(kind)
   if (ready) return ready
-  const size = kind === 'bark' || kind === 'stone' || kind === 'soil' ? 512 : 256
+  const landscape = kind === 'bark' || kind === 'stone' || kind === 'soil' || kind === 'turf'
+  const size = landscape ? 512 : 256
   const random = rng(20181 + kind.charCodeAt(0) * 37 + kind.length)
   const broad = noise(6, random), middle = noise(26, random), grit = noise(111, random)
   const baked = bakeSurfaceMaps('chapter-one/' + kind, {
     size,
-    strength: 1 / (kind === 'bark' ? .32 : .56),
+    strength: kind === 'bark' ? 4.7 : landscape ? 3.25 : 1 / .56,
     sample(x, y) {
       const u = x / size, v = y / size
       const large = broad(u,v), m = middle(u,v), fine = grit(u,v)
@@ -47,30 +48,32 @@ export function surfaceMaps(kind: SurfaceKind): Maps {
         light = .91 - .37*voids + .14*(splinter-.5)
         green = .94
         blue = .83 + .13*large
-        rough = .83 + .13*groove
+        rough = .64 + .23*groove + .07*(1 - splinter)
       } else if (kind === 'stone') {
         const seam = T.MathUtils.smoothstep(middle(u+.087*large,v-.06*large),.76,.93)
         const bedding = Math.sin(turn*(v*9+u*.94)+large*3.3)
-        voids = .64*seam
-        relief = .34*m + .14*bedding + .17*fine - .53*seam
+        const damp = T.MathUtils.smoothstep(large*.66 + m*.34,.47,.74)
+        voids = .54*seam
+        relief = .38*m + .17*bedding + .27*fine - .49*seam
         light = .83 + .15*large + .086*bedding - .29*seam
-        rough = .79 + .16*m + .06*seam
+        rough = mix(.77 + .11*m,.38 + .14*m,damp) + .09*seam
         blue = .9 + .11*large
       } else if (kind === 'soil') {
         const gritBed = T.MathUtils.smoothstep(middle(u*2,v*2),.65,.92)
-        relief = .14*large + .56*gritBed + .17*fine
+        relief = .18*large + .55*gritBed + .29*fine
         light = .72 + .14*m + .21*gritBed + .12*fine
         voids = .28 * (1-gritBed)*(1-m)
-        rough = .83 + .15*(1-gritBed)
+        rough = mix(.72 + .18*m,.49 + .13*fine,gritBed)
         red = 1.04
         blue = .83 + .12*gritBed
       } else if (kind === 'turf' || kind === 'canopy') {
         const shoots = middle(u+.028*Math.sin(v*turn*2),v)
         voids = .27*(1-shoots)**2
-        relief = .18*large + .49*shoots + .17*fine
+        relief = .18*large + .49*shoots + (kind === 'turf' ? .30 : .17)*fine
         light = .61 + .31*shoots + .13*fine
         red = .94
         blue = .90 + .09*large
+        if (kind === 'turf') rough = .65 + .23*shoots
       } else {
         const rib = kind === 'cloth' ? Math.sin(u*turn*92)*Math.cos(v*turn*78)
           : Math.sin(u*turn*6) * (.64+.36*Math.cos(v*turn))

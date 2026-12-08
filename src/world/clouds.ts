@@ -4,6 +4,7 @@ import { clamp } from '../core/config'
 const size = 128
 const span = 144
 const speed = 1.55
+const shadeLoss = .44
 export const meadowWind = new Vector2(0.91, 0.42).normalize()
 const data = new Uint8Array(size * size)
 
@@ -55,7 +56,7 @@ export function cloudSun(x: number, z: number) {
   const at = (x: number, y: number) => data[wrap(y, size) * size + wrap(x, size)] / 255
   const cover = mix(mix(at(i, j), at(i + 1, j), fract(u)),
     mix(at(i, j + 1), at(i + 1, j + 1), fract(u)), fract(v))
-  return 1 - .62 * smooth(clamp((cover - .39) / .30, 0, 1))
+  return 1 - shadeLoss * smooth(clamp((cover - .39) / .30, 0, 1))
 }
 
 export const cloudShader = `
@@ -67,6 +68,6 @@ float cloudCover(vec2 ground) {
 }
 float cloudLight(vec2 ground) {
   if (!cloudShadows) return 1.;
-  return 1. - .62 * smoothstep(.39,.69,cloudCover(ground));
+  return 1. - ${shadeLoss.toFixed(2)} * smoothstep(.39,.69,cloudCover(ground));
 }
 `
