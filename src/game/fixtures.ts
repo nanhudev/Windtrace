@@ -283,6 +283,58 @@ export async function mechanics(g: Run) {
     record(name + ' 缓冲后在四段斩击约半程取消',
       phases.length === 4 && phases.every((p) => p >= 0.45 && p <= 0.56), { phases })
   }
+  begin()
+  g.wind.gain(35)
+  const testTarget = place(0, 3.33)
+  tapPointer(0)
+  let confirmPhase = 0, castPhase = 0
+  tick(140, () => {
+    if (g.sword.seen.has(testTarget.id) && !confirmPhase) {
+      confirmPhase = g.sword.phase
+      g.input.windArt = 'pursuit'
+    }
+    if (g.sword.stage === 0) castPhase = g.sword.phase
+  })
+  record('实刀命中后读入剑技并在收招前突进',
+    confirmPhase > 0 && castPhase >= confirmPhase && castPhase < .7 &&
+      g.events.some(event => event.name === 'wind-cast-pursuit'),
+    { confirmPhase, castPhase },
+  )
+  begin()
+  const artVictim = place(0, 2.9)
+  g.input.windArt = 'slash'
+  let releasedAt = 0, guardedAt = 0
+  tick(120, () => {
+    if (!releasedAt && g.events.some(event => event.name === 'wind-slash')) {
+      releasedAt = g.elapsed
+      sendQ(true)
+      sendQ(false)
+    }
+    if (!guardedAt && g.events.some(event => event.name === 'wind-cast-cancel')) guardedAt = g.elapsed
+  })
+  record('大斜斩剑气留在场上，格挡可取消挥斩后摇',
+    releasedAt > 0 && guardedAt - releasedAt > .10 && guardedAt - releasedAt < .25 && artVictim.hp < 200,
+    { releasedAt, guardedAt, hp: artVictim.hp },
+  )
+  begin()
+  const executionTarget = place(0, 3.30, 52)
+  executionTarget.enter('stagger', 20)
+  executionTarget.posture = .94
+  g.hp = 64
+  tapPointer(0)
+  let executionPressed = 0
+  tick(170, () => {
+    if (!executionPressed && executionTarget.canFinish) {
+      executionPressed = g.elapsed
+      g.input.windArt = 'slash'
+    }
+  })
+  const sparks = g.events.find(event => event.name === 'execute' && event.id === executionTarget.id)
+  record('轻斩破势后可在同一段收招中接断风绝杀',
+    executionPressed > 0 && !!sparks && sparks.t - executionPressed < .20 &&
+      executionTarget.hp === 0 && g.hp >= 88 && g.defense.wind >= 52,
+    { pressed: executionPressed, execution: sparks?.t, hp: g.hp, wind: g.defense.wind },
+  )
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
     ['roamer', 2.15, 1],

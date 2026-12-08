@@ -3,7 +3,7 @@ import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
 
-type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; windCharge?: number }
+type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; windCharge?: number; hitLens?: number; hitShake?: number }
 
 export class ChaseCamera {
   camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
@@ -27,6 +27,7 @@ export class ChaseCamera {
   private lockBlend = 0
   private windFocus = 0
   private ready = false
+  private lensFov: number = TUNE.camera.fov
 
   get eyeView() {
     return this.viewProgress >= 0.72
@@ -99,6 +100,7 @@ export class ChaseCamera {
     }
 
     this.impact *= Math.exp(-20 * dt)
+    const kick = Math.max(this.impact, scene?.hitShake ?? 0)
     this.bank = damp(this.bank, clamp(-inputTurn * .17, -.02094, .02094) *
       clamp(speed / 7, 0, 1) * chase * (1 - close * .7), 9.2, dt)
     const aim = target ? deltaAngle(input.yaw, Math.atan2(position.x - target.x, position.z - target.z)) : 0
@@ -107,7 +109,7 @@ export class ChaseCamera {
     const vertical = clamp(this.lag.y, -0.31, 0.31)
     this.lag.y = 0
     this.lag.clampLength(0, 0.24).multiplyScalar(chase)
-    this.lag.y = vertical * (1 - eye * 0.8) + this.impact * (0.062 - 0.04 * eye)
+    this.lag.y = vertical * (1 - eye * 0.8) + kick * (0.062 - 0.04 * eye)
 
     const yawSin = Math.sin(this.yaw),
       yawCos = Math.cos(this.yaw),
@@ -147,7 +149,7 @@ export class ChaseCamera {
       .add(this.lag)
     this.boom.x += yawSin * this.eyeRetreat * eye
     this.boom.z += yawCos * this.eyeRetreat * eye
-    if (hitDirection) this.boom.addScaledVector(hitDirection, this.impact * (.08 + cinema * .07) * (1 - .66 * eye))
+    if (hitDirection) this.boom.addScaledVector(hitDirection, kick * (.11 + cinema * .07) * (1 - .66 * eye))
 
     this.boom.y -= cinema * chase * .067
 
@@ -158,7 +160,8 @@ export class ChaseCamera {
       65,
       90,
     )
-    this.camera.fov = starting ? targetFov : damp(this.camera.fov, targetFov, 8, dt)
+    this.lensFov = starting ? targetFov : damp(this.lensFov, targetFov, 8, dt)
+    this.camera.fov = clamp(this.lensFov + (scene?.hitLens ?? 0) * (1 - .58 * eye), 61, 100)
     this.camera.near = .09 + .07 * eye
     this.camera.updateProjectionMatrix()
     this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025, this.yaw + this.framing, this.bank, 'YXZ')

@@ -1,4 +1,5 @@
 import { clamp } from '../core/config'
+import type { ImpactKind } from './impact'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
 export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'uiVolume'
 type Channel = 'effects' | 'opening' | 'menu' | 'master'
@@ -256,10 +257,22 @@ export class Sound {
       ),
     )
   }
-  hit(heavy = false) {
-    this.air(2500, 370, 0.12, 0.54)
-    this.tone(117, 37, heavy ? 0.21 : 0.13, 0.54)
-    this.tone(910, 465, 0.08, 0.13, 'triangle')
+  hit(heavy = false, pan = 0) {
+    this.air(heavy ? 2350 : 3650, heavy ? 320 : 720, heavy ? .13 : .071, heavy ? .43 : .32, .96, pan)
+    this.tone(heavy ? 103 : 151, heavy ? 34 : 62, heavy ? .21 : .09, heavy ? .56 : .25, 'triangle', 0, pan)
+    this.tone(940, 455, .065, heavy ? .12 : .15, 'triangle', 0, pan)
+  }
+  contact(kind: ImpactKind, pan: number) {
+    if (kind === 'parry') return this.parry(pan)
+    if (kind === 'break') return this.postureBreak(pan)
+    if (kind === 'execute') {
+      this.windSlashExecute()
+      this.tone(71, 32, .24, .32, 'sine', .018, pan)
+      return
+    }
+    this.hit(kind === 'heavy' || kind === 'iai', pan)
+    if (kind === 'iai') this.tone(1874, 1206, .14, .16, 'sine', .008, pan)
+    if (kind === 'kill') this.tone(522, 791, .14, .11, 'sine', .037, pan)
   }
   enemyLoad(k: string, pan: number, red: boolean) {
     const f = k === 'guardian' ? 73 : k === 'beast' ? 104 : k === 'duelist' ? 148 : 129
@@ -295,10 +308,11 @@ export class Sound {
     this.air(510, 113, 0.27, 0.19, 0.76, pan)
     this.tone(138, 56, 0.25, 0.26, 'triangle', 0, pan)
   }
-  postureBreak() {
-    this.air(5440, 1440, 0.12, 0.17, 1.3)
-    this.tone(388, 375, 0.39, 0.22, 'sine')
-    this.tone(1106, 1068, 0.19, 0.13, 'triangle', 0.009)
+  postureBreak(pan = 0) {
+    this.air(5930, 960, .14, .26, 1.3, pan)
+    this.tone(89, 35, .23, .36, 'triangle', 0, pan)
+    this.tone(388, 375, .33, .16, 'sine', .012, pan)
+    this.tone(1106, 1068, .17, .12, 'triangle', .018, pan)
   }
   breathe() {
     this.air(355, 876, 0.57, 0.14, 0.65)
@@ -309,9 +323,10 @@ export class Sound {
     this.tone(335, 218, .26, .19, 'sine', .01, pan)
     this.tone(710, 680, .32, .12, 'triangle', .049, pan)
   }
-  parry() {
-    this.air(7400, 1800, 0.095, 0.81, 0.6)
-    this.tone(141, 39, 0.24, 0.73)
+  parry(pan = 0) {
+    this.air(7900, 2100, .074, .72, .68, pan)
+    this.tone(137, 42, .19, .46, 'triangle', 0, pan)
+    this.tone(3420, 2160, .086, .21, 'triangle', 0, pan)
     ;[830, 1364, 2153, 3179, 4829].forEach((f, i) =>
       this.tone(
         f,
@@ -319,10 +334,11 @@ export class Sound {
         0.52 - i * 0.069,
         0.32 / (1 + i * 0.59),
         'sine',
-        i * 0.002,
+        i * .002,
+        pan,
       ),
     )
-    this.tone(1650, 2420, 0.27, 0.11, 'sine', 0.065)
+    this.tone(1650, 2420, .23, .12, 'sine', .056, pan)
   }
   guard() {
     this.air(1500, 460, 0.088, 0.35, 1.15)

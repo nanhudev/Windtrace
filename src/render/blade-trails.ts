@@ -40,19 +40,21 @@ void main() {
   float crescent = 1.0-step(0.45,abs(style-4.0));
   float gold = 1.0-step(0.45,abs(style-3.0));
   float rising = 1.0-step(0.45,abs(style-1.0));
+  float iai = 1.0-step(.45,abs(style-5.0));
   float fade = (1.0-age*age) * smoothstep(0.0,0.44,flow);
   float end = .985-.072*age*age;
-  float rim = line(r,end-.016,.009+.003*heavy+.006*gold+.009*crescent+.008*ember);
+  float rim = line(r,end-.016,.010+.005*heavy+.006*gold+.009*crescent+.008*ember+.006*iai);
   float wake = smoothstep(end-.16-.042*heavy-.124*crescent-.098*ember,end-.03,r)
     * (1.0-smoothstep(end-.031,end,r));
-  float strand = line(r,end-.083-.025*sin(flow*2.5),.0065)*crescent;
+  float strand = line(r,end-.083-.025*sin(flow*2.5),.0065)*max(crescent,iai*.79);
   vec3 tint = mix(vec3(.22,1.16,1.23),vec3(.41,.87,1.53),rising);
-  tint = mix(tint,vec3(2.0,1.02,.27),gold);
+  tint = mix(tint,vec3(2.0,1.02,.27),max(gold,max(heavy*.55,iai*.72)));
   tint = mix(tint,vec3(1.44,.63,3.25),crescent);
   vec3 shine = mix(vec3(1.58,2.45,2.5),vec3(3.0,1.94,.82),gold);
   tint = mix(tint,vec3(.13,2.62,1.74),jade);
   tint = mix(tint,vec3(4.14,.63,.14),ember);
   shine = mix(mix(shine,vec3(3.7,2.5,4.54),crescent),vec3(1.42,4.0,2.95),jade);
+  shine = mix(shine,vec3(3.22,2.52,1.32),max(heavy,iai));
   shine = mix(shine,vec3(4.65,2.35,.45),ember);
   vec3 color = mix(tint,shine,rim);
   float alpha = max(wake*(.23+.17*crescent+.25*ember+.17*jade)*(1.0-age),rim*(.74+.18*gold));
