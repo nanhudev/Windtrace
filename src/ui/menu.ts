@@ -1,8 +1,6 @@
 import type { JourneyResult, summarizeJourney } from '../flow/persistence'
 import { totalFoes } from '../game/field'
 import type { Session } from '../flow/session'
-import { maxTechniqueRank, styles, techniqueLink, techniques } from '../game/techniques'
-import { windArts } from '../game/wind-arts'
 import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, type Settings, type SwitchSetting } from '../flow/settings'
 
 
@@ -12,7 +10,7 @@ const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
   [['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'], ['Q / 右键', '防反']],
-  [['E / F / C / X', '风息剑技'], ['Tab', '领悟'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停']],
+  [['长按左键', '蓄力斩'], ['Tab / 中键', '锁定'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停']],
 ].map(group => `<div class="keys-group">${group.map(([key, label]) =>
   `<span><kbd>${key}</kbd>${label}</span>`).join('')}</div>`).join('')
 export const settingsTabs = {
@@ -22,7 +20,7 @@ export const settingsTabs = {
   story: { label: '游戏与存档', keys: ['autoOpening', 'autoSheath', 'sheathSeconds', 'enemyBars'] },
 } as const satisfies Record<string, { label: string; keys: readonly (keyof Settings)[] }>
 export type SettingsTab = keyof typeof settingsTabs
-export type MenuOverlay = 'clear-save' | 'techniques' | undefined
+export type MenuOverlay = 'clear-save' | undefined
 
 const action = (id: string, label: string) =>
   `<button class="action" data-action="${id}">${label} ${arrow}</button>`
@@ -51,14 +49,12 @@ function quickReference(guard: Settings['guardBinding']) {
   const parry = guard === 'mouse' ? '右键' : guard === 'keyboard' ? 'Q' : 'Q / 右键'
   const moves = [
     ['三段斩', '左键 ×3', '收招前接续左键。'],
-    ['空中居合', '空格 ＋ 左键', '归鞘时跳起，再左键拔刀。'],
+    ['居合', '收刀时左键', '拔刀横斩，接轻击三连。'],
+    ['蓄力斩', '长按左键', '起手后继续按住，接重斩压制敌人架势。'],
     ['防反反击', parry + ' → 左键', '敌刃转白时轻点，精准防反后追击。'],
-    ['弹反大斜斩', 'E', '精准防反后趁褪色出刀。'],
     ['风步', 'Shift', '配合方向键突进，无方向时后撤。猩红危技也可跳过。'],
-    ['锁定', 'Tab / 中键', '有待选秘技时 Tab 优先打开领悟。锁定后可滚轮或轻甩鼠标切换目标。'],
-    ['风息调息', 'H / 4', '原地吐纳 0.6 秒，恢复 40 点生命。'],
-    ['破防绝杀', '左键 / E', '架势打满时追击胸前金红菱形。'],
-    ['领悟秘技', 'E → 1 / 2 / 3', '有待领悟次数时择一，被动秘技随招式触发。'],
+    ['锁定', 'Tab / 中键', '锁定后用滚轮或轻甩鼠标切换目标。'],
+    ['破防绝杀', '左键', '敌人架势崩溃后追击，命中恢复生命。'],
   ]
   return `<details class="quick-reference"><summary>招式与键位速查</summary><dl>
     ${moves.map(([name, key, hint]) => `<div><dt>${name} <kbd>${key}</kbd></dt><dd>${hint}</dd></div>`).join('')}
@@ -112,7 +108,7 @@ function preferences(session: Session, tab: SettingsTab) {
 
 export function titleMarkup(saved: ReturnType<typeof summarizeJourney>, result: JourneyResult | null) {
   const detail = saved
-    ? `Lv.${saved.level} · 已清剿 ${saved.kills}/${saved.total} · ${saved.region}`
+    ? `已清剿 ${saved.kills}/${saved.total} · ${saved.region}`
     : result ? `上次旅途 · ${result.outcome === 'won' ? '通关' : '止步'} · ${result.kills} / ${totalFoes}` : ''
   return `
     <div class="title-shade"></div>
@@ -138,62 +134,12 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   const g = session.game
   const state = g.flow.state
   if (state.mode === 'opening' || state.mode === 'play') return ''
-  if (state.mode === 'insight') {
-    const cards = g.insightChoices.map((id, index) => {
-      const card = techniques[id]
-      const school = styles[card.style]
-      const rank = g.growth.rank(id) + 1
-      const link = techniqueLink(id, g.growth.learned)
-      return `
-        <button class="insight-card" data-action="learn" data-technique="${id}" data-style="${card.style}">
-          <span class="insight-card-school">
-            <span class="insight-card-mark" aria-hidden="true">${school.mark}</span>
-            <span class="insight-card-style">${school.name} · ${rank}/${maxTechniqueRank(id)} 层</span>
-          </span>
-          <strong>${card.name}</strong>
-          <span class="insight-card-detail">${card.description}</span>
-          ${link ? `<span class="insight-card-link">${link}</span>` : ''}
-          <kbd>${index + 1}</kbd>
-        </button>`
-    }).join('')
-    return box(`
-      <h2 id="panel-heading">风息领悟</h2>
-      <p class="caption">从三式中择一 · 待领悟 ${g.growth.pending} 次</p>
-      <div class="insight-cards">${cards}</div>
-      <div class="insight-actions">${ghost('defer-insight', '稍后领悟')}</div>
-    `, 'insight-box')
-  }
   if (overlay === 'clear-save' && state.panel === 'settings') return box(`
     <h2 id="panel-heading">清空存档</h2>
     <p class="caption">将删除当前浏览器里的旅途进度与上次结算记录。清空后无法恢复。</p>
     <p class="settings-status" role="status"></p>
     <div class="menu-actions">${backAction('dismiss-overlay', '返回设置')}${ghost('confirm-clear', '确认清空')}</div>
   `, 'confirmation')
-  if (overlay === 'techniques' && state.mode === 'pause') {
-    const arts = g.windHud.skills.map((skill) => `
-      <li class="learned-technique" data-locked="${!skill.unlocked}">
-        <kbd>${skill.keyLabel}</kbd>
-        <div><strong>${skill.name}</strong><small>${skill.costPips} 格 · ${skill.cooldownMax.toFixed(1)} 秒冷却${skill.unlocked ? '' : ' · Lv.' + skill.unlockLevel + ' 解锁'}</small>
-          <p>${windArts[skill.id].detail}</p></div>
-      </li>`).join('')
-    const cards = [...g.growth.learned].map((id) => {
-      const card = techniques[id]
-      return `
-        <li class="learned-technique" data-style="${card.style}">
-          <span class="technique-mark" aria-hidden="true">${card.mark}</span>
-          <div><strong>${card.name}</strong><small>${styles[card.style].name} · ${g.growth.rank(id)} 层</small><p>${card.description}</p></div>
-        </li>`
-    }).join('')
-    return box(`
-      <h2 id="panel-heading">风息剑技</h2>
-      <div class="arsenal-scroll" role="region" aria-label="剑技与已习秘技" tabindex="0">
-        <p class="caption">轻击 +8 · 末段 +14 · 完美风步 +28 · 精准防反 +35 · 击杀 +20。脱战恢复至 34。</p>
-        <ul class="learned-deck">${arts}</ul>
-        ${cards ? `<ul class="learned-deck">${cards}</ul>` : ''}
-      </div>
-      <div class="menu-actions">${backAction('dismiss-overlay', '返回暂停')}</div>
-    `, 'arsenal-panel')
-  }
   if (state.panel === 'settings') return preferences(session, tab)
   if (state.panel === 'replace') return box(`
     <h2 id="panel-heading">新启旅途</h2>
@@ -215,7 +161,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     return box(`
       <h2 id="panel-heading">风声暂歇</h2>
       <div class="stack">${action('resume', '继续挑战')}${ghost('settings', '设置')}
-      ${ghost('techniques', '风息剑技')}${ghost('title', '回到标题')}</div>
+      ${ghost('title', '回到标题')}</div>
       ${saveStatus}`)
   }
   const won = state.mode === 'won'
@@ -233,7 +179,6 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     <div class="result-heading"><h2 id="panel-heading">${heading}</h2><span class="result-seal" aria-label="评级 ${rating}">${rating}</span></div>
     <p class="caption">${caption}</p>
     <dl class="result">
-      ${g.practice ? '' : stat('等级', 'Lv.' + g.growth.level)}
       ${stat('清剿', g.kills + ' / ' + g.fieldCount)}
       ${stat('精准防反', g.parries)}
       ${stat('耗时', Math.floor(g.elapsed / 60) + '′ ' + String(Math.floor(g.elapsed % 60)).padStart(2, '0') + '″')}

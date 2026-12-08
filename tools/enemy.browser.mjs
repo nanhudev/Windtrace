@@ -63,32 +63,27 @@ try {
     }
 
     start()
-    const boss = g.spawn('duelist', 0, -1.5)
-    boss.face = 0
-    boss.rig.carry.advance(1)
-    boss.hp = 109
-    boss.take(5, 0, -1, 3)
-    step(97)
-    boss.wind(attacks.duelist[3])
+    const archer = g.spawn('wisp', 0, -1.5)
+    archer.face = 0
+    archer.wind(attacks.wisp[0])
     let defend = Infinity, cueTime = 0
-    const before = boss.hp
-    for (let i = 0; i < 390 && boss.hp === before; i++) {
+    const before = archer.hp
+    for (let i = 0; i < 390 && archer.hp === before; i++) {
       if (g.elapsed >= defend) {
         guard()
         defend = Infinity
       }
       const events = g.events.length
       step(1)
-      if (g.events.slice(events).some((event) => event.name === 'crescent-cue')) {
+      if (g.events.slice(events).some((event) => event.name === 'arrow-cue')) {
         cueTime = g.worldTime
         defend = g.elapsed + .134
       }
     }
-    const crescent = {
-      phase: boss.second,
-      fired: g.events.some((event) => event.name === 'crescent'),
+    const arrow = {
+      fired: g.events.some((event) => event.name === 'arrow'),
       reflected: g.events.some((event) => event.name === 'reflect'),
-      damage: before - boss.hp,
+      damage: before - archer.hp,
       hp: g.hp,
       cueTime,
     }
@@ -143,7 +138,6 @@ try {
     step(8)
     render()
     const eye = g.input.firstPerson
-    const edge = g.effects.signals.edgeVisible
     start()
     g.physics.reset(0,9.7)
     const actor = g.spawn('roamer',0,2.8)
@@ -181,13 +175,13 @@ try {
     const pose = {parryLift,kneel,asymmetry:Math.abs(forwardKnee-backKnee),raisedBoot,
       atlas:[...normalMaps,...ormMaps].map(texture=>[texture.image.width,texture.image.height]),mapCount:normalMaps.size+ormMaps.size}
     const gl = film.renderer.getContext().getError()
-    return { defenses, crescent, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, edge, gl, pose, step: TUNE.step }
+    return { defenses, arrow, arcades, simultaneous, crowdRadius, outerSlots, closest, spacing, eye, gl, pose, step: TUNE.step }
   })
   console.log(JSON.stringify(combat))
   assert.ok(combat.defenses.every((row) => row.parries === 1 && row.hp === 100), JSON.stringify(combat.defenses))
   assert.deepEqual(combat.defenses.map(row => row.posture), [1, .72, .4, .28])
   assert.ok(combat.defenses.flatMap((row) => row.windows).every((ms) => ms >= 220 && ms <= 250), JSON.stringify(combat.defenses))
-  assert.ok(combat.crescent.phase && combat.crescent.fired && combat.crescent.reflected && combat.crescent.damage === 38 && combat.crescent.hp === 100, JSON.stringify(combat.crescent))
+  assert.ok(combat.arrow.fired && combat.arrow.reflected && combat.arrow.damage === 27 && combat.arrow.hp === 100, JSON.stringify(combat.arrow))
   assert.ok(combat.spacing.length >= 2 && Math.min(...combat.spacing) >= .48 - 1e-6)
   assert.ok(combat.simultaneous === 1 && combat.closest >= .68)
   // The slot is stable while a hit can move the player before a circling enemy catches up.
@@ -197,7 +191,6 @@ try {
   assert.equal(combat.arcades.archOutside, 0)
   assert.ok(combat.arcades.archAttackers <= 2 && combat.arcades.archGap >= .68)
   assert.equal(combat.eye, true)
-  assert.equal(combat.edge, true)
   assert.equal(combat.gl, 0)
   assert.ok(combat.pose.parryLift > .22 && combat.pose.kneel > .24 && combat.pose.asymmetry > .18,JSON.stringify(combat.pose))
   assert.ok(combat.pose.raisedBoot > .15,JSON.stringify(combat.pose))

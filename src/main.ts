@@ -62,7 +62,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
-  if (fauna) game.onFaunaPulse = (kind, at, facing) => fauna.pulse(kind, at, facing)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -160,12 +159,13 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   if (inspectTraveler && world) return
   let running = false, closing = false
   let frameTime = 0
-  const cameraOptions = { windCharge: 0, drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
+  const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
   const frame = (stamp: number) => {
     if (frames > 0 && !qa && game.mode === 'title' && stamp - prev < 15) return
     const started = performance.now()
     film.profile = game.debug
+    effects.signals.setReduced(session.settings.reducedFlash)
     const raw = (stamp - prev) / 1000
     prev = stamp
     const dt = clamp(raw, 0, TUNE.maxFrame)
@@ -277,7 +277,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       cameraOptions.target = game.lock.target?.rig.root.position ?? game.cameraTarget
       cameraOptions.locked = !!game.lock.target
       cameraOptions.targetHeight = game.lock.target ? game.lock.target.spec.h * 0.66 : 1.3
-      cameraOptions.windCharge = game.windCharge
       const motionStrength = game.mode === 'play' && !session.settings.reducedFlash ? shake : 0
       cameraOptions.hitLens = game.contactFeedback.fov * motionStrength
       cameraOptions.hitShake = game.contactFeedback.shake * motionStrength
@@ -350,10 +349,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       game.hero.batch?.sync()
       for (const enemy of game.enemies) enemy.rig.batch?.sync()
     }
-    effects.present()
-    if (game.mode === 'play')
-      effects.signals.present(game.enemies, active, game.lock.target, position, physics.facing, session.settings.reducedFlash)
-    else effects.signals.hideTactical()
+
     film.cpuSimulation = performance.now() - started
     const backdrop = game.flow.state
     film.blur = freeze() ? backdrop.mode !== 'opening' && backdrop.panel === 'settings' ? .27 : 1 : 0
@@ -369,8 +365,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
           game.film * (session.settings.reducedFlash ? .55 : 1),
         game.mode === 'play' && !session.settings.reducedFlash ? Math.max(game.pulse, game.contactFeedback.flash) : 0,
         game.mode === 'play' && !session.settings.reducedFlash ? game.dodgeSlow / 0.4 : 0,
-        game.windChargeCenter,
-        game.mode === 'play' && !session.settings.reducedFlash ? game.windCharge : 0,
         game.contactFeedback.point,
         game.mode === 'play' && !session.settings.reducedFlash ? game.contactFeedback.rim : 0,
       )
@@ -412,9 +406,6 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   })
   status?.('正在预热场景光影…')
   game.hero.batch.sync()
-  film.warmEffects(scene, titleCam, effects.wind.group)
-  film.warmEffects(scene, titleCam, effects.techniques.group)
-  effects.warmTextures(film.renderer)
   await film.warm(scene, titleCam)
   prev = performance.now()
   frame(prev)

@@ -35,9 +35,7 @@ test('story, opening, paused settings, replay and results have legal return rout
   assert.deepEqual(flow.state, { mode: 'pause', panel: 'settings' })
   assert.ok(flow.panel('home'))
   assert.ok(flow.go('play'))
-  assert.ok(flow.go('insight'))
   assert.equal(flow.panel('settings'), false)
-  assert.ok(flow.go('play'))
   assert.ok(flow.go('lost'))
   assert.ok(flow.go('title'))
   assert.ok(flow.panel('replace'))
@@ -93,7 +91,7 @@ test('legacy settings keep their values and malformed preferences use sane defau
 
 const checkpoint: JourneySave = {
   seed: 15, position: [2.4, -16], yaw: 0.75, facing: 1.5, pitch: 0.29, firstPerson: false,
-  hp: 82, elapsed: 37, level: 2, xp: 10, totalXp: 55, pendingUpgrades: 1, owned: ['wind-slash'],
+  hp: 82, elapsed: 37,
   parries: 1, counters: 1, tutorialReleased: true, defeated: [1],
   foes: Array.from({ length: totalFoes }, (_, i) => i === 0 ? 0 : 12), completed: false,
 }
@@ -165,8 +163,6 @@ test('journey, results and seen marker survive reloads without overwriting a new
   assert.equal(decodeJourney({ ...checkpoint, hp: NaN }), null)
   assert.equal(decodeJourney({ ...checkpoint, foes: [] }), null)
   assert.equal(decodeJourney({ ...checkpoint, defeated: [13] }), null)
-  assert.equal(decodeJourney({ ...checkpoint, owned: ['bogus'] }), null)
-  assert.equal(decodeJourney({ ...checkpoint, xp: 80, totalXp: 140 }), null)
   const foes = [...checkpoint.foes]
   foes[bossId - 1] = 0
   const victory = { ...checkpoint, foes, defeated: [1, bossId], completed: true }
@@ -180,15 +176,14 @@ test('journey, results and seen marker survive reloads without overwriting a new
   assert.equal(new JourneyStore(storage).seenOpening, true)
 })
 
-test('old saves migrate with fixed IDs and the parry skill, and bad envelopes are ignored', () => {
+test('old saves migrate with fixed IDs, discarding skill data', () => {
   const storage = memoryStorage()
-  const legacy = { ...checkpoint, earned: checkpoint.totalXp, level: 2 }
+  const legacy = { ...checkpoint, earned: 55, level: 2, owned: ['wind-slash'], pendingUpgrades: 1 }
   storage.setItem('windtrace.journey.v1', JSON.stringify({ version: 1, checkpoint: legacy }))
   storage.setItem('windtrace.opening.seen.v1', '1')
   const store = new JourneyStore(storage)
-  assert.equal(store.checkpoint?.pendingUpgrades, 1)
+  assert.deepEqual(store.checkpoint, checkpoint)
   assert.deepEqual(store.checkpoint?.defeated, [1])
-  assert.deepEqual(store.checkpoint?.owned, ['wind-slash'])
   assert.equal(store.seenOpening, true)
   assert.ok(store.save(checkpoint))
   assert.equal(JSON.parse(storage.getItem(saveKey)!).version, 1)
@@ -216,7 +211,7 @@ test('the 15-enemy format keeps its scout defeats and victory when reopening the
   assert.deepEqual(store.result, { outcome: 'won', elapsed: 85, kills: totalFoes, parries: 9 })
 })
 
-test('a checkpoint keeps unique learned techniques and the independent best trial streak', () => {
+test('retired progression is discarded and the best trial streak survives', () => {
   const values = new Map<string, string>()
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -226,7 +221,7 @@ test('a checkpoint keeps unique learned techniques and the independent best tria
     ...checkpoint, level: 3, xp: 0, totalXp: 120,
     techniques: ['stride', 'unknown', 'stride', 'whitewake'],
   })!
-  assert.deepEqual(saved.techniques, ['stride', 'whitewake'])
+  assert.deepEqual(saved, checkpoint)
   const store = new JourneyStore(storage)
   assert.ok(store.save(saved))
   store.rememberTrialBest(5)

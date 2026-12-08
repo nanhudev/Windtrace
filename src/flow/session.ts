@@ -1,5 +1,4 @@
 import type { Run } from '../game/run'
-import type { Technique } from '../game/techniques'
 import { JourneyStore, summarizeJourney } from './persistence'
 
 import { SettingsManager } from './settings'
@@ -21,7 +20,7 @@ export class Session {
       if (previous.mode !== 'opening' && previous.panel === 'settings' &&
           state.mode !== 'opening' && state.panel !== 'settings') this.settingsManager.cancel()
       if (!this.ownsJourney || state.mode === previous.mode) return
-      if (state.mode === 'play' || state.mode === 'pause' || state.mode === 'insight') this.save()
+      if (state.mode === 'play' || state.mode === 'pause') this.save()
 
       if (state.mode === 'won' || state.mode === 'lost') {
         const saved = state.mode === 'won' ? game.checkpoint() : this.saves.checkpoint
@@ -141,7 +140,6 @@ export class Session {
     this.game.title()
   }
 
-  chooseTechnique(id: Technique) { return this.game.chooseTechnique(id) }
 
   update(dt: number) {
     if (this.game.practice) this.saves.rememberTrialBest(this.game.trialBest)
@@ -151,7 +149,7 @@ export class Session {
   }
 
   private save() {
-    if (!this.ownsJourney || !['play', 'pause', 'insight'].includes(this.game.mode)) return
+    if (!this.ownsJourney || !['play', 'pause'].includes(this.game.mode)) return
     const checkpoint = this.game.checkpoint()
     if (!checkpoint) return
     this.saveClock = 0

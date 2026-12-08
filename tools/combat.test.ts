@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Vector3 as V } from 'three'
-import { Sword, swordContact, windSlashHit } from '../src/game/combat'
-import { IAI_STAGE, TUNE } from '../src/core/config'
+import { Sword, swordContact } from '../src/game/combat'
+import { CHARGED_STAGE, IAI_STAGE, TUNE } from '../src/core/config'
 import { ContactFeedback, impactProfiles } from '../src/game/impact'
 const tick = (s: Sword, n: number) => {
   for (let i = 0; i < n; i++) s.tick(TUNE.step, TUNE.step, false, false)
@@ -107,17 +107,32 @@ test('a held guard outlasts its precise window and lowers on release', () => {
   s.tick(TUNE.step, TUNE.step, false, false)
   assert.equal(s.guarding, false)
 })
-test('execution uses strict pre-hit thresholds and ignores boss health', () => {
-  const maxHp = 100
-  for (const [rank, threshold] of [['normal', 20], ['elite', 10]] as const) {
-    const below = windSlashHit(threshold - 0.1, maxHp, rank)
-    assert.ok(below.execute && below.damage >= threshold - 0.1)
-    const at = windSlashHit(threshold, maxHp, rank)
-    assert.ok(!at.execute && at.damage === TUNE.combat.windSlash.damageByRank[rank])
-    assert.equal(windSlashHit(0, maxHp, rank).execute, false)
+test('holding primary attacks immediately and follows with only one charged swing', () => {
+  const s = new Sword()
+  s.tick(TUNE.step, TUNE.step, true, false, { primaryHeld: true })
+  assert.equal(s.stage, 0)
+  tick(s, 6)
+  assert.equal(s.stage, 0)
+  const stages: number[] = []
+  for (let i = 0; i < 150; i++) {
+    s.tick(TUNE.step, TUNE.step, false, false, { primaryHeld: true })
+    if (s.started) stages.push(s.stage)
   }
-  assert.deepEqual(windSlashHit(1, maxHp, 'boss'), { execute: false, damage: 34 })
+  assert.deepEqual(stages, [CHARGED_STAGE])
+  assert.equal(s.stage, -1)
 })
+
+test('confirmed cut can flow into the posture finisher but an active miss stays committed', () => {
+  const s = new Sword()
+  s.cut(0)
+  s.time = s.spec.duration * .46
+  s.tick(TUNE.step, TUNE.step, true, false, { finisher: true })
+  assert.equal(s.stage, 0)
+  s.seen.add(1)
+  s.tick(TUNE.step, TUNE.step, false, false, { finisher: true })
+  assert.equal(s.stage, 3)
+})
+
 test('same attack retains per-target hit history, chaining clears it', () => {
   const s = new Sword()
   s.tick(0.008, 0.008, true, false)
@@ -134,10 +149,10 @@ test('a confirmed cut opens cancels before a whiff and preserves the complete mi
   s.cut(IAI_STAGE)
   s.time = s.spec.duration * .47
   assert.equal(s.canDefend, false)
-  assert.equal(s.canArt, false)
+  assert.equal(s.canFinish, false)
   s.seen.add(1)
   assert.equal(s.canStep, true)
-  assert.equal(s.canArt, true)
+  assert.equal(s.canFinish, true)
   s.cut(0)
   s.time = s.spec.duration * .53
   s.tick(TUNE.step, s.spec.duration * .015, true, false)

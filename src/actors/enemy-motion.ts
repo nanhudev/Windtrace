@@ -149,7 +149,7 @@ export class EnemyMotion {
     if (attacking) {
       const u = wind ? charge : 1 - travel
       switch (beat.style) {
-        case 'wind-arrow':
+        case 'arrow':
           waist -= .085 * u
           chestYaw += .46 * u
           chest -= .16 * u
@@ -219,7 +219,7 @@ export class EnemyMotion {
           chestYaw += wind ? -0.62 * charge : -0.62 + 1.19 * travel
           angle = wind ? -1.83 * charge : -1.83 + 3.71 * travel
           elev = beat.style === 'drag' ? -0.72 + 0.39 * travel :
-            beat.style === 'crescent' ? 0.51 - 0.94 * travel : 0.23 - 0.42 * travel
+            0.23 - 0.42 * travel
           handZ = 0.39
           break
       }
