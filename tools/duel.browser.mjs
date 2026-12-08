@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
+import { pathToFileURL } from 'node:url'
+import { launch, url } from './browser.mjs'
 
 export async function verifyDuel(page, url) {
   await page.goto(url + '/?qa=traveler')
@@ -221,6 +223,7 @@ export async function verifyDuel(page, url) {
     const arrow = { cue: arrowCue, reflected, hp: g.hp, damage: 42 - scout.hp }
 
     start()
+    g.start(571)
     const boss = g.enemies.find(e => e.kind === 'duelist')
     const outsider = g.enemies.find(e => e.ranged)
     const [x, z] = camps[boss.camp].center
@@ -250,4 +253,23 @@ export async function verifyDuel(page, url) {
   assert.deepEqual(check.opening, { window: 1.8, posture: 1, broken: 0 })
   assert.ok(check.finisher.hp >= 89 && check.finisher.foeHP < 20)
   await writeFile('QA/attack-warning-danger.png', Buffer.from(dangerFrame.split(',')[1], 'base64'))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { browser, page } = await launch()
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error' || /INVALID_(VALUE|OPERATION|ENUM)|shader error/i.test(message.text()))
+      errors.push(message.text())
+  })
+  await page.addInitScript(() => localStorage.setItem('windtrace.preferences.v1', JSON.stringify({
+    quality: 0, resolutionScale: .70, lookMode: 'drag', contactAO: false, cloudShadows: false,
+  })))
+  try {
+    await verifyDuel(page, url)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
 }
