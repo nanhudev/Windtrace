@@ -36,6 +36,17 @@ async function checkViewport(size, port) {
   }
   const action = id => page.locator('[data-action="' + id + '"]')
   const activate = id => action(id).evaluate(button => button.click())
+  const oldText = /风息剑技|风息武技|无想一闪|大斜斩|秘技|领悟|经验值|Lv\s*\.|\bXP\b/
+  async function assertClean() {
+    assert.doesNotMatch(await page.locator('body').innerText(), oldText)
+    assert.equal(await page.locator('.weapon-hud, .wind-meter, .growth, .insight-hint, .insight-box, .arsenal-panel').count(), 0)
+  }
+  async function fits(node) {
+    const bounds = await node.boundingBox()
+    assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 &&
+      bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height)
+    return bounds
+  }
   const hud = page.locator('#hud')
   const loader = page.locator('#loading')
   const opening = page.locator('.cinematic')
@@ -56,6 +67,8 @@ async function checkViewport(size, port) {
     assert.equal(new Set(keys.map(key => key.y)).size, width === 640 ? 2 : 1)
     const esc = keys.find(key => key.key === 'Esc')
     assert.ok(keys.filter(key => key.y === esc.y).length >= 4)
+    assert.deepEqual(keys.map(({key}) => key), ['WASD', '鼠标 / V', '左键', 'Q / 右键', 'Shift', '空格', 'H / 4', 'R', 'Esc'])
+    await assertClean()
     await screenshot('preheat')
     await action('settings').click()
     assert.equal(await loader.isVisible(), true)
@@ -108,11 +121,72 @@ async function checkViewport(size, port) {
     console.log(width + 'px: journey started')
     await hud.waitFor({ state: 'visible' })
     await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#hud')).opacity) > .99)
-    assert.equal(await page.locator('.weapon-hud, .growth, .duel-breath').count(), 0)
+    const breath = page.locator('.duel-breath')
+    const life = page.getByRole('meter', { name: '生命', exact: true })
+    const posture = page.getByRole('meter', { name: '主角架势', exact: true })
+    assert.equal(await life.getAttribute('aria-valuenow'), '100')
+    assert.equal(await posture.getAttribute('aria-valuenow'), '0')
+    assert.match(await breath.innerText(), /^调息 3 \/ 3$/)
     assert.match(await page.locator('[data-waypoint]').textContent(), /^\d+ m$/)
+    assert.equal(await page.locator('.battle-hint').isVisible(), false)
+    await fits(page.locator('.vital'))
+    await assertClean()
+    await screenshot('journey')
+    console.log(width + 'px: exploration HUD checked')
+
+    await page.evaluate(() => {
+      const audit = window.feedbackAudit
+      audit.manual = true
+      for (let i = 0; i < 20 && !audit.game.physics.grounded; i++) audit.tick(1 / 120)
+      audit.game.hp = 56
+    })
+    const breathing = await page.evaluate(() => {
+      for (const type of ['keydown', 'keyup'])
+        document.dispatchEvent(new KeyboardEvent(type, { code: 'KeyH', bubbles: true }))
+      const { game, tick } = window.feedbackAudit
+      tick(1 / 120)
+      return { active: game.defense.breathing > 0, grounded: game.physics.grounded, mode: game.mode }
+    })
+    assert.deepEqual(breathing, { active: true, grounded: true, mode: 'play' })
+    await page.waitForFunction(() => document.querySelector('.duel-breath.charging')?.textContent.includes('调息中'))
+    await page.evaluate(() => {
+      const { game, tick } = window.feedbackAudit
+      for (let i = 0; i < 100 && game.defense.breathing > 0; i++) tick(1 / 120)
+    })
+    await page.waitForFunction(() => document.querySelector('.duel-breath').textContent === '调息 2 / 3')
+    assert.ok(Number(await life.getAttribute('aria-valuenow')) > 56)
+    console.log(width + 'px: recovery charge and countdown verified')
+    await page.evaluate(() => { window.feedbackAudit.manual = false })
+
     await page.keyboard.press('Escape')
-    assert.equal(await action('techniques').count(), 0)
+    await action('resume').waitFor()
+    assert.equal(await hud.isVisible(), false)
+    assert.deepEqual(await page.locator('.stack button').evaluateAll(items => items.map(button => button.dataset.action)),
+      ['resume', 'settings', 'title'])
+    await fits(page.locator('.box'))
+    await assertClean()
+    await screenshot('pause')
+    console.log(width + 'px: pause menu checked')
     await activate('title')
+    if (width === 640) {
+      await page.evaluate(() => {
+        const key = 'windtrace.save.v1'
+        const slot = JSON.parse(localStorage.getItem(key))
+        Object.assign(slot.checkpoint, { level: 3, xp: 5, totalXp: 125, pendingUpgrades: 2, techniques: ['stride'] })
+        slot.checkpoint.breath.wind = 90
+        localStorage.setItem(key, JSON.stringify(slot))
+      })
+      await activate('continue')
+      await page.waitForFunction(() => document.querySelector('.duel-breath').textContent === '调息 2 / 3')
+      await assertClean()
+      const migrated = await page.evaluate(() => window.feedbackAudit.game.checkpoint())
+      assert.equal(migrated.breath.charges, 2)
+      assert.ok(!('level' in migrated || 'techniques' in migrated || 'wind' in migrated.breath))
+      await page.keyboard.press('Escape')
+      await action('resume').waitFor()
+      await activate('title')
+      console.log(width + 'px: legacy checkpoint migrated with its recovery charges')
+    }
 
     await page.evaluate(() => { window.feedbackAudit.manual = true })
     await activate('practice')
@@ -126,21 +200,35 @@ async function checkViewport(size, port) {
     await page.keyboard.press('q')
     const parried = await page.evaluate(() => {
       const { game, tick } = window.feedbackAudit
-      for (let i = 0; i < 160 && !game.sword.canCounter; i++) tick(1 / 120)
-      return game.sword.canCounter
+      for (let i = 0; i < 160 && !game.parries; i++) tick(1 / 120)
+      return game.parries > 0 && game.sword.canCounter
     })
     assert.equal(parried, true)
-    const counter = page.locator('.battle-hint.counter-open')
-    await counter.waitFor()
-    assert.match(await counter.innerText(), /左键.*反击|左键.*处决/)
-    const text = await page.locator('.duel-timing').innerText()
-    assert.match(text, /完美 \+\d+ ms/)
+    console.log(width + 'px: trial parry registered')
+    const hint = page.locator('.battle-hint.show')
+    await hint.waitFor()
+    assert.equal(await hint.locator('strong').textContent(), '精准防反')
+    const finishReady = await page.evaluate(() => Boolean(window.feedbackAudit.game.finishTarget))
+    assert.equal(await hint.locator('span').textContent(), finishReady ? '左键 · 处决' : '左键 · 反击')
+    const ring = await fits(hint.locator('.parry-clock'))
+    assert.equal(ring.width, 28)
+    assert.equal(ring.height, 28)
+    await page.locator('.enemy-meter:not([hidden]) .enemy-posture').first().waitFor()
+    await assertClean()
     await screenshot('parry')
+    await page.keyboard.press('F3')
+    await page.waitForFunction(() => {
+      const debug = document.querySelector('#debug')
+      const feedback = document.querySelector('.battle-hint')
+      return !debug.hidden && feedback.getBoundingClientRect().bottom + 10 <= debug.getBoundingClientRect().top
+    })
+    await fits(hint)
+    await assertClean()
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ viewport: size, legendRows: new Set(keys.map(key => key.y)).size,
-      mattePixels: Math.round(bar), consoleErrors: errors.length }))
+      mattePixels: Math.round(bar), parryRing: ring.width, consoleErrors: errors.length }))
   } catch (error) {
-    console.error('UI feedback check failed at', width + 'px', errors)
+    console.error('UI feedback check failed at', width + 'px', error, errors)
     await screenshot('error').catch(() => {})
     throw error
   } finally {

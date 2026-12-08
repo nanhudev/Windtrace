@@ -9,8 +9,8 @@ const gear =
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
-  [['WASD', '移动'], ['鼠标', '视角'], ['左键', '挥刀'], ['空格', '跳跃'], ['Shift', '风步'], ['Q / 右键', '防反']],
-  [['长按左键', '蓄力斩'], ['Tab / 中键', '锁定'], ['R', '收拔刀'], ['V', '切换视角'], ['Esc', '暂停']],
+  [['WASD', '移动'], ['鼠标 / V', '视角'], ['左键', '挥刀'], ['Q / 右键', '防反'], ['Shift', '风步']],
+  [['空格', '跳跃'], ['H / 4', '调息'], ['R', '收拔刀'], ['Esc', '暂停']],
 ].map(group => `<div class="keys-group">${group.map(([key, label]) =>
   `<span><kbd>${key}</kbd>${label}</span>`).join('')}</div>`).join('')
 export const settingsTabs = {
@@ -49,12 +49,13 @@ function quickReference(guard: Settings['guardBinding']) {
   const parry = guard === 'mouse' ? '右键' : guard === 'keyboard' ? 'Q' : 'Q / 右键'
   const moves = [
     ['三段斩', '左键 ×3', '收招前接续左键。'],
-    ['居合', '收刀时左键', '拔刀横斩，接轻击三连。'],
-    ['蓄力斩', '长按左键', '起手后继续按住，接重斩压制敌人架势。'],
-    ['防反反击', parry + ' → 左键', '敌刃转白时轻点，精准防反后追击。'],
-    ['风步', 'Shift', '配合方向键突进，无方向时后撤。猩红危技也可跳过。'],
-    ['锁定', 'Tab / 中键', '锁定后用滚轮或轻甩鼠标切换目标。'],
-    ['破防绝杀', '左键', '敌人架势崩溃后追击，命中恢复生命。'],
+    ['居合', '收刀时左键', '拔刀横斩，可接三段斩。'],
+    ['蓄力斩', '长按左键', '挥刀起手后按住，接重斩压制架势。'],
+    ['精准防反', parry + ' → 左键', '刃光转白时轻点防反，接左键反击。'],
+    ['破势处决', '左键', '敌人架势崩溃后，靠近并追击。'],
+    ['风步', 'Shift', '配合方向键突进，无方向时后撤。'],
+    ['锁定', 'Tab / 中键', '锁定后用滚轮切换目标。'],
+    ['调息', 'H / 4', '留出空当，原地调息恢复生命。'],
   ]
   return `<details class="quick-reference"><summary>招式与键位速查</summary><dl>
     ${moves.map(([name, key, hint]) => `<div><dt>${name} <kbd>${key}</kbd></dt><dd>${hint}</dd></div>`).join('')}

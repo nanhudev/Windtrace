@@ -11,16 +11,33 @@ export const duelRules = {
   perfectDodge: 0.4,
   perfectDodgeRate: 0.56,
   exposedTime: 1.25,
+  heal: 40,
+  breatheTime: 0.6,
+  maxBreaths: 3,
   finisherHeal: 24,
   groveHeal: 26,
 } as const
+
+export type BreathSave = { charges: number; kills: number; parries: number }
 
 export class DuelDefense {
   posture = 0
   broken = 0
 
-  reset() {
-    this.posture = this.broken = 0
+  charges: number = duelRules.maxBreaths
+  breathing = 0
+  private kills = 0
+  private parries = 0
+
+  reset(saved?: BreathSave) {
+    this.posture = this.broken = this.breathing = 0
+    this.charges = saved?.charges ?? duelRules.maxBreaths
+    this.kills = saved?.kills ?? 0
+    this.parries = saved?.parries ?? 0
+  }
+
+  snapshot(): BreathSave {
+    return { charges: this.charges, kills: this.kills, parries: this.parries }
   }
 
   tick(dt: number, held: boolean) {
@@ -41,6 +58,34 @@ export class DuelDefense {
 
   parry() {
     this.posture = clamp(this.posture - 0.19, 0, 0.99)
+    if (++this.parries !== 3) return
+    this.parries = 0
+    this.refill()
+  }
+
+  kill() {
+    if (++this.kills !== 4) return
+    this.kills = 0
+    this.refill()
+  }
+
+  private refill() {
+    this.charges = Math.min(duelRules.maxBreaths, this.charges + 1)
+  }
+
+  begin() {
+    if (this.charges === 0 || this.breathing > 0) return false
+    this.breathing = duelRules.breatheTime
+    return true
+  }
+
+  breathe(dt: number) {
+    if (this.breathing <= 0) return false
+    this.breathing = Math.max(0, this.breathing - dt)
+    if (this.breathing > 1e-8) return false
+    this.breathing = 0
+    this.charges--
+    return true
   }
 }
 
