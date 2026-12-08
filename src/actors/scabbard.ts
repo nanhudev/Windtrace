@@ -22,13 +22,17 @@ const ease = (n: number) => {
   const t = clamp(n, 0, 1)
   return t * t * (3 - 2 * t)
 }
+const settle = (n: number) => {
+  const t = clamp(n, 0, 1)
+  return t * t * t * (10 + t * (-15 + 6 * t))
+}
 export const sheathPhases = {
   align: 0.43,
   slide: 0.5,
   slow: 0.66,
   push: 0.79,
   seat: 0.86,
-  release: 0.91,
+  release: 0.88,
 } as const
 
 export function sheathFocus(carry: Carry) {
@@ -162,11 +166,14 @@ export class Scabbard {
     w.position.copy(p)
     w.quaternion.copy(o)
   }
+  captureTransition(carry: Carry) {
+    if (carry.serial !== this.previous)
+      this.localPose(this.n.Weapon, this.fromPos, this.fromRot)
+  }
   update(carry: Carry, dt: number) {
     const { Weapon: w, HandR: hand, Sheath: s } = this.n
     if (carry.serial !== this.previous) {
       this.previous = carry.serial
-      this.localPose(w, this.fromPos, this.fromRot)
       this.fromSlide = this.sliding
       this.fromPull = this.pull
       this.axial = w.parent === s
@@ -242,10 +249,10 @@ export class Scabbard {
       }
       this.reachWeight = Math.sin(Math.PI * phase)
     } else {
-      const { align, slide, slow, push, seat, release } = sheathPhases
+      const { align, slide, seat, release } = sheathPhases
       const seek = carry.flourish && !this.axial ? 0.19 : 0
       if (!this.axial && phase < align) {
-        const u = ease((phase - seek) / (align - seek))
+        const u = settle((phase - seek) / (align - seek))
         this.setPull(this.fromPull + (1 - this.fromPull) * u)
         this.alignment()
         this.outPos.lerpVectors(this.fromPos, this.alignedPos, u)
@@ -253,19 +260,17 @@ export class Scabbard {
         this.outPos.z += 0.4 * Math.sin(Math.PI * u)
         this.outRot.slerpQuaternions(this.fromRot, this.alignedRot, u)
         if (phase < seek) {
-          const snap = Math.sin(Math.PI * ease(phase / seek))
+          const snap = Math.sin(Math.PI * settle(phase / seek))
           this.outPos.y -= 0.12 * snap
           rotation.setFromAxisAngle(axisY, -0.36 * snap)
           this.outRot.premultiply(rotation)
         }
         this.free(this.outPos, this.outRot)
       } else {
-        // Hold the point on the mouth, ease off the first slide, then push the collar home.
-        const insert =
-          0.74 * ease((phase - slide) / (slow - slide)) +
-          0.16 * ease((phase - slow) / (push - slow)) +
-          0.10 * ease((phase - push) / (seat - push))
-        const remaining = phase >= seat ? 0 : 1 - insert
+        // One continuous slide follows the alignment beat, with a long deceleration into the latch.
+        const t = clamp((phase - slide) / (seat - slide), 0, 1)
+        const travel = settle(t + 0.22 * t * (1 - t))
+        const remaining = 1 - travel
         this.setPull((this.axial ? this.fromPull : 1) * remaining)
         this.dock((this.axial ? this.fromSlide : 1) * remaining)
       }
@@ -273,8 +278,8 @@ export class Scabbard {
         this.onBeat('flick')
       if (this.lastPhase < slide && phase >= slide) this.onBeat('slide')
       if (this.lastPhase < seat && phase >= seat) this.onBeat('seat')
-      rightWeight = 1 - ease((phase - release) / (1 - release))
-      this.reachWeight = ease(phase / 0.26) * rightWeight
+      rightWeight = 1 - settle((phase - release) / (1 - release))
+      this.reachWeight = settle(phase / 0.26) * rightWeight
     }
     // The weapon has its own parent during the overlay. Both hands follow the currently posed prop.
     w.getWorldPosition(W)
