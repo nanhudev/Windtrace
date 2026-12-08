@@ -23,7 +23,7 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     world.update(g.worldTime,p,g.physics.vel.length(),active)
     g.hero.batch?.sync()
     for(const enemy of g.enemies)enemy.rig.batch?.sync()
-    g.effects.signals.present(g.enemies, active, g.lock.target, p, false)
+    g.effects.signals.present(g.enemies, active, g.lock.target, p, g.physics.facing, false)
     ui.update(1/60,active);film.render(world.scene,active,g.elapsed,g.film,g.pulse,false,g.dodgeSlow / .4)
 
   }

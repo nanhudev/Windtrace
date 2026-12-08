@@ -166,7 +166,7 @@ export class ChaseCamera {
         0.22,
         this.camera.near * Math.hypot(1, halfHeight, halfHeight * this.camera.aspect) + 0.025,
       )
-    for (let lift = 0; lift <= 1.5; lift += 0.75) {
+    for (let lift = 0; lift <= 3; lift += 0.75) {
       this.anchor.copy(this.center)
       this.anchor.y += lift
       if (!physics.clearCameraAnchor(this.anchor, radius)) continue

@@ -9,6 +9,7 @@ export const duelRules = {
   playerBreak: 0.8,
   playerDecay: 0.51,
   perfectDodge: 0.4,
+  perfectDodgeRate: 0.56,
   exposedTime: 1.25,
   heal: 40,
   breatheTime: 0.6,

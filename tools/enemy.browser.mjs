@@ -37,24 +37,25 @@ try {
       e.wind(attacks[kind][kind === 'duelist' ? 1 : 0])
       let defend = Infinity, flash = 0
       const windows = []
-      let parries = 0
+      let parries = 0, posture = 0
       for (let i = 0; i < 490; i++) {
         if (g.elapsed >= defend) {
           guard()
           defend = Infinity
         }
         step(1)
-        if (e.flash) {
+        if (e.flash && !e.beat.danger) {
           flash = g.worldTime
           defend = g.elapsed + .145
         }
         if (g.parries > parries) {
           windows.push(Math.round((g.worldTime - flash) * 1000))
           parries = g.parries
-          if (e.state === 'broken') break
+          posture = e.posture
+          break
         }
       }
-      defenses.push({ kind, parries, windows, state: e.state, hp: g.hp })
+      defenses.push({ kind, parries, windows, posture, hp: g.hp })
     }
 
     start()
@@ -135,16 +136,17 @@ try {
     step(8)
     render()
     const eye = g.input.firstPerson
-    const edge = [...document.querySelectorAll('.enemy-edge')].some((arc) => !arc.hidden)
+    const edge = g.effects.signals.edgeVisible
     const gl = film.renderer.getContext().getError()
     return { defenses, crescent, arcades, simultaneous, crowdRadius, closest, spacing, eye, edge, gl, step: TUNE.step }
   })
   console.log(JSON.stringify(combat))
-  assert.ok(combat.defenses.every((row) => row.parries > 0 && row.state === 'broken' && row.hp === 100), JSON.stringify(combat.defenses))
+  assert.ok(combat.defenses.every((row) => row.parries === 1 && row.hp === 100), JSON.stringify(combat.defenses))
+  assert.deepEqual(combat.defenses.map(row => row.posture), [1, .72, .4, .28])
   assert.ok(combat.defenses.flatMap((row) => row.windows).every((ms) => ms >= 220 && ms <= 250), JSON.stringify(combat.defenses))
   assert.ok(combat.crescent.phase && combat.crescent.fired && combat.crescent.reflected && combat.crescent.damage === 38 && combat.crescent.hp === 100, JSON.stringify(combat.crescent))
   assert.ok(combat.spacing.length >= 2 && Math.min(...combat.spacing) >= .48 - 1e-6)
-  assert.ok(combat.simultaneous >= 1 && combat.simultaneous <= 2 && combat.closest >= .68)
+  assert.ok(combat.simultaneous === 1 && combat.closest >= .68)
   assert.ok(combat.crowdRadius.length >= 1 && combat.crowdRadius.every((distance) => distance >= 3.7 && distance <= 5.6))
   assert.equal(combat.arcades.archAlerts, 3)
   assert.equal(combat.arcades.archOutside, 0)

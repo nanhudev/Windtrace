@@ -89,10 +89,11 @@ async function verifyTrial() {
     }
     // Only draw the measured frames. The trial still advances through its own simulation and inputs.
     Film.prototype.render = function (...args) {
+      if (check.benchmark) return render.apply(this, args)
       if (!check.renderNext) return
       check.renderNext = false
       render.apply(this, args)
-      if (check.marker?.isMesh && check.hold !== 'parry') {
+      if (check.marker && (check.hold === 'charge' || check.hold === 'flash' || check.marker.isSprite)) {
         const p = check.marker.position.clone().project(args[1])
         check.point = { x: (1 + p.x) * this.canvas.width / 2, y: (1 - p.y) * this.canvas.height / 2 }
       } else check.point = null
@@ -231,6 +232,13 @@ try {
     console.error(error)
     failures.push(error)
   }
+  try {
+    await sampleCombatPerformance(page)
+  } catch (error) {
+    console.error(error)
+    failures.push(error)
+  }
+  await page.setViewportSize({ width: 480, height: 270 })
   const failedChecks = []
   for (const [mode, receipt] of [
     ['mechanics', 'V03-combat'], ['systems', 'V03-systems'], ['techniques', 'V03-techniques'],
@@ -257,7 +265,6 @@ try {
     console.error(error)
     failures.push(error)
   }
-  await sampleCombatPerformance(page, url)
   await page.setViewportSize({ width: 480, height: 270 })
   page.on('request', (request) => {
     if (!request.url().endsWith('/__windtrace_capture?name=V02-live.json')) return

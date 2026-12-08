@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { Vector3 } from 'three'
-import { groundGrid, height } from '../world/terrain'
+import { boundaryWind, groundGrid, height } from '../world/terrain'
 import { TUNE, clamp, approach, deltaAngle } from './config'
 export async function initPhysics() {
   await RAPIER.init()
@@ -34,14 +34,6 @@ export class Physics {
     const g = groundGrid()
     this.world.timestep = TUNE.step
     this.world.createCollider(RAPIER.ColliderDesc.trimesh(g.p, g.ix))
-    const fence = (x: number, z: number, hx: number, hz: number) =>
-      this.world.createCollider(
-        RAPIER.ColliderDesc.cuboid(hx, 18, hz).setTranslation(x, 8, z),
-      )
-    fence(90, 0, 1, 91)
-    fence(-90, 0, 1, 91)
-    fence(0, 90, 91, 1)
-    fence(0, -90, 91, 1)
     this.body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased(),
     )
@@ -172,6 +164,15 @@ export class Physics {
       const correct = Math.min(clear - l, dt * 6)
       mx += ((x + mx) / l) * correct
       mz += ((z + mz) / l) * correct
+    }
+    const rimWind = boundaryWind(this.pos.x,this.pos.z)
+    if (rimWind > 0) {
+      const radius = Math.hypot(this.pos.x,this.pos.z)
+      const x = this.pos.x/radius, z = this.pos.z/radius
+      const away = Math.max(0,mx*x+mz*z)
+      const returnStep = rimWind * (away + 2.75*dt*rimWind)
+      mx -= x*returnStep
+      mz -= z*returnStep
     }
     this.character.computeColliderMovement(
       this.collider,

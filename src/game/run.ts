@@ -65,6 +65,7 @@ const contact = new Vector3(),
 const deathDuration = 1.08
 const crescentSpeed = 15.5
 const crescentReach = 1.1
+const arrowReach = 0.66
 const crescentStart = 0.81
 const jumpFoot = new Vector3()
 const bossCamp = camps.length - 1
@@ -82,6 +83,7 @@ export class Run {
   enemies: Enemy[] = []
   trialEnemy: Enemy | null = null
   duelArena = false
+  finisherFocus = 0
   dodgeSlow = 0
   timingText = ''
   timingLeft = 0
@@ -134,7 +136,7 @@ export class Run {
   get worldRate() {
     return this.slow > 0
       ? TUNE.combat.slow
-      : this.dodgeSlow > 0 ? 0.56 : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
+      : this.dodgeSlow > 0 ? duelRules.perfectDodgeRate : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
     return this.practice ? '防反试炼' : camps[this.region].name
@@ -365,7 +367,7 @@ export class Run {
     this.defeated.clear()
     this.completed = saved?.completed ?? false
     this.defense.reset(saved?.breath)
-    this.dodgeSlow = this.timingLeft = 0
+    this.dodgeSlow = this.timingLeft = this.finisherFocus = 0
     this.pressedAt = this.lastImpactAt = this.lastJumpAt = -Infinity
     this.timingText = ''
     this.duelArena = false
@@ -557,7 +559,8 @@ export class Run {
     const p = this.physics.pos
     const nearest = closestCamp(p.x, p.z)
     const altar = camps[bossCamp]
-    const atAltar = Math.hypot(altar.center[0] - p.x, altar.center[1] - p.z) <= altar.sight
+    const altarRadius = altar.sight + (this.duelArena ? 4 : 0)
+    const atAltar = Math.hypot(altar.center[0] - p.x, altar.center[1] - p.z) <= altarRadius
     this.duelArena = !this.practice && atAltar && this.enemies.some(e => e.camp === bossCamp && e.hp > 0)
     for (const e of this.enemies) {
       if (e.camp < 0 || e.state === 'dead') continue
@@ -634,13 +637,20 @@ export class Run {
         remaining = Math.min(remaining, e.secondsToImpact)
     }
     for (const wave of this.crescents)
-      if (wave.warned && !wave.reflected) remaining = Math.min(remaining, this.crescentTravelTime(wave.pos, wave.dir))
+      if (wave.warned && !wave.reflected) remaining = Math.min(remaining, this.crescentTravelTime(wave.pos, wave.dir, wave.owner.ranged))
     if (remaining > TUNE.combat.whiteLead + TUNE.step * 2) return 0
-    const slowPart = Math.min(Math.max(0, remaining), this.slow * TUNE.combat.slow)
-    const impact = Math.max(0, remaining) + slowPart * (1 / TUNE.combat.slow - 1) + this.stop
+    const impact = this.realTimeTo(Math.max(0, remaining))
     // Queue a tap on the first white frame and keep the active guard duration fixed.
     return Math.max(0, impact - this.sword.window + TUNE.combat.cueReserve)
   }
+  private realTimeTo(world: number) {
+    const parryWorld = Math.min(world, this.slow * TUNE.combat.slow)
+    const remaining = world - parryWorld
+    const dodgeTime = Math.max(0, this.dodgeSlow - this.stop - this.slow)
+    const dodgeWorld = Math.min(remaining, dodgeTime * duelRules.perfectDodgeRate)
+    return this.stop + parryWorld / TUNE.combat.slow + dodgeWorld / duelRules.perfectDodgeRate + remaining - dodgeWorld
+  }
+
   private beginWindStep(x: number, z: number) {
     const p = this.physics
     this.backstep = Math.abs(x) + Math.abs(z) < 0.01
@@ -877,6 +887,7 @@ export class Run {
     const broke = this.strainEnemy(e, windSlash ? 0.38 : s.stage === 2 ? 0.31 : riposte ? 0.22
       : stroke.chargingStride ? 0.25 : s.iai ? 0.17 : 0.10)
     if (finishing) {
+      this.finisherFocus = 0.42
       this.hp = Math.min(TUNE.health, this.hp + duelRules.finisherHeal)
       this.defense.gainWind(duelRules.windPerFinisher)
       this.pulse = Math.max(this.pulse, 0.72)
@@ -1068,7 +1079,7 @@ export class Run {
     }
     for (const wave of this.crescents) {
       if (wave.reflected) continue
-      const impact = this.crescentTravelTime(wave.pos, wave.dir)
+      const impact = this.crescentTravelTime(wave.pos, wave.dir, wave.owner.ranged)
       if (impact >= upcoming) continue
       upcoming = impact
       sinceWhite = impact - TUNE.combat.whiteLead
@@ -1082,7 +1093,7 @@ export class Run {
     } else if (this.sword.guardCD > 0) {
       this.noteTiming('防反冷却 ' + Math.ceil(this.sword.guardCD * 1000) + ' ms')
     } else if (Number.isFinite(sinceWhite) && sinceWhite > 0) {
-      this.noteTiming('早了 ' + Math.max(1, Math.round(sinceWhite / this.worldRate * 1000)) + ' ms')
+      this.noteTiming('早了 ' + Math.max(1, Math.round(this.realTimeTo(sinceWhite) * 1000)) + ' ms')
     } else {
       this.noteTiming(Number.isFinite(upcoming) ? '等待接刃' : '观察对手的刃光')
     }
@@ -1275,18 +1286,19 @@ export class Run {
     contact.copy(p).y += e.radial ? 0.19 : 0.86
     return true
   }
-  private crescentTravelTime(from: Vector3, direction: Vector3) {
+  private crescentTravelTime(from: Vector3, direction: Vector3, ranged: boolean) {
+    const reach = ranged ? arrowReach : crescentReach
     const dx = this.physics.pos.x - from.x, dz = this.physics.pos.z - from.z
-    if (dx * dx + dz * dz < crescentReach ** 2) return 0
+    if (dx * dx + dz * dz < reach ** 2) return 0
     const along = dx * direction.x + dz * direction.z
     const side = dx * direction.z - dz * direction.x
-    if (along < 0 || Math.abs(side) >= crescentReach) return Infinity
-    return Math.max(0, along - Math.sqrt(crescentReach ** 2 - side * side)) / crescentSpeed
+    if (along < 0 || Math.abs(side) >= reach) return Infinity
+    return Math.max(0, along - Math.sqrt(reach ** 2 - side * side)) / crescentSpeed
   }
   private crescentImpact(e: Enemy) {
     waveHeading.set(Math.sin(e.face), 0, Math.cos(e.face))
     waveSpawn.copy(e.pos).addScaledVector(waveHeading, crescentStart)
-    return e.secondsToImpact + this.crescentTravelTime(waveSpawn, waveHeading)
+    return e.secondsToImpact + this.crescentTravelTime(waveSpawn, waveHeading, e.ranged)
   }
   private launchCrescent(e: Enemy) {
     const dir = new Vector3(Math.sin(e.face), 0, Math.cos(e.face))
@@ -1315,7 +1327,7 @@ export class Run {
       wave.life -= dt
       const target = wave.reflected ? owner.pos : this.physics.pos
       if (!wave.reflected && !ended) {
-        const secondsToCue = this.crescentTravelTime(wave.pos, wave.dir) - TUNE.combat.whiteLead
+        const secondsToCue = this.crescentTravelTime(wave.pos, wave.dir, wave.owner.ranged) - TUNE.combat.whiteLead
         if (!wave.warned && secondsToCue <= 0) {
           wave.warned = true
           wave.whiteAt = this.elapsed
@@ -1325,7 +1337,7 @@ export class Run {
         wave.tail.copy(wave.pos).sub(wave.dir)
         if (wave.warned) this.effects.warn(-owner.id, wave.tail, wave.pos, secondsToCue, true, true)
       }
-      const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : crescentReach)
+      const close = Math.hypot(wave.pos.x - target.x, wave.pos.z - target.z) < (wave.reflected ? 1.38 : owner.ranged ? arrowReach : crescentReach)
       let consumed = ended || wave.life <= 0 || owner.state === 'dead' ||
         (this.duelArena && owner.camp >= 0 && owner.camp !== bossCamp)
       if (!consumed && close && Math.abs(target.y + 0.75 - wave.pos.y) < 1.15) {
@@ -1394,6 +1406,7 @@ export class Run {
     this.defense.tick(h, this.input.guardHeld)
     this.timingLeft = Math.max(0, this.timingLeft - h)
     this.dodgeSlow = Math.max(0, this.dodgeSlow - h)
+    this.finisherFocus = Math.max(0, this.finisherFocus - h)
     if (this.input.guard > 0) this.diagnoseGuard()
     this.input.yaw = this.lock.update(h, this.enemies, this.physics, this.input.yaw,
       this.input.lockToggle, this.input.lockStep)

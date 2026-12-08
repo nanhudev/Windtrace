@@ -270,15 +270,15 @@ export async function verifyDuel(page, url) {
   await writeFile('QA/attack-warning-danger.png', Buffer.from(dangerFrame.split(',')[1], 'base64'))
 }
 
-export async function sampleCombatPerformance(page, url) {
-  await page.setViewportSize({ width: 1280, height: 720 })
-  await page.goto(url)
-  await page.getByRole('button', { name: /防反试炼/ }).click()
-  await page.keyboard.press('F3')
-  await page.keyboard.down('w')
-  await page.waitForTimeout(550)
-  await page.keyboard.up('w')
+export async function sampleCombatPerformance(page) {
   const result = await page.evaluate(() => new Promise(resolve => {
+    const check = window.warningCheck
+    check.next = 'done'
+    check.hold = ''
+    check.benchmark = true
+    for (const type of ['keydown', 'keyup']) {
+      document.dispatchEvent(new KeyboardEvent(type, { code: 'F3' }))
+    }
     const canvas = document.querySelector('#game')
     const gl = canvas.getContext('webgl2')
     const info = gl?.getExtension('WEBGL_debug_renderer_info')
@@ -289,6 +289,7 @@ export async function sampleCombatPerformance(page, url) {
       if (last !== undefined) intervals.push(time - last)
       last = time
       if (time - first < 3500) return requestAnimationFrame(sample)
+      check.benchmark = false
       const sorted = intervals.sort((a, b) => a - b)
       resolve({
         frames: intervals.length, fps: intervals.length * 1000 / (time - first),

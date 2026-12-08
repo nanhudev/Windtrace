@@ -125,8 +125,8 @@ varying vec3 color;
 varying float fade;
 void main() {
   float t = clock-timing.x;
-  fade = step(0.,t)*max(0.,1.-t/timing.y);
-  if (fade <= 0.) { gl_Position=vec4(2.,2.,2.,1.); return; }
+  if (t < 0. || t >= timing.y) { gl_Position=vec4(2.,2.,2.,1.); return; }
+  fade = 1.-t/timing.y;
   p = position.xy;
   color = hue;
   vec3 origin = source + launch*t + vec3(0.,-3.2*t*t,0.);
@@ -337,10 +337,11 @@ export class CombatSignals {
     this.sparkMesh.material.uniforms.clock.value = this.time
   }
 
-  present(enemies: readonly Enemy[], camera: PerspectiveCamera, locked: Enemy | null, player: Vector3, reduced: boolean) {
+  present(enemies: readonly Enemy[], camera: PerspectiveCamera, locked: Enemy | null, player: Vector3, facing: number, reduced: boolean) {
     this.reduced = reduced
     camera.updateMatrixWorld()
     let floor = 0, finish = 0, warnings = 0
+    const forwardX = Math.sin(facing), forwardZ = Math.cos(facing)
     for (const e of enemies) {
       if (e.hp <= 0 || !e.rig.root.visible) continue
       const at = e.rig.root.position
@@ -366,9 +367,10 @@ export class CombatSignals {
           mark.material.uniforms.axis.value.subVectors(e.rig.tip, e.rig.base)
         }
       }
-      if (warnings < this.edges.length && distance < 23 ** 2 &&
-          Number.isFinite(e.secondsToImpact) && !e.landed &&
-          this.edge(this.edges[warnings], e.rig.tip, camera, e.beat.danger, e.cueShown, e.secondsToImpact)) warnings++
+      if (warnings < this.edges.length && distance < 23 ** 2 && Number.isFinite(e.secondsToImpact) && !e.landed) {
+        const rear = (at.x - player.x) * forwardX + (at.z - player.z) * forwardZ < -.9
+        if (this.edge(this.edges[warnings], e.rig.tip, camera, e.beat.danger, e.cueShown, e.secondsToImpact, rear)) warnings++
+      }
     }
     for (const cue of this.cues) {
       if (cue.owner >= 0 || !cue.mesh.visible || warnings === this.edges.length) continue
@@ -391,11 +393,13 @@ export class CombatSignals {
     }
   }
 
-  private edge(mesh: Mark, at: Vector3, camera: PerspectiveCamera, danger: boolean, white: boolean, remaining: number) {
+  private edge(mesh: Mark, at: Vector3, camera: PerspectiveCamera, danger: boolean, white: boolean, remaining: number, rear = false) {
     this.view.copy(at).applyMatrix4(camera.matrixWorldInverse)
     this.screen.copy(at).project(camera)
-    if (this.view.z < -camera.near && Math.abs(this.screen.x) < .97 && Math.abs(this.screen.y) < .97) return false
-    const x = this.view.x, y = Math.abs(x) < 0.06 && this.view.z > 0 ? -1 : this.view.y * 0.72
+    const onscreen = this.view.z < -camera.near && Math.abs(this.screen.x) < .97 && Math.abs(this.screen.y) < .97
+    if (onscreen && !rear) return false
+    const x = this.view.x
+    const y = (onscreen && rear) || (Math.abs(x) < 0.06 && this.view.z > 0) ? -1 : this.view.y * 0.72
     const scale = 1 / Math.max(0.01, Math.abs(x), Math.abs(y))
     mesh.material.uniforms.center.value.set(x * scale * 0.915, y * scale * 0.89)
     const n = Math.hypot(x, y) || 1
