@@ -2,7 +2,7 @@ import * as T from 'three'
 import { clamp } from '../core/config'
 import { cloudShader, cloudSun, cloudUniforms } from '../world/clouds'
 
-export const sunOffset = new T.Vector3(-36, 15.5, 19)
+export const sunOffset = new T.Vector3(-36, 24.8, 19)
 export const sunDirection = sunOffset.clone().normalize()
 export const foregroundFade = {
   anchor: { value: new T.Vector3() },
@@ -25,7 +25,7 @@ export function groundSun(x: number, z: number) {
   let sun = cloudSun(x, z)
   for (const crown of crowns) {
     const d = ((x - crown.x) / crown.rx) ** 2 + ((z - crown.z) / crown.rz) ** 2
-    if (d < 1.4) sun *= 0.34 + 0.66 * smooth(0.45, 1.4, d)
+    if (d < 1.4) sun *= 0.49 + 0.51 * smooth(0.45, 1.4, d)
   }
   return sun
 }
@@ -47,6 +47,14 @@ const directSun = T.ShaderChunk.lights_fragment_begin.replace(
   'getDirectionalLightInfo( directionalLight, directLight );',
   'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunAtPoint;',
 )
+const skyGradient = `
+vec3 meadowSkyBase(vec3 direction, vec3 sun) {
+  float altitude = pow(max(0., direction.y), .55);
+  vec3 sky = mix(vec3(.48,.61,.69), vec3(.061,.193,.334), altitude);
+  float facing = pow(max(0.,dot(direction,sun)), 18.);
+  return sky + vec3(.41,.219,.085) * facing;
+}
+`
 
 type Style = 'surface' | 'terrain' | 'grass' | 'actor' | 'distant' | 'steel' | 'scenery' | 'canopy' | 'enemy' | 'enemy-stone'
 
@@ -87,6 +95,7 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
     )
     s.fragmentShader =
       'varying vec3 fieldPos; uniform vec3 sunAxis;\n' + cloudShader +
+      (style === 'terrain' ? skyGradient : '') +
       (takesVeil ? 'uniform vec3 fadeAnchor; uniform float fadeAmount;\n' : '') +
       (style === 'grass' ? 'varying float grassTip;\n' : '') +
       (enemy ? 'uniform float enemyHit;\n' : '') +
@@ -160,7 +169,8 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       '#include <opaque_fragment>',
       accent +
         conceal + `
-      float rayLength=max(0.,distance(cameraPosition,fieldPos)-22.);
+      float distanceToEye=distance(cameraPosition,fieldPos);
+      float rayLength=max(0.,distanceToEye-36.)*smoothstep(36.,68.,distanceToEye);
       float eyeH=max(0.,cameraPosition.y-1.4);
       float farH=max(0.,fieldPos.y-1.4);
       float vertical=(farH-eyeH)*.16;
@@ -169,14 +179,12 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
         : exp(-eyeH*.16);
       float basin=exp(-farH*.105)*smoothstep(23.,112.,rayLength);
       float heightMix=clamp(valley*.7+basin*.6,0.,1.);
-      float fogAmount=1.-exp(-rayLength*(.00185+.0098*heightMix));
-      vec3 air=mix(vec3(.158,.279,.365),vec3(.338,.414,.389),heightMix);
+      float fogAmount=1.-exp(-rayLength*(.00155+.0064*heightMix));
+      vec3 air=mix(vec3(.247,.399,.551),vec3(.476,.561,.603),heightMix);
       outgoingLight=mix(outgoingLight,air,min(.88,fogAmount));
       ${style === 'terrain' ? `
         vec3 sight=normalize(fieldPos-cameraPosition);
-        float h=clamp(sight.y,0.,1.);
-        vec3 horizon=mix(vec3(.39,.50,.54),vec3(.051,.161,.265),pow(h,.48));
-        horizon+=vec3(.43,.215,.075)*pow(max(0.,dot(sight,sunAxis)),15.);
+        vec3 horizon=meadowSkyBase(sight,sunAxis);
         float rimMist=smoothstep(121.,179.,length(fieldPos.xz))*
           smoothstep(130.,255.,rayLength)*(1.-step(.5,terrainShape.z));
         outgoingLight=mix(outgoingLight,horizon,rimMist);
