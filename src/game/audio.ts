@@ -123,10 +123,12 @@ export class Sound {
       this.air(2400, 6700, 0.13, 0.18, 1.8)
       this.tone(1740, 2380, 0.13, 0.11)
     }
-    if (beat === 'slide') this.air(3500, 1070, 0.235, 0.22, 2.4)
+    if (beat === 'slide') this.air(3500, 1070, 0.27, 0.17, 2.4)
     if (beat === 'seat') {
-      this.tone(1030, 430, 0.055, 0.19, 'triangle')
-      this.tone(2940, 2590, 0.085, 0.09)
+      this.air(4650, 1290, 0.029, 0.46, 1.18)
+      this.tone(287, 118, 0.079, 0.31, 'triangle')
+      this.tone(2930, 1390, 0.045, 0.2, 'triangle', 0.018)
+      this.tone(4180, 3270, 0.056, 0.1, 'sine', 0.024)
     }
     if (beat === 'flick') this.air(1250, 2900, 0.065, 0.15)
   }

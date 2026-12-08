@@ -131,11 +131,17 @@ async function boot() {
       }
       game.fragments.render(game.mode === 'play' && game.stop <= 0 ? alpha : 1)
       const speed = Math.hypot(physics.vel.x, physics.vel.z)
-      if (game.mode === 'play')
-        visualTime +=
-          dt * (game.stop > 0 ? 0 : game.slow > 0 ? TUNE.combat.slow : 1)
+      if (game.mode === 'play' && game.stop <= 0)
+        visualTime += dt * game.worldRate
       if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
-      camera.update(dt, position, speed, input, physics, game.film)
+      camera.update(
+        dt,
+        position,
+        speed,
+        input,
+        physics,
+        Math.max(game.film, game.sheathCinema * 0.7),
+      )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
       active = camera.camera

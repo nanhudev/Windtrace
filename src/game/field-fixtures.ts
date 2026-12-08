@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import type { Run } from './run'
 import { TUNE } from '../core/config'
+import { sheathPhases } from '../actors/scabbard'
 import { report } from '../core/capture'
 import { height } from '../world/terrain'
 import { camps, totalFoes } from './field'
@@ -72,7 +73,7 @@ export async function fieldChecks(g: Run) {
     weapon = g.hero.nodes.Weapon,
     guard = new Vector3(0, 0, 0.129)
   const fit = weapon
-    .localToWorld(guard)
+    .localToWorld(guard.clone())
     .distanceTo(mouth.getWorldPosition(new Vector3()))
   expect(
     '归鞘刀镡贴合鞘口',
@@ -94,24 +95,36 @@ export async function fieldChecks(g: Run) {
     first,
   )
   tick(44)
+  const sheathStart = g.elapsed,
+    worldAtSheathStart = g.worldTime
   key('KeyR')
   tick(1)
   const at = g.physics.pos.clone()
   g.input.keys.add('KeyW')
   key('Space')
   let peak = 0,
-    slideError = 0
+    slideError = 0,
+    holdFrames = 0,
+    slowest = 1,
+    seatError: number | undefined
+  const socket = new Vector3(),
+    collar = new Vector3()
   tick(112, () => {
     peak = Math.max(peak, g.physics.pos.y - at.y)
-    if (
-      g.hero.carry.state === 'sheathing' &&
-      g.hero.carry.phase > 0.55 &&
-      g.hero.carry.phase < 0.84
-    )
-      slideError = Math.max(
-        slideError,
-        Math.hypot(weapon.position.x, weapon.position.z),
-      )
+    slowest = Math.min(slowest, g.worldRate)
+    if (g.hero.carry.state === 'sheathing') {
+      const phase = g.hero.carry.phase
+      if (phase >= sheathPhases.align && phase < sheathPhases.slide &&
+          weapon.parent === g.hero.nodes.Sheath && g.hero.scabbard?.sliding === 1)
+        holdFrames++
+      if (phase > 0.55 && phase < 0.84)
+        slideError = Math.max(
+          slideError,
+          Math.hypot(weapon.position.x, weapon.position.z),
+        )
+    }
+    if (seatError === undefined && g.events.at(-1)?.name === 'seat')
+      seatError = weapon.localToWorld(collar.copy(guard)).distanceTo(mouth.getWorldPosition(socket))
   })
   g.input.keys.clear()
   expect(
@@ -121,6 +134,18 @@ export async function fieldChecks(g: Run) {
       slideError < 0.002 &&
       g.hero.carry.state === 'sheathed',
     { meters: at.distanceTo(g.physics.pos), peak, slideError },
+  )
+  const beats = g.events.filter((event) =>
+    event.t >= sheathStart && (event.name === 'slide' || event.name === 'seat'),
+  )
+  const worldDelay = g.elapsed - sheathStart - (g.worldTime - worldAtSheathStart)
+  expect(
+    '贴鞘短停，慢入后同步扣合一次',
+    holdFrames >= 6 && slowest <= 0.55 && worldDelay > 0.095 &&
+      beats.length === 2 && beats[0].name === 'slide' && beats[1].name === 'seat' &&
+      beats[1].t - beats[0].t > 0.29 && seatError !== undefined && seatError < 0.003 &&
+      g.worldRate === 1,
+    { holdFrames, slowest, worldDelay, beats, seatError },
   )
   const cancels = []
   for (const [phase, button] of [
@@ -132,8 +157,10 @@ export async function fieldChecks(g: Run) {
     g.sword.reset()
     g.hero.carry.draw('alert')
     tick(40)
+    const start = g.elapsed
     key('KeyR')
-    tick(1 + Math.floor(phase * 0.64 * 120))
+    tick(1)
+    tick(Math.floor(phase * g.hero.carry.duration / TUNE.step))
     const prior = g.hero.carry.state
     if (button === 2) key('KeyQ')
     else tap(0)
@@ -142,13 +169,16 @@ export async function fieldChecks(g: Run) {
       prior,
       state: g.hero.carry.state,
       live: button === 2 ? g.sword.guardLeft > 0 : g.sword.stage === 0,
+      seats: g.events.filter((event) => event.name === 'seat' && event.t >= start).length,
+      expectsSeat: phase >= sheathPhases.seat,
     })
     tick(78)
   }
   expect(
     '四个收刀相位即时取消',
     cancels.every(
-      (c) => c.prior === 'sheathing' && c.state === 'drawing' && c.live,
+      (c) => c.prior === 'sheathing' && c.state === 'drawing' && c.live &&
+        c.seats === Number(c.expectsSeat),
     ),
     cancels,
   )
