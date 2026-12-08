@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import test, { before } from 'node:test'
+import { Vector3 } from 'three'
+import { initPhysics, Physics } from '../src/core/physics'
+import { ChaseCamera } from '../src/render/camera'
+import { height } from '../src/world/terrain'
+
+before(initPhysics)
+
+test('the visible stone hull blocks the lens and frees an embedded camera anchor', () => {
+  const physics = new Physics()
+  const y = height(1, 1)
+  physics.cameraHull(
+    [0.5, 1.5].flatMap((x) =>
+      [y, y + 2].flatMap((yy) =>
+        [0.5, 1.5].map((z): [number, number, number] => [x, yy, z]),
+      ),
+    ),
+  )
+  physics.world.step()
+  const eye = new Vector3(1, y + 1, 4)
+  const direction = new Vector3(0, 0, -1)
+  const travel = physics.cameraDistance(eye, direction, 6)
+  assert.ok(travel > 2.2 && travel < 2.32)
+  assert.equal(physics.cast(eye, direction, 6), 6)
+  assert.ok(physics.freeSpawn(1, 1))
+
+  const embedded = new Vector3(1, y + 1, 1.23)
+  assert.ok(physics.clearCameraAnchor(embedded, 0.22))
+  assert.ok(embedded.z > 1.72)
+  physics.world.free()
+})
+
+test('the camera retracts inside the old distance floor and eases out after turning clear', () => {
+  const physics = new Physics()
+  const camera = new ChaseCamera()
+  const feet = new Vector3(0, 8, 0)
+  const chest = feet.clone().add(new Vector3(0, 1.23, 0))
+  const input = { yaw: 0, pitch: 0 }
+  camera.resize(3840, 1080)
+  camera.fov = 90
+  physics.block(0, chest.y, 0.63, 2, 2, 0.1)
+  physics.world.step()
+
+  const tick = () => camera.update(1 / 60, feet, 0, input, physics, 0)
+  tick()
+  const close = camera.camera.position.distanceTo(chest)
+  assert.ok(close > 0 && close < 0.21)
+
+  input.yaw = Math.PI
+  tick()
+  const first = camera.camera.position.distanceTo(chest)
+  assert.ok(first > close && first < 1)
+  for (let i = 0; i < 48; i++) tick()
+  assert.ok(camera.camera.position.distanceTo(chest) > 5.25)
+  physics.world.free()
+})
+
+test('orbit, zoom and vertical follow settle consistently at 30 and 120 Hz', () => {
+  const physics = new Physics()
+  function move(hz: number) {
+    const camera = new ChaseCamera()
+    const feet = new Vector3(0, 8, 0)
+    const input = { yaw: 0, pitch: 0 }
+    const tick = () => camera.update(1 / hz, feet, 0, input, physics, 0)
+    tick()
+    const start = camera.camera.position.y
+    feet.y += 0.25
+    tick()
+    const rise = camera.camera.position.y - start
+    assert.ok(rise > 0 && rise < 0.11)
+    camera.reset()
+    feet.y -= 0.25
+    tick()
+    input.yaw = 0.11
+    input.pitch = 0.06
+    camera.distance = 6.4
+    feet.y += 0.25
+    for (let i = 0; i < hz / 5; i++) tick()
+    return camera.camera.position.clone()
+  }
+  assert.ok(move(30).distanceTo(move(120)) < 0.01)
+  physics.world.free()
+})

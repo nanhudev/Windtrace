@@ -1,66 +1,116 @@
 import { PerspectiveCamera, Vector3 } from 'three'
-import { TUNE, clamp, damp } from '../core/config'
+import { TUNE, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
+
 export class ChaseCamera {
-  camera = new PerspectiveCamera(75, 1, 0.13, 320)
+  camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
   distance: number = TUNE.camera.distance
   fov: number = TUNE.camera.fov
   impact = 0
-  private actual = this.distance
-  private aim = new Vector3()
-  private arm = new Vector3()
-  private target = new Vector3()
+  private zoom = this.distance
+  private compression = 0
+  private yaw = 0
+  private pitch: number = TUNE.camera.pitch
+  private center = new Vector3()
+  private anchor = new Vector3()
+  private follow = new Vector3()
+  private lag = new Vector3()
+  private boom = new Vector3()
   private ready = false
+
   reset() {
     this.ready = false
     this.impact = 0
   }
+
   update(
     dt: number,
     position: Vector3,
     speed: number,
-    input: Input,
+    input: Pick<Input, 'yaw' | 'pitch'>,
     physics: Physics,
     cinema: number,
   ) {
-    this.target.copy(position)
-    this.target.y += 1.23
-    this.target.x += Math.cos(input.yaw) * (0.79 + cinema * TUNE.combat.cameraShoulder)
-    this.target.z -= Math.sin(input.yaw) * (0.79 + cinema * TUNE.combat.cameraShoulder)
-    if (!this.ready) {
-      this.aim.copy(this.target)
-      this.ready = true
+    this.center.copy(position)
+    this.center.y += 1.23
+    const starting = !this.ready || this.follow.distanceToSquared(this.center) > 9
+    if (starting) {
+      this.follow.copy(this.center)
+      this.yaw = input.yaw
+      this.pitch = input.pitch
+      this.zoom = this.distance
     } else {
-      this.aim.x = damp(this.aim.x, this.target.x, 38, dt)
-      this.aim.z = damp(this.aim.z, this.target.z, 38, dt)
-      this.aim.y = damp(this.aim.y, this.target.y, 20, dt)
+      this.follow.x = damp(this.follow.x, this.center.x, 25, dt)
+      this.follow.y = damp(this.follow.y, this.center.y, 15, dt)
+      this.follow.z = damp(this.follow.z, this.center.z, 25, dt)
+      this.zoom = damp(this.zoom, this.distance, 12, dt)
+
+      // Keep the rendered heading close to the input used by movement, even on flicks.
+      const turn = deltaAngle(this.yaw, input.yaw)
+      this.yaw += turn - clamp(turn * Math.exp(-36 * dt), -0.13, 0.13)
+      this.pitch =
+        input.pitch -
+        clamp((input.pitch - this.pitch) * Math.exp(-32 * dt), -0.09, 0.09)
     }
-    this.arm.set(
-      Math.sin(input.yaw) * Math.cos(input.pitch),
-      Math.sin(input.pitch),
-      Math.cos(input.yaw) * Math.cos(input.pitch),
+
+    this.impact *= Math.exp(-20 * dt)
+    this.lag.subVectors(this.follow, this.center)
+    const vertical = clamp(this.lag.y, -0.31, 0.31)
+    this.lag.y = 0
+    this.lag.clampLength(0, 0.24)
+    this.lag.y = vertical + this.impact * 0.062
+
+    const yawSin = Math.sin(this.yaw),
+      yawCos = Math.cos(this.yaw),
+      pitchCos = Math.cos(this.pitch),
+      shoulder = 0.67 + cinema * TUNE.combat.cameraShoulder,
+      distance = this.zoom - TUNE.combat.cameraPush * cinema
+    this.boom.set(
+      yawSin * pitchCos * distance + yawCos * shoulder,
+      Math.sin(this.pitch) * distance,
+      yawCos * pitchCos * distance - yawSin * shoulder,
     )
-    const wanted = this.distance - TUNE.combat.cameraPush * cinema,
-      limit = Math.max(
-        0.42,
-        Math.min(
-          wanted,
-          physics.cameraDistance(this.aim, this.arm, wanted + 0.1) - 0.065,
-        ),
-      )
-    this.actual = limit < this.actual ? limit : damp(this.actual, limit, 10, dt)
-    this.camera.position.copy(this.aim).addScaledVector(this.arm, this.actual)
-    this.impact *= Math.exp(-dt * 26)
-    this.camera.position.y += this.impact * 0.069
-    this.camera.lookAt(this.aim)
-    this.camera.rotateX(0.115)
-    const targetFov = clamp(this.fov + speed * 0.47 - cinema * TUNE.combat.cameraFovPulse, 72, 90)
-    this.camera.fov = damp(this.camera.fov, targetFov, 8, dt)
+    this.boom.add(this.lag)
+
+    const targetFov = clamp(
+      this.fov + speed * 0.42 - cinema * TUNE.combat.cameraFovPulse,
+      72,
+      90,
+    )
+    this.camera.fov = starting ? targetFov : damp(this.camera.fov, targetFov, 8, dt)
     this.camera.updateProjectionMatrix()
+    this.camera.rotation.set(0.105 - this.pitch, this.yaw, 0, 'YXZ')
+
+    // The entire near plane needs clearance, including the corners in wide viewports.
+    const halfHeight = Math.tan(this.camera.fov * Math.PI / 360),
+      radius = Math.max(
+        0.22,
+        this.camera.near * Math.hypot(1, halfHeight, halfHeight * this.camera.aspect) + 0.025,
+      )
+    for (let lift = 0; lift <= 1.5; lift += 0.75) {
+      this.anchor.copy(this.center)
+      this.anchor.y += lift
+      if (!physics.clearCameraAnchor(this.anchor, radius)) continue
+
+      const length = this.boom.length()
+      this.boom.multiplyScalar(1 / length)
+      const hit = physics.cameraDistance(this.anchor, this.boom, length, radius),
+        clearance = hit < length ? Math.max(0, hit - 0.028) : length,
+        required = length - clearance
+      this.compression = starting
+        ? required
+        : Math.max(required, damp(this.compression, 0, 8, dt))
+      this.camera.position
+        .copy(this.anchor)
+        .addScaledVector(this.boom, Math.max(0, length - this.compression))
+      this.ready = true
+      break
+    }
   }
+
   resize(w: number, h: number) {
-    this.camera.aspect = w / h
+    this.camera.aspect = w / Math.max(1, h)
     this.camera.updateProjectionMatrix()
   }
 }

@@ -5,6 +5,8 @@ import { TUNE, clamp, approach, deltaAngle } from './config'
 export async function initPhysics() {
   await RAPIER.init()
 }
+const solid = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+  scenery = RAPIER.QueryFilterFlags.ONLY_FIXED
 export class Physics {
   world = new RAPIER.World({ x: 0, y: -TUNE.move.gravity, z: 0 })
   character = this.world.createCharacterController(0.018)
@@ -89,6 +91,12 @@ export class Physics {
         }),
     )
   }
+  cameraHull(points: ReadonlyArray<readonly [number, number, number]>) {
+    const hull = RAPIER.ColliderDesc.convexHull(new Float32Array(points.flat()))
+    // Match the visible silhouette without adding contacts to gameplay.
+    if (hull)
+      this.world.createCollider(hull.setSensor(true).setCollisionGroups(0))
+  }
   tick(
     dt: number,
     dx: number,
@@ -154,7 +162,7 @@ export class Physics {
     this.character.computeColliderMovement(
       this.collider,
       { x: mx, y: this.vel.y * dt, z: mz },
-      undefined,
+      solid,
       undefined,
       (c) => c.handle !== this.collider.handle && !c.parent()?.isDynamic(),
     )
@@ -179,7 +187,7 @@ export class Physics {
       new RAPIER.Ray(from, dir),
       length,
       true,
-      undefined,
+      solid,
       undefined,
       this.collider,
       this.body,
@@ -187,7 +195,8 @@ export class Physics {
     )
     return hit ? hit.timeOfImpact : length
   }
-  cameraDistance(from: Vector3, dir: Vector3, length: number) {
+  cameraDistance(from: Vector3, dir: Vector3, length: number, radius = 0.21) {
+    this.cameraBall.radius = radius
     const hit = this.world.castShape(
       from,
       this.upright,
@@ -196,20 +205,38 @@ export class Physics {
       0.01,
       length,
       true,
-      undefined,
-      undefined,
-      this.collider,
-      this.body,
-      (c) => !c.parent()?.isDynamic(),
+      scenery,
     )
     return hit ? hit.time_of_impact : length
+  }
+  clearCameraAnchor(anchor: Vector3, radius: number) {
+    this.cameraBall.radius = radius
+    for (let pass = 0; pass <= 5; pass++) {
+      const obstacle = this.world.intersectionWithShape(
+        anchor,
+        this.upright,
+        this.cameraBall,
+        scenery,
+      )
+      if (!obstacle) return true
+      if (pass === 5) break
+      const contact = obstacle.contactShape(
+        this.cameraBall, anchor, this.upright, 0.01,
+      )
+      if (!contact) break
+      const push = Math.max(0, -contact.distance) + 0.025
+      anchor.x += contact.normal1.x * push
+      anchor.y += contact.normal1.y * push
+      anchor.z += contact.normal1.z * push
+    }
+    return false
   }
   freeSpawn(x: number, z: number) {
     return !this.world.intersectionWithShape(
       { x, y: height(x, z) + 0.8, z },
       this.upright,
       this.spawnBall,
-      undefined,
+      solid,
       undefined,
       this.collider,
       this.body,

@@ -3,21 +3,84 @@ import { clamp } from '../core/config'
 const vertex =
   'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}'
 const film = `
-uniform sampler2D frame,depthMap;uniform vec2 pixel;uniform float time,mono,vignette,quality,nearZ,farZ,impact;varying vec2 v;
-float luma(vec3 a){return dot(a,vec3(.2126,.7152,.0722));}
-float depth(vec2 uv){float d=texture2D(depthMap,uv).r;return nearZ*farZ/(farZ-d*(farZ-nearZ));}
-vec3 glow(vec2 uv){vec3 c=texture2D(frame,uv).rgb;return c*smoothstep(.94,2.65,luma(c));}
-vec3 filmic(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-vec3 srgb(vec3 x){return mix(12.92*x,1.055*pow(max(x,0.),vec3(1./2.4))-.055,step(.0031308,x));}
-void main(){vec3 c=texture2D(frame,v).rgb;float z=depth(v);float occ=0.;
- if(quality>.5&&z<37.){float radius=clamp(48./max(1.,z),2.,13.);for(int i=0;i<8;i++){float rotation=fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));float a=float(i)*.785398+rotation*6.28318;vec2 d=vec2(cos(a),sin(a))*pixel*radius;float dz=z-depth(v+d);occ+=smoothstep(.036,.26,dz)*(1.-smoothstep(.64,1.45,dz));}c*=1.-.30*occ/8.;}
- if(quality>.5){vec2 k=pixel*3.4;c+=.047*(glow(v+vec2(k.x,k.y))+glow(v+vec2(-k.x,k.y))+glow(v+vec2(k.x,-k.y))+glow(v-k));}
- float lum=luma(c);vec3 graded=mix(vec3(lum),c,1.03)*vec3(1.025,1.,.963);graded+=vec3(.002,.005,.006)*exp(-lum*3.);
- float hot=smoothstep(1.18,2.45,c.r)*smoothstep(.43,1.18,c.r-c.b)*smoothstep(.18,.55,c.g/max(.01,c.r));
- float grey=.008+pow(max(0.,lum),1.13)*1.12;vec3 bw=mix(vec3(grey*.96,grey*.985,grey),vec3(1.82,.51,.055)*min(2.3,lum+.20),hot*.94);
- c=mix(graded,bw,mono);float edge=pow(clamp(16.*v.x*v.y*(1.-v.x)*(1.-v.y),0.,1.),.32);c*=mix(1.,edge,vignette+mono*.17);
- c=srgb(filmic(c*.93));float grain=fract(sin(dot(gl_FragCoord.xy+floor(time*24.)*.49,vec2(12.9898,78.233)))*43758.5453)-.5;c+=grain*(.011+mono*.011);
- c+=impact*.025;gl_FragColor=vec4(c,1.);}
+uniform sampler2D frame, depthMap;
+uniform vec2 pixel;
+uniform float density, time, mono, vignette, quality, nearZ, farZ, impact;
+varying vec2 v;
+
+float luma(vec3 color) {
+  return dot(color, vec3(.2126, .7152, .0722));
+}
+float depth(vec2 uv) {
+  float d = texture2D(depthMap, uv).r;
+  return nearZ * farZ / (farZ - d * (farZ - nearZ));
+}
+float hash(vec2 p, float seed) {
+  vec3 q = fract(vec3(p, seed) * vec3(.1031, .11369, .13787));
+  q += dot(q, q.yzx + 19.19);
+  return fract((q.x + q.y) * q.z);
+}
+vec3 highlight(vec2 uv) {
+  vec3 color = texture2D(frame, uv).rgb;
+  return color * smoothstep(.78, 2.05, luma(color));
+}
+vec3 filmic(vec3 x) {
+  return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.);
+}
+vec3 srgb(vec3 x) {
+  return mix(12.92 * x, 1.055 * pow(max(x, 0.), vec3(1. / 2.4)) - .055, step(.0031308, x));
+}
+
+void main() {
+  vec3 color = texture2D(frame, v).rgb;
+  vec3 halo = vec3(0.);
+  if (quality > .5) {
+    float z = depth(v);
+    if (z < 37.) {
+      float radius = clamp(48. / max(1., z), 2., 13.);
+      float angle = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(.06711056, .00583715)))) * 6.28318;
+      float occlusion = 0.;
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * .785398 + angle;
+        vec2 offset = vec2(cos(a), sin(a)) * pixel * radius;
+        float dz = z - depth(v + offset);
+        occlusion += smoothstep(.036, .26, dz) * (1. - smoothstep(.64, 1.45, dz));
+      }
+      color *= 1. - .30 * occlusion / 8.;
+    }
+    vec2 spread = pixel * density * 5.;
+    vec2 x = vec2(spread.x, 0.);
+    vec2 y = vec2(0., spread.y);
+    halo = .25 * (highlight(v + x) + highlight(v - x) + highlight(v + y) + highlight(v - y));
+  }
+
+  float light = luma(color);
+  float shadows = 1. - smoothstep(.07, .43, light);
+  float highlights = smoothstep(.26, 1.4, light);
+  vec3 graded = mix(vec3(light), color, mix(.88, 1.02, highlights));
+  graded *= vec3(1.) + shadows * vec3(-.08, .025, .11) + highlights * vec3(.11, .038, -.085);
+  graded += shadows * vec3(.001, .0028, .004);
+  float bleed = max(0., luma(halo) - light * .58);
+  graded += halo * .10 + bleed * vec3(.22, .063, .024);
+
+  vec3 action = color + halo * .13;
+  float hot = smoothstep(1.18, 2.45, action.r) * smoothstep(.43, 1.18, action.r - action.b)
+    * smoothstep(.18, .55, action.g / max(.01, action.r));
+  float actionLight = luma(action);
+  float grey = .008 + pow(max(0., actionLight), 1.13) * 1.12;
+  vec3 bw = mix(vec3(.96, .985, 1.) * grey, vec3(1.82, .51, .055) * min(2.3, actionLight + .20), hot * .94);
+  vec3 display = srgb(filmic(max(vec3(0.), mix(graded, bw, mono)) * .93));
+
+  vec2 lens = (v * 2. - 1.) * vec2(.94, 1.08);
+  float edge = smoothstep(.40, 1.43, length(lens));
+  display *= 1. - edge * (vignette + mono * .14);
+  vec2 grainPoint = gl_FragCoord.xy / (density * 1.35);
+  float frameNumber = mod(floor(time * 24.), 1024.);
+  float grain = mix(hash(floor(grainPoint), frameNumber), hash(floor(grainPoint * .48), frameNumber + 31.), .32) - .5;
+  float midtone = luma(display);
+  display += grain * (mix(.015, .054, 4. * midtone * (1. - midtone)) + mono * .009);
+  gl_FragColor = vec4(display + impact * .025, 1.);
+}
 `
 export class Film {
   renderer: T.WebGLRenderer
@@ -58,6 +121,7 @@ export class Film {
         frame: { value: this.target.texture },
         depthMap: { value: this.target.depthTexture },
         pixel: { value: new T.Vector2() },
+        density: { value: 1 },
         time: { value: 0 },
         mono: { value: 0 },
         vignette: { value: 0.23 },
@@ -81,6 +145,7 @@ export class Film {
     this.renderer.setSize(ww, hh, false)
     this.target.setSize(ww, hh)
     this.mat.uniforms.pixel.value.set(1 / ww, 1 / hh)
+    this.mat.uniforms.density.value = ratio
   }
   setQuality(q: number) {
     this.quality = q
