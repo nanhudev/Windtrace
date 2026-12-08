@@ -14,6 +14,8 @@ const warningLead = 0.28
 const warningTail = 0.14
 const seamDuration = 0.29
 type CutSeam = { sprite: T.Sprite; axis: T.Vector3; time: number }
+type GroundContact = { center: T.Vector3; size: number; opacity: number }
+const maxContacts = 32
 type Particle = {
   home?: { from: T.Vector3; phase: number; last: boolean }
   fromParry?: boolean
@@ -39,11 +41,11 @@ export class Effects {
   sparks: T.InstancedMesh
   private marks = new Map<number, T.Sprite>()
   private warningFlare: T.CanvasTexture
-  private shadows = new Map<number, T.Mesh>()
-  private shadowMat: T.MeshBasicMaterial
+  private shadows = new Map<number, GroundContact>()
+  private shadowBatch: T.InstancedMesh
+  private shadowOpacity = new T.InstancedBufferAttribute(new Float32Array(maxContacts), 1)
   private flare: T.CanvasTexture
   private cutSeams: CutSeam[]
-  private quad = new T.PlaneGeometry(1, 1)
   debug: T.LineSegments
   private debugGeo = new T.BufferGeometry()
   constructor(public scene: T.Scene) {
@@ -109,14 +111,29 @@ export class Effects {
       c.fillStyle = g
       c.fillRect(0, 0, 128, 128)
     })
-    this.shadowMat = new T.MeshBasicMaterial({
+    const shadowMat = new T.MeshBasicMaterial({
       map: blob,
       transparent: true,
-      opacity: 0.74,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     })
+    shadowMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = 'attribute float contactOpacity; varying float contactAlpha;\n' +
+        shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\ncontactAlpha = contactOpacity;')
+      shader.fragmentShader = 'varying float contactAlpha;\n' +
+        shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= contactAlpha;')
+    }
+    const circles = new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+    circles.setAttribute('contactOpacity', this.shadowOpacity)
+    this.shadowOpacity.setUsage(T.DynamicDrawUsage)
+    this.shadowBatch = new T.InstancedMesh(circles, shadowMat, maxContacts)
+    this.shadowBatch.name = 'Actor ground contact'
+    this.shadowBatch.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    this.shadowBatch.frustumCulled = false
+    this.shadowBatch.count = 0
+    this.shadowBatch.renderOrder = 1
+    scene.add(this.shadowBatch)
     this.flare = tex((c) => {
       c.translate(64, 64)
       const g = c.createRadialGradient(0, 0, 1, 0, 0, 59)
@@ -270,20 +287,19 @@ export class Effects {
     scene.add(this.debug)
   }
   shadow(id: number, p: T.Vector3, ground: number, size: number) {
-    let m = this.shadows.get(id)
-    if (!m) {
-      m = new T.Mesh(this.quad, this.shadowMat.clone())
-      m.rotation.x = -Math.PI / 2
-      m.renderOrder = 1
-      this.scene.add(m)
-      this.shadows.set(id, m)
+    if (p.y - ground >= 2.4) {
+      this.hideShadow(id)
+      return
     }
-    m.position.set(p.x, ground + 0.047, p.z)
+    let spot = this.shadows.get(id)
+    if (!spot) {
+      spot = { center: V(), size: 0, opacity: 0 }
+      this.shadows.set(id, spot)
+    }
+    spot.center.set(p.x, ground + 0.047, p.z)
     const air = clamp(p.y - ground, 0, 2)
-    ;(m.material as T.MeshBasicMaterial).opacity =
-      (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
-    m.scale.set(size * (1 + 0.18 * air), size * 0.82 * (1 + 0.18 * air), 1)
-    m.visible = p.y - ground < 2.4
+    spot.opacity = (0.17 + 0.35 * groundSun(p.x, p.z)) * Math.exp(-1.1 * air)
+    spot.size = size * (1 + 0.18 * air)
   }
   warn(id: number, base: T.Vector3, tip: T.Vector3, secondsToCue: number) {
     let mark = this.marks.get(id)
@@ -334,8 +350,8 @@ export class Effects {
     }
   }
   hideShadow(id: number) {
-    const m = this.shadows.get(id)
-    if (m) m.visible = false
+    const spot = this.shadows.get(id)
+    if (spot) spot.opacity = 0
   }
   remove(id: number) {
     const mark = this.marks.get(id)
@@ -344,28 +360,42 @@ export class Effects {
       mark.material.dispose()
       this.marks.delete(id)
     }
-    const contact = this.shadows.get(id)
-    if (contact) {
-      ;(contact.material as T.Material).dispose()
-      contact.removeFromParent()
-    }
     this.shadows.delete(id)
   }
-  burst(p: T.Vector3, n: number, power: number, parry: boolean) {
+  whiteSparks(point: T.Vector3, count: number) {
+    this.burst(point, count, 0.78, false, true)
+  }
+  windStep(at: T.Vector3, direction: T.Vector3) {
+    for (let i = 0; i < 15; i++) {
+      const side = (Math.random() - 0.5) * 2.1
+      const life = 0.17 + Math.random() * 0.21
+      this.particles.push({
+        p: at.clone().addScaledVector(up, 0.15).addScaledVector(direction, Math.random() * 0.5),
+        v: new T.Vector3(direction.z * side, 1.3 + Math.random(), -direction.x * side)
+          .addScaledVector(direction, -1.4 - Math.random() * 3.5),
+        t: life,
+        max: life,
+        size: 0.026 + Math.random() * 0.041,
+        color: new T.Color(0.84, 1.25, 0.94),
+      })
+    }
+  }
+  burst(p: T.Vector3, n: number, power: number, gold: boolean, white = false) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2,
         vy = 0.1 + Math.random() * 0.86,
         sp = (1 + Math.random() * 5) * power,
         max = 0.14 + Math.random() * 0.31
       this.particles.push({
-        fromParry: parry,
+        fromParry: gold,
         p: p.clone(),
         v: new T.Vector3(Math.cos(a), vy, Math.sin(a)).multiplyScalar(sp),
         t: max,
         max,
         size: (0.045 + Math.random() * 0.12) * power,
-        color: parry
+        color: gold
           ? new T.Color(3.9, 1.1 + Math.random() * 1.5, 0.16)
+          : white ? new T.Color(2.45, 2.68, 2.8)
           : new T.Color(1.4 + Math.random(), 1.15, 0.63),
       })
     }
@@ -489,11 +519,26 @@ export class Effects {
   resetField() {
     this.haloTime = this.shineTime = this.ringTime = 0
     this.windSlash.clear()
+    this.shadows.clear()
     for (const seam of this.cutSeams) seam.time = 0
     this.update(0)
   }
   update(dt: number) {
     this.windSlash.update(dt)
+    let contacts = 0
+    tmp.quaternion.identity()
+    for (const spot of this.shadows.values()) {
+      if (spot.opacity <= 0 || contacts === maxContacts) continue
+      tmp.position.copy(spot.center)
+      tmp.scale.set(spot.size, 1, spot.size * 0.82)
+      tmp.updateMatrix()
+      this.shadowBatch.setMatrixAt(contacts, tmp.matrix)
+      this.shadowOpacity.setX(contacts++, spot.opacity)
+    }
+    this.shadowBatch.count = contacts
+    this.shadowBatch.visible = contacts > 0
+    this.shadowBatch.instanceMatrix.needsUpdate = true
+    this.shadowOpacity.needsUpdate = true
     for (const seam of this.cutSeams) {
       seam.time = Math.max(0, seam.time - dt)
       seam.sprite.visible = seam.time > 0

@@ -188,6 +188,15 @@ export class Sound {
     )
     this.tone(1650, 2420, 0.27, 0.11, 'sine', 0.065)
   }
+  guard() {
+    this.air(1500, 460, 0.088, 0.35, 1.15)
+    this.tone(156, 70, 0.12, 0.38, 'triangle')
+    this.tone(690, 530, 0.08, 0.08, 'sine', 0.013)
+  }
+  windStep() {
+    this.air(500, 2340, 0.18, 0.26, 0.68)
+    this.air(810, 290, 0.14, 0.21, 1.04)
+  }
   step(stone: boolean) {
     this.air(
       stone ? 2350 : 1800,

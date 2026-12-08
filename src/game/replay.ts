@@ -5,6 +5,7 @@ import type { Interface } from '../ui/interface'
 import type { Film } from '../render/film'
 import { report, screenshot } from '../core/capture'
 import { TUNE, deltaAngle } from '../core/config'
+import { turnCamera } from './replay-input'
 import { walkingRoute } from './replay-route'
 let mode = '',
   done = false,
@@ -172,7 +173,6 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
     motionFilm = _film
     _film.canvas.style.objectFit = 'contain'
   }
-  g.input.grab = () => {}
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
     if (name === 'cue') {
@@ -279,13 +279,7 @@ export function beforeTick(g: Run) {
   const wanted = Math.atan2(-aimDir.x, -aimDir.z),
     dy = deltaAngle(g.input.yaw, wanted)
   if (Math.abs(dy) > 0.018)
-    g.input.canvas.dispatchEvent(
-      new MouseEvent('mousemove', {
-        bubbles: true,
-        movementX:
-          -Math.max(-0.14, Math.min(0.14, dy)) / 0.00235 / g.input.sensitivity,
-      }),
-    )
+    turnCamera(g.input,-Math.max(-.14,Math.min(.14,dy))/.00235/g.input.sensitivity)
   if (g.elapsed - lastMove > 1.4) {
     maxMove = Math.max(maxMove, p.distanceTo(lastPos))
     if (dist > 3.4 && p.distanceTo(lastPos) < 0.6) {
@@ -524,7 +518,7 @@ export function afterFrame(
     const ext = f.renderer
       .getContext()
       .getExtension('WEBGL_debug_renderer_info')
-    void report(mode === 'benchmark' ? 'V02-performance' : 'V02-journey', {
+    void report(mode === 'benchmark' ? 'V03-performance' : 'V03-journey', {
       result: g.mode,
       time: g.elapsed,
       seed: g.seed,

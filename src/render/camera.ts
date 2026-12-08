@@ -13,6 +13,7 @@ export class ChaseCamera {
   private yaw = 0
   private pitch = TUNE.camera.pitch - TUNE.camera.framingTilt
   private viewProgress = 0
+  private eyeRetreat = 0
   private center = new Vector3()
   private anchor = new Vector3()
   private follow = new Vector3()
@@ -24,9 +25,14 @@ export class ChaseCamera {
     return this.viewProgress >= 0.72
   }
 
+  get eyeBlend() {
+    return this.viewProgress ** 2 * (3 - 2 * this.viewProgress)
+  }
+
   reset() {
     this.ready = false
     this.impact = 0
+    this.eyeRetreat = 0
   }
 
   update(
@@ -36,6 +42,7 @@ export class ChaseCamera {
     input: Pick<Input, 'yaw' | 'pitch' | 'firstPerson'>,
     physics: Physics,
     cinema: number,
+    hitDirection?: Vector3,
   ) {
     this.center.copy(position)
     this.center.y += 1.23
@@ -45,7 +52,7 @@ export class ChaseCamera {
     this.viewProgress = starting
       ? view
       : approach(this.viewProgress, view, dt * 4.6)
-    const eye = this.viewProgress ** 2 * (3 - 2 * this.viewProgress),
+    const eye = this.eyeBlend,
       chase = 1 - eye
     this.center.y += (TUNE.camera.firstPerson.eyeHeight - 1.23) * eye
 
@@ -81,6 +88,26 @@ export class ChaseCamera {
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
       shoulder = 0.67 + cinema * TUNE.combat.cameraShoulder,
       distance = this.zoom + 0.17 * sprint * chase - TUNE.combat.cameraPush * cinema
+
+    // Move the eye backward a little when a nearby actor fills the lens.
+    let retreat = 0
+    if (view > 0) {
+      for (const actor of physics.crowd) {
+        if (
+          actor.state === 'dead' ||
+          this.center.y > actor.pos.y + actor.spec.h + 0.2 ||
+          this.center.y < actor.pos.y - 0.15
+        ) continue
+        const x = actor.pos.x - this.center.x,
+          z = actor.pos.z - this.center.z,
+          forward = -(x * yawSin + z * yawCos),
+          side = Math.abs(x * yawCos - z * yawSin),
+          coverage = 1 - clamp((side - actor.spec.r) / 0.32, 0, 1)
+        if (forward >= -0.1)
+          retreat = Math.max(retreat, clamp(actor.spec.r + 0.88 - forward, 0, 0.48) * coverage)
+      }
+    }
+    this.eyeRetreat = starting ? retreat : damp(this.eyeRetreat, retreat, retreat > this.eyeRetreat ? 23 : 9, dt)
     this.boom
       .set(
         yawSin * pitchCos * distance + yawCos * shoulder,
@@ -89,10 +116,13 @@ export class ChaseCamera {
       )
       .multiplyScalar(chase)
       .add(this.lag)
+    this.boom.x += yawSin * this.eyeRetreat * eye
+    this.boom.z += yawCos * this.eyeRetreat * eye
+    if (hitDirection) this.boom.addScaledVector(hitDirection, this.impact * (0.046 - eye * 0.025))
 
     const targetFov = clamp(
-      this.fov + speed * (0.42 - eye * 0.24)
-        + sprint * (2.6 - 1.45 * eye) * (1 - cinema) - cinema * TUNE.combat.cameraFovPulse,
+      this.fov + speed * (0.42 - eye * 0.24) +
+        sprint * (2.6 - 1.45 * eye) * (1 - cinema) - cinema * TUNE.combat.cameraFovPulse,
       72,
       90,
     )

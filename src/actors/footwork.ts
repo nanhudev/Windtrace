@@ -1,0 +1,121 @@
+import { Euler, Object3D, Quaternion, Vector3 } from 'three'
+import { clamp } from '../core/config'
+import type { Physics } from '../core/physics'
+import { height } from '../world/terrain'
+import { solveLimb, worldRotation } from './limbs'
+
+const goal = new Vector3(), pole = new Vector3(), heading = new Vector3()
+const sideAxis = new Vector3(), frontAxis = new Vector3()
+const tilt = new Euler(), rotation = new Quaternion(), rootQ = new Quaternion()
+const up = new Vector3(0, 1, 0), surfaceUp = new Vector3(), slope = new Quaternion()
+const ease = (x: number) => {
+  const t = clamp(x, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+class Foot {
+  at = new Vector3()
+  from = new Vector3()
+  normal = new Vector3(0, 1, 0)
+  planted = false
+  ready = false
+}
+
+export class Footwork {
+  ground?: Pick<Physics, 'footGround'>
+  readonly contacts: Vector3[] = []
+  private feet = [new Foot(), new Foot()]
+  private lastMode = ''
+
+  constructor(private root: Object3D, private n: Record<string, Object3D>) {}
+
+  reset() {
+    this.lastMode = ''
+    this.contacts.length = 0
+    for (const f of this.feet) f.ready = f.planted = false
+  }
+
+  step(
+    dt: number, cycle: number, speed: number, stance: number, air: number,
+    stage: number, phase: number, dead: number, pace: number, stride: number,
+    velocity: Vector3, brake: number, dash: number,
+  ) {
+    const root = this.root, n = this.n
+    this.contacts.length = 0
+    const drive = stage >= 0
+    const mode = drive ? 'cut' + stage : speed > .28 ? 'gait' : 'rest'
+    const plantStrength = (1 - air) * (1 - dead) * (1 - clamp(dash * 1.9, 0, 1))
+    const duty = .45 - (.285 - .02 * stance) * pace
+    root.getWorldQuaternion(rootQ)
+    sideAxis.set(1, 0, 0).applyQuaternion(rootQ)
+    frontAxis.set(0, 0, 1).applyQuaternion(rootQ)
+    heading.copy(velocity.lengthSq() > .045 ? velocity : frontAxis).normalize()
+
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1, key = i === 0 ? 'R' : 'L'
+      const foot = this.feet[i], ankle = n['Foot' + key]
+      const gait = (cycle + i * .5) % 1
+      const lead = (i === 0) !== (stage === 1)
+      const retract = stage === 2 && !lead
+      const start = retract ? .018 : drive ? (lead ? (stage === 2 ? .24 : .10) : .46) : duty
+      const end = retract ? .29 : drive ? (lead ? .48 : .95) : 1
+      const clock = drive ? phase : gait
+      const u = clamp((clock - start) / (end - start), 0, 1)
+      const lifted = clock > start && clock < end && mode !== 'rest'
+      const extension = drive ? (lead ? .39 : retract ? -.24 : -.10)
+        : mode === 'rest' ? .11 * brake : stride * duty * .53
+
+      goal.copy(root.position)
+        .addScaledVector(sideAxis, side * (.124 + .062 * stance + .026 * brake) * root.scale.x)
+        .addScaledVector(frontAxis, -side * .13 * stance)
+        .addScaledVector(drive ? frontAxis : heading, extension)
+      const p = root.position
+      const ground = height(p.x, p.z)
+      const surface = Math.abs(p.y - ground) < .2 ? height(goal.x, goal.z) + (p.y - ground) : p.y
+      goal.y = surface
+      surfaceUp.copy(up)
+      if (air < .30 && dead < .1 && dash < .25) this.ground?.footGround(goal, surfaceUp)
+      goal.y += .083 * root.scale.x
+
+      if (!foot.ready || dt === 0 || plantStrength < .08) {
+        ankle.getWorldPosition(foot.at)
+        foot.from.copy(foot.at)
+        foot.planted = false
+        foot.ready = true
+      }
+      if (mode !== this.lastMode) {
+        ankle.getWorldPosition(foot.at)
+        foot.from.copy(foot.at)
+        foot.planted = false
+      }
+      if (lifted) {
+        if (foot.planted) foot.from.copy(foot.at)
+        foot.planted = false
+        foot.at.lerpVectors(foot.from, goal, ease(u))
+        foot.at.y += Math.sin(Math.PI * u) ** 1.4 * (drive ? .13 : .14 + .27 * pace * (1 - .26 * stance))
+      } else if (mode === 'rest' || plantStrength < .38) {
+        foot.at.lerp(goal, 1 - Math.exp(-(8 + 6 * brake) * dt))
+        foot.normal.lerp(surfaceUp, 1 - Math.exp(-20 * dt)).normalize()
+        foot.planted = true
+      } else {
+        if (!foot.planted && (!drive || u >= .94)) {
+          foot.at.copy(goal)
+          foot.normal.copy(surfaceUp)
+          if (plantStrength > .68 && speed > .52 && dt > 0) this.contacts.push(foot.at)
+        }
+        foot.planted = true
+      }
+
+      pole.copy(root.position).addScaledVector(sideAxis, side * .21)
+        .addScaledVector(heading, .77)
+      pole.y += .44
+      solveLimb(n['Thigh' + key], n['Shin' + key], ankle, foot.at, pole, plantStrength, root.scale.x)
+      const toe = lifted ? -.24 * Math.sin(u * 2 * Math.PI) * (drive ? .64 : pace)
+        : gait < duty ? .16 * ease((gait - duty * .56) / (duty * .44)) * pace : 0
+      rotation.setFromEuler(tilt.set(toe, 0, -side * .024)).premultiply(rootQ)
+      if (!lifted) rotation.premultiply(slope.setFromUnitVectors(up, foot.normal))
+      worldRotation(ankle, rotation, plantStrength)
+    }
+    this.lastMode = mode
+  }
+}

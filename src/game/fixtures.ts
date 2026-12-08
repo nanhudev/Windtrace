@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { turnCamera } from './replay-input'
 import { Run } from './run'
 import { TUNE, WIND_SLASH_STAGE } from '../core/config'
 import { height } from '../world/terrain'
@@ -194,6 +195,35 @@ export async function mechanics(g: Run) {
     parries: g.parries,
   })
   begin()
+  const early = g.spawn('roamer', 0, 3.33)
+  early.face = 0
+  early.wind()
+  sendQ(true)
+  tick(42)
+  const heldPastWindow = g.sword.guarding && g.sword.guardLeft === 0
+  tick(72)
+  sendQ(false)
+  record('按住 Q 越过弹反窗仍可普通格挡并减伤 70%',
+    heldPastWindow && g.parries === 0 &&
+      g.hp === 100 - Math.round(early.spec.damage * TUNE.combat.blockDamage) &&
+      g.events.some((event) => event.name === 'block') &&
+      g.guardFeedback === 'early',
+    { hp: g.hp, heldPastWindow, feedback: g.guardFeedback },
+  )
+  begin()
+  const stepFrom = g.physics.pos.clone()
+  g.input.keys.add('KeyD')
+  document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft' }))
+  tick(1)
+  const stepping = g.dodgeTime > 0 && g.hero.lastPose === 'dodge'
+  tick(48)
+  g.input.keys.clear()
+  record('持刀时 Shift 触发定向风步并回到常态',
+    stepping && g.dodgeTime === 0 && g.physics.pos.x - stepFrom.x > 1.5 &&
+      g.events.some((event) => event.name === 'wind-step'),
+    { stepping, moved: g.physics.pos.x - stepFrom.x, pose: g.hero.lastPose },
+  )
+  begin()
   const late = g.spawn('roamer', 0, 3.33)
   late.face = 0
   late.wind()
@@ -251,10 +281,7 @@ export async function mechanics(g: Run) {
     yawStart = g.input.yaw
   g.input.keys.add('KeyD')
   for (let j = 0; j < 76; j++) {
-    if (j === 1)
-      g.input.canvas.dispatchEvent(
-        new MouseEvent('mousemove', { bubbles: true, movementX: 57 }),
-      )
+    if (j === 1) turnCamera(g.input,57)
     g.tick(TUNE.step)
   }
   g.input.keys.clear()
@@ -332,7 +359,7 @@ export async function mechanics(g: Run) {
   } catch (error) {
     record('音频渲染', false, String(error))
   }
-  await report('V02-combat', {
+  await report('V03-combat', {
     passed: cases.filter((c) => c.pass).length,
     total: cases.length,
     cases,

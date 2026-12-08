@@ -139,6 +139,10 @@ export class Enemy {
   combo = 0
   knock = new Vector3()
   hitFlash = 0
+  get armored() {
+    return this.kind === 'duelist' &&
+      (this.state === 'windup' || this.state === 'swing')
+  }
   removed = false
   constructor(
     public id: number,
@@ -169,7 +173,7 @@ export class Enemy {
     this.enter(
       'windup',
       this.spec.wind *
-        (this.kind === 'duelist' ? [1, 0.6, 1.43][this.combo] : 1),
+        (this.kind === 'duelist' ? [1.22, 0.76, 1.64][this.combo] : 1),
     )
   }
   get phase() {
@@ -193,15 +197,17 @@ export class Enemy {
   take(n: number, kx: number, kz: number, power: number) {
     if (this.state === 'dead') return false
     this.wake()
+    const rooted = this.armored
     this.hp = Math.max(0, this.hp - n)
-    this.hitFlash = 0.11
-    this.knock.set(kx * power, 0, kz * power)
+    this.hitFlash = 0.084
+    this.knock.set(kx * power, 0, kz * power).multiplyScalar(rooted ? 0.08 : 1)
     if (this.hp <= 0) {
       this.enter('dead', 0.62)
       return true
     }
     if (
       this.state !== 'broken' &&
+      !rooted &&
       (this.kind !== 'guardian' || this.state !== 'windup' || power > 6)
     )
       this.enter('stagger', power > 5 ? 0.28 : 0.15)
@@ -249,7 +255,6 @@ export class Enemy {
       return
     }
     this.ready = Math.max(0, this.ready - dt)
-    this.hitFlash = Math.max(0, this.hitFlash - dt)
     const dx = target.x - this.pos.x,
       dz = target.z - this.pos.z,
       d = Math.max(0.001, Math.hypot(dx, dz)),

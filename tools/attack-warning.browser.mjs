@@ -131,9 +131,6 @@ try {
           check.cueDismissed = !marker?.visible
           // Set the target below the execution threshold while exercising the real input path.
           enemy.hp = 10
-          const p = this.physics.pos
-          check.reachEnemy = this.spawn('roamer', p.x, p.z - 5.6)
-          check.reachEnemy.enter('broken', 20)
           hold('parry', 'execute')
         }
       } else if (check.next === 'execute' && this.windSlashExecuted) {
@@ -148,10 +145,9 @@ try {
         }
         if (seam) hold('wind-slash-seam', 'trail', seam)
       } else if (check.next === 'trail' &&
-        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.68
+        this.sword.stage === WIND_SLASH_STAGE && this.sword.phase >= 0.54
       ) {
-        check.reachHp = check.reachEnemy.hp
-        hold('wind-slash-wave', 'done', this.effects.windSlash.mesh)
+        hold('wind-slash-trail', 'done', this.effects.windSlash.mesh)
       }
     }
   })
@@ -189,24 +185,21 @@ try {
     anchorError: details.anchorError,
   }))
 
-  await page.getByText('大斜斩').waitFor()
+  await page.locator('.hint').getByText('大斜斩').waitFor()
   await page.keyboard.press('e')
   await resume()
   const seamPixels = await capture('wind-slash-seam')
   await page.getByText('斩杀', { exact: true }).waitFor()
-  await page.getByText('−10 HP', { exact: true }).waitFor()
   await resume()
-  const wavePixels = await capture('wind-slash-wave')
-  assert.ok(wavePixels >= 1500, 'The extended wave must read against desaturated scenery')
+  const trailPixels = await capture('wind-slash-trail')
+  assert.ok(trailPixels >= 250, 'The diagonal ribbon must read against desaturated scenery')
   const execution = await page.evaluate(() => window.warningCheck.execution)
   assert.equal(execution.stage, execution.expectedStage)
   assert.equal(execution.enemyHp, 0)
   assert.ok(execution.slow > 0 && execution.film > 0.7)
-  assert.equal(await page.evaluate(() => window.warningCheck.reachHp), 20)
-  await page.getByText('−42 HP', { exact: true }).waitFor()
-  console.log(JSON.stringify({ seamPixels, wavePixels, execution, reachDamage: 32 }))
+  console.log(JSON.stringify({ seamPixels, trailPixels, execution }))
 
-  for (const [mode, receipt] of [['mechanics', 'V02-combat'], ['systems', 'V02-systems']]) {
+  for (const [mode, receipt] of [['mechanics', 'V03-combat'], ['systems', 'V03-systems']]) {
     const response = page.waitForResponse(
       (reply) => reply.url().endsWith('/__windtrace_capture?name=' + receipt + '.json'),
       { timeout: 60_000 },

@@ -1,3 +1,5 @@
+import { brocadeMaps } from './brocade.mjs'
+import { makeTraveler, roundActorLoft, roundMask, softenActor } from './traveler.mjs'
 import fs from 'node:fs'
 import { Model, maps, texKinds } from './sculpt.mjs'
 fs.mkdirSync('public/assets', { recursive: true })
@@ -134,8 +136,37 @@ function katana(m, hand, mats, kind) {
   m.node('BladeTip', n, [kind === 'guardian' ? .09 : kind === 'roamer' ? .22 : .064, 0, kind === 'guardian' ? 1.58 : length])
   return n
 }
+function saya(m,pelvis,dark,gold,kind) {
+    const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
+    m.node('Mouth',sheath,[0,.104,0])
+    // The steel can slide parallel to the socket through every section of the saya.
+    // The center follows its curve so the last handspan can taper to the point.
+    const roamer = kind === 'roamer'
+    const sections = roamer ? [
+      [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
+      [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
+    ] : [
+      [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
+      [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
+      [-.35,.070,.032,.022], [.095,.074,.033,.018]
+    ]
+    const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
+      y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
+    ])
+    m.loft(sheath,dark,[...sections,...lining],12)
+    const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
+    for (const [y, bandHeight] of bands) {
+      const j = sections.findIndex(r => r[0] >= y)
+      const left = sections[Math.max(0,j-1)], right = sections[j]
+      const f = (y-left[0])/(right[0]-left[0] || 1)
+      const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
+      const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
+      const lip = [y+bandHeight,...band.slice(1)]
+      const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
+      m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
+    }
+}
 const palettes = {
-  traveler: ['263f43', '17282f', 'd85134', 'b69a58', '6b7e77'],
   roamer: ['788456', '364b40', 'cc8742', 'a6945d', '8c9f83'],
   guardian: ['858d81', '414c4b', 'bc6536', 'b39458', 'aab4a6'],
   duelist: ['334b51', '252d36', 'b54532', 'ddbb79', '7e8b8c'],
@@ -158,10 +189,11 @@ function humanoid(kind) {
     steel = mat('Spine steel', '788d91', 'iron', 0.4, 0.87),
     light = mat('Honed edge', 'e0ebdd', 'iron', 0.22, 0.91),
     mask = mat('Hood interior', '1b2727', 'leather', 0.85)
+  const loft = (node, mat, profile, sides, warp) => roundActorLoft(m,node,mat,profile,sides,warp)
   const pelvis = m.node('Pelvis', 0, [0, 0.84, 0]),
     chest = m.node('Chest', pelvis, [0, 0.04, 0]),
     head = m.node('Head', chest, [0, 0.6, 0.025])
-  m.loft(
+  loft(
     chest,
     dark,
     [
@@ -178,7 +210,7 @@ function humanoid(kind) {
       leg = m.node('Thigh' + k, pelvis, [s * 0.125, -0.015, 0]),
       shin = m.node('Shin' + k, leg, [0, -0.37, 0]),
       foot = m.node('Foot' + k, shin, [0, -0.35, 0])
-    m.loft(
+    loft(
       leg,
       dark,
       [
@@ -188,7 +220,7 @@ function humanoid(kind) {
       ],
       7,
     )
-    m.loft(
+    loft(
       shin,
       wood,
       [
@@ -200,7 +232,7 @@ function humanoid(kind) {
       7,
     )
     for (const y of [-0.2, -0.09])
-      m.loft(
+      loft(
         shin,
         stone,
         [
@@ -209,7 +241,7 @@ function humanoid(kind) {
         ],
         7,
       )
-    m.loft(
+    loft(
       foot,
       wood,
       [
@@ -224,7 +256,7 @@ function humanoid(kind) {
       fore = m.node('Fore' + k, arm, [0, -0.285, 0]),
       hand = m.node('Hand' + k, fore, [0, -0.26, 0])
     pairs[k] = { leg, shin, foot, arm, fore, hand }
-    m.loft(
+    loft(
       arm,
       cloak,
       [
@@ -235,7 +267,7 @@ function humanoid(kind) {
       ],
       7,
     )
-    m.loft(
+    loft(
       fore,
       dark,
       [
@@ -245,7 +277,7 @@ function humanoid(kind) {
       ],
       7,
     )
-    m.loft(
+    loft(
       fore,
       gold,
       [
@@ -254,7 +286,7 @@ function humanoid(kind) {
       ],
       7,
     )
-    m.loft(
+    loft(
       hand,
       wood,
       [
@@ -265,7 +297,7 @@ function humanoid(kind) {
       7,
     )
   }
-  m.loft(
+  loft(
     chest,
     wood,
     [
@@ -274,7 +306,7 @@ function humanoid(kind) {
     ],
     10,
   )
-  m.loft(
+  loft(
     chest,
     red,
     [
@@ -285,14 +317,14 @@ function humanoid(kind) {
   )
   // Draped, pleated, open-front cape. Separate collar, hems and secondary panels move under inertia.
   const cape = m.node('Cape', chest, [0, 0.46, -0.02]),
-    N = 18,
+    N = 32,
     rows = []
   const capeRing = (j, i) => {
     const a = 0.73 + ((Math.PI * 2 - 1.46) * i) / N,
       widths = [0.2, 0.37, 0.405, 0.49, 0.54],
       depths = [0.13, 0.217, 0.255, 0.29, 0.35],
       ys = [0.085, -0.025, -0.22, -0.5, -0.76]
-    const fold = i % 2 === 0 ? 1.045 : 0.958,
+    const fold = 1 + .027 * Math.sin(a * 10) + .013 * Math.sin(a * 7 + j * .75),
       back = (1 - Math.cos(a)) * 0.5
     return [
       Math.sin(a) * widths[j] * fold,
@@ -305,7 +337,7 @@ function humanoid(kind) {
     rows.push(Array.from({ length: N + 1 }, (_, i) => capeRing(j, i)))
   for (let j = 0; j < 4; j++)
     for (let i = 0; i < N; i++) {
-      const v = 0.87 + 0.12 * ((i % 3) / 2)
+      const v = 0.95 + .035 * Math.sin(i / N * Math.PI * 5)
       m.quad(
         cape,
         cloak,
@@ -339,7 +371,7 @@ function humanoid(kind) {
         [0, y - 0.052, -0.338],
       )
   }
-  m.loft(
+  loft(
     chest,
     red,
     [
@@ -368,7 +400,7 @@ function humanoid(kind) {
     [0.12, -0.132, -0.31],
   )
   if (kind === 'guardian') {
-    m.loft(
+    loft(
       head,
       stone,
       [
@@ -379,7 +411,7 @@ function humanoid(kind) {
       ],
       7,
     )
-    m.loft(
+    loft(
       chest,
       stone,
       [
@@ -390,7 +422,7 @@ function humanoid(kind) {
       8,
     )
     for (const s of [-1, 1])
-      m.loft(
+      loft(
         pairs[s < 0 ? 'R' : 'L'].arm,
         stone,
         [
@@ -409,12 +441,12 @@ function humanoid(kind) {
       [0.48, 0.103, 0.128, 0.04, -0.116],
       [0.49, 0.025, 0.064, 0.075, -0.32],
     ]
-    m.loft(hood, cloak, shape, 11, (p, i, j, a) => [
+    loft(hood, cloak, shape, 11, (p, i, j, a) => [
       p[0],
       p[1] + (j === 0 ? 0.115 * Math.cos(a) : 0),
       p[2] + (j === 1 ? 0.035 * Math.cos(a) : 0),
     ])
-    // Angular inset with ochre piping and a forward brow.
+    // A rounded recessed mask and set-in ochre binding follow the brow.
     const outline = [
       [-0.191, 0.194, 0.234],
       [-0.121, 0.294, 0.259],
@@ -425,17 +457,7 @@ function humanoid(kind) {
       [-0.093, 0.043, 0.2],
       [-0.17, 0.117, 0.218],
     ]
-    for (let i = 0; i < outline.length; i++) {
-      const a = outline[i],
-        b = outline[(i + 1) % outline.length]
-      m.tri(hood, mask, [0, 0.16, 0.264], b, a)
-      const outer = (v) => [
-        v[0] * 1.082,
-        0.15 + (v[1] - 0.15) * 1.1,
-        v[2] - 0.002,
-      ]
-      m.quad(hood, gold, a, b, outer(b), outer(a))
-    }
+    roundMask(m,hood,mask,gold,outline)
     for (const side of [-1, 1]) {
       const xx = side * 0.085
       m.quad(
@@ -449,7 +471,7 @@ function humanoid(kind) {
     }
     if (kind === 'duelist') {
       for (const s of [-1, 1])
-        m.loft(
+        loft(
           head,
           gold,
           [
@@ -462,7 +484,7 @@ function humanoid(kind) {
     }
     if (kind === 'roamer') {
       for (const s of [-1, 1])
-        m.loft(
+        loft(
           head,
           wood,
           [
@@ -495,7 +517,7 @@ function humanoid(kind) {
     )
   }
   const pouch = m.node('TravelPouch', pelvis, [-0.31, -0.045, -0.155])
-  m.loft(
+  loft(
     pouch,
     wood,
     [
@@ -506,7 +528,7 @@ function humanoid(kind) {
     ],
     7,
   )
-  m.loft(
+  loft(
     pouch,
     gold,
     [
@@ -516,7 +538,7 @@ function humanoid(kind) {
     7,
   )
   const seam = m.node('ScarfKnot', chest, [0.14, 0.465, -0.198])
-  m.loft(
+  loft(
     seam,
     red,
     [
@@ -547,7 +569,7 @@ function humanoid(kind) {
       )
     }
     for (let j = 0; j < 3; j++)
-      m.loft(
+      loft(
         head,
         stone,
         [
@@ -577,7 +599,7 @@ function humanoid(kind) {
     )
     for (let j = 0; j < 6; j++) {
       const dx = 0.12 + (j % 3) * 0.05
-      m.loft(
+      loft(
         pairs.L.arm,
         cloak,
         [
@@ -593,7 +615,7 @@ function humanoid(kind) {
     for (const side of [-1, 1]) {
       const part = pairs[side < 0 ? 'R' : 'L'].arm
       for (let j = 0; j < 2; j++)
-        m.loft(
+        loft(
           part,
           stone,
           [
@@ -604,7 +626,7 @@ function humanoid(kind) {
           7,
         )
     }
-    m.loft(
+    loft(
       chest,
       red,
       [
@@ -615,44 +637,9 @@ function humanoid(kind) {
     )
   }
   if (kind !== 'guardian') {
-    const sheath = m.node('Sheath', pelvis, [.246,.082,.012])
-    m.node('Mouth',sheath,[0,.104,0])
-    if (kind !== 'traveler') {
-      // The steel can slide parallel to the socket through every section of the saya.
-      // The center follows its curve so the last handspan can taper to the point.
-      const roamer = kind === 'roamer'
-      const sections = roamer ? [
-        [-1.301,.060,.031,.21], [-1.22,.114,.045,.166],
-        [-.86,.213,.064,.096], [-.45,.212,.065,.090], [.098,.211,.064,.090]
-      ] : [
-        [-1.387,.018,.015,.064], [-1.347,.035,.021,.064],
-        [-1.235,.049,.028,.054], [-.85,.060,.030,.037],
-        [-.35,.070,.032,.022], [.095,.074,.033,.018]
-      ]
-      const lining = [...sections].reverse().map(([y,rx,rz,x], i) => [
-        y+(i === sections.length-1 ? .004 : 0), rx*.96, rz*.94, x
-      ])
-      m.loft(sheath,dark,[...sections,...lining],12)
-      const bands = roamer ? [[-1.25,.009],[-.37,.018],[.077,.027]] : [[-1.364,.012],[-.28,.014],[.079,.025]]
-      for (const [y, bandHeight] of bands) {
-        const j = sections.findIndex(r => r[0] >= y)
-        const left = sections[Math.max(0,j-1)], right = sections[j]
-        const f = (y-left[0])/(right[0]-left[0] || 1)
-        const radius = (axis) => left[axis]+(right[axis]-left[axis])*f
-        const band = [y,radius(1)+.004,radius(2)+.003,radius(3)]
-        const lip = [y+bandHeight,...band.slice(1)]
-        const bore = [lip[0],radius(1)*.96,radius(2)*.94,radius(3)]
-        m.loft(sheath,gold,[band,lip,bore,[y,...bore.slice(1)],band],12,null,false)
-      }
-    }
+    saya(m,pelvis,dark,gold,kind)
   }
-  if (kind === 'traveler') {
-    const weapon = m.node('Weapon', pairs.R.hand)
-    m.node('BladeBase', weapon, [0, 0, 0.16])
-    m.node('BladeTip', weapon, [0.064, 0, 1.7])
-  } else {
-    katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
-  }
+  katana(m, pairs.R.hand, { steel, light, gold, dark, wood, red, stone }, kind)
   const loop = (v) => [
     [0, ...v[0]],
     [0.25, ...v[1]],
@@ -731,17 +718,20 @@ function humanoid(kind) {
       ],
     ],
   ])
+  softenActor(m,kind)
   m.save('public/assets/' + kind + '.glb')
 }
 for (const k of Object.keys(palettes)) humanoid(k)
+makeTraveler([0.064, 0, 1.7], await brocadeMaps())
 function beast() {
   const m = new Model(),
     coat = m.material('Windswept hide', '637e72', 'leather', 0.91),
     mane = m.material('Layered crest', '304f50', 'linen', 0.92),
     bone = m.material('Ossified mask', 'c3bd98', 'stone', 0.86),
     rust = m.material('Ochre fins', 'b5683b', 'leather', 0.77)
+  const loft = (node, mat, profile, sides, warp) => roundActorLoft(m,node,mat,profile,sides,warp)
   const trunk = m.node('Chest', 0, [0, 0.83, 0])
-  m.loft(
+  loft(
     trunk,
     coat,
     [
@@ -753,7 +743,7 @@ function beast() {
     9,
   )
   const head = m.node('Head', trunk, [0, 0.13, 0.43])
-  m.loft(
+  loft(
     head,
     bone,
     [
@@ -767,7 +757,7 @@ function beast() {
   m.node('BladeBase', head, [0, 0, 0.22])
   m.node('BladeTip', head, [0, -0.06, 0.64])
   const tail = m.node('Tail', trunk, [0, 0.03, -0.52])
-  m.loft(
+  loft(
     tail,
     mane,
     [
@@ -779,7 +769,7 @@ function beast() {
     6,
   )
   for (const s of [-1, 1]) {
-    m.loft(
+    loft(
       head,
       mane,
       [
@@ -790,7 +780,7 @@ function beast() {
       6,
     )
     for (let i = 0; i < 4; i++)
-      m.loft(
+      loft(
         trunk,
         i % 2 ? mane : rust,
         [
@@ -810,7 +800,7 @@ function beast() {
   ]) {
     const a = m.node('Leg' + i, trunk, [x, -0.055, z]),
       b = m.node('Knee' + i, a, [0, -0.33, -0.04])
-    m.loft(
+    loft(
       a,
       coat,
       [
@@ -820,7 +810,7 @@ function beast() {
       ],
       7,
     )
-    m.loft(
+    loft(
       b,
       mane,
       [
@@ -854,6 +844,7 @@ function beast() {
       ],
     ],
   ])
+  softenActor(m,'beast')
   m.save('public/assets/beast.glb')
 }
 beast()

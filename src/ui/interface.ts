@@ -1,15 +1,25 @@
+import type { PerspectiveCamera } from 'three'
 import { clamp } from '../core/config'
+import { camps } from '../game/field'
 import { Run } from '../game/run'
 import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
+import { EnemyHealth } from './enemy-health'
 const sigil =
   '<svg viewBox="0 0 44 40" aria-hidden="true"><path d="M2 31 32 3 19 24 8 32Zm13 2L40 9 29 28l-6 5Zm12 2 14-13-6 12Z" fill="currentColor"/></svg>'
 const gear =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10 3 4 0 .8 2.6 2.4 1.4 2.6-.5 2 3.5-1.9 2 .1 2.5 1.4 2-2 3.3-2.7-.4-2.1 1.2-.9 2.4h-3.6l-.9-2.4-2.4-1.4-2.4.5-1.9-3.3L4.1 14v-2.6L2.4 9.7l1.9-3.3 2.8.4 2.2-1.3Z" transform="translate(1 0) scale(.90)"/><circle cx="12" cy="12" r="3.2"/></svg>'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const guardKeys = '<kbd>Q</kbd> 或 <kbd>右键</kbd>'
-const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 防反</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>R</kbd> 收刀</span><span><kbd>E</kbd> 弹反斜斩</span>`
+const keys = `<span><kbd>WASD</kbd> 移动</span><span><kbd>鼠标</kbd> 自由视角</span><span><kbd>左键</kbd> 挥刀</span><span>${guardKeys} 格挡</span><span><kbd>空格</kbd> 跳跃</span><span><kbd>Shift</kbd> 风步</span><span><kbd>R</kbd> 收拔刀</span>`
+const guardHints = {
+  early: '挡住了。等刃光转白再轻点',
+  blocked: '格挡',
+  late: '晚了一拍。刃光转白时出手',
+  perfect: '精准防反',
+}
+const [towerX, towerZ] = camps[camps.length - 1].center
 type Settings = {
   sensitivity: number
   distance: number
@@ -35,6 +45,7 @@ export class Interface {
   private hudState = ''
   private hudTime = 0
   private lastMode = ''
+  private enemyHealth = new EnemyHealth()
   fps = 0
   p95 = 0
   constructor(
@@ -180,6 +191,7 @@ export class Interface {
       m = g.mode
     this.lastMode = m
     this.hud.hidden = m !== 'play'
+    this.enemyHealth.setVisible(m === 'play')
     this.host.className = 'mode-' + m
     this.host.hidden = m === 'play'
     this.hudState = ''
@@ -201,7 +213,7 @@ export class Interface {
         arrow +
         '</button><button class="ghost" data-action="practice">防反试炼 <span>↗</span></button></div></main><footer><div class="keys">' +
         keys +
-        '</div><span class="version">V 0.2.1</span></footer>'
+        '</div><span class="version">V 0.3.0</span></footer>'
       return
     }
     let body = ''
@@ -257,28 +269,45 @@ export class Interface {
     this.host.innerHTML =
       '<div class="scrim"></div><section class="box">' + body + '</section>'
   }
-  update(dt: number) {
+  private hint() {
+    const g = this.game
+    if (g.sword.canCounter)
+      return '<strong class="counter-text">精准防反</strong><span><kbd>左键</kbd> 反击</span>' +
+        (g.canWindSlash ? '<span><kbd>E</kbd> 大斜斩</span>' : '')
+    if (g.windSlashNotice > 0)
+      return '<strong class="counter-text execution-text">' +
+        (g.windSlashExecuted ? '斩杀' : '斜斩命中') +
+        '</strong><span>−' + Math.round(g.windSlashDamage) + ' HP</span>'
+    if (g.guardFeedback && g.guardFeedbackTime > 0)
+      return `<strong class="block-text">${guardHints[g.guardFeedback]}</strong>`
+    if (g.openingPhase === 'followup')
+      return '<span>弹反后 <kbd>左键</kbd> 反击 · <kbd>E</kbd> 大斜斩</span>'
+    if (g.practice || g.openingPhase === 'parry')
+      return `<span>刃光转白时轻点 ${guardKeys} 弹反 · 按住架刀</span>`
+    if (g.openingPhase === 'travel')
+      return '<span>沿古道前往残塔 · 清剿沿途驻点可升级恢复生命</span>'
+    return ''
+  }
+  private destination() {
+    const p = this.game.physics.pos,
+      x = towerX - p.x,
+      z = towerZ - p.z,
+      distance = Math.round(Math.hypot(x, z))
+    if (distance < 7) return ''
+    const bearing = (Math.atan2(x, -z) + this.game.input.yaw) * 180 / Math.PI
+    const angle = Math.round(bearing / 6) * 6
+    return `<span class="destination">前往残塔 · ${distance} m <i aria-hidden="true" style="transform:rotate(${angle}deg)">↑</i></span>`
+  }
+  update(dt: number, camera?: PerspectiveCamera) {
     const g = this.game
     if (g.mode !== this.lastMode) this.render()
     this.hudTime -= dt
+    if (camera && g.mode === 'play') this.enemyHealth.update(g, camera, this.hudTime <= 0)
     if (this.hudTime > 0) return
     this.hudTime = 0.07
     if (g.mode === 'play') {
-      const alive = g.enemies.filter((e) => e.state !== 'dead'),
-        boss = alive.find((e) => e.spec.rank === 'boss' && e.alert),
-        msg =
-          g.sword.canCounter
-            ? '<strong class="counter-text">精准防反</strong><span><kbd>左键</kbd> 反击</span>' +
-              (g.canWindSlash ? '<span><kbd>E</kbd> 大斜斩</span>' : '')
-            : g.windSlashNotice > 0
-              ? '<strong class="counter-text wind-slash-text">' +
-                (g.windSlashExecuted ? '斩杀' : '斜斩命中') +
-                '</strong><span>−' + Math.round(g.windSlashDamage) + ' HP</span>'
-              : g.practice
-                ? `<span>刃光蓄亮时准备，临近命中按 ${guardKeys}</span>`
-                : g.kills === 0 && g.elapsed < 8
-                  ? `<span><kbd>左键</kbd> 连斩　 ${guardKeys} 精准防反</span>`
-                  : ''
+      const boss = g.enemies.find((e) => e.spec.rank === 'boss' && e.alert),
+        msg = this.hint()
       const html =
         '<div class="health"><div class="crest">' +
         sigil +
@@ -299,13 +328,18 @@ export class Interface {
               : '圆满') +
             (g.xpNotice > 0 ? '　+' + g.lastXP + ' XP' : '') +
             '</small>') +
+        (g.learnedWindSlash
+          ? `<div class="technique${g.canWindSlash ? ' ready' : ''}">${sigil}<kbd>E</kbd> 大斜斩</div>`
+          : '') +
         '</div></div><div class="wave"><small>' +
         (g.practice ? 'PARRY PRACTICE' : 'WINDSWEPT MEADOW') +
         '</small><strong>' +
         g.area +
         '</strong><span>残敌 ' +
         g.remaining +
-        '</span></div>' +
+        '</span>' +
+        (g.practice || boss ? '' : this.destination()) +
+        '</div>' +
         (boss
           ? '<div class="elite"><span>草原剑士</span><div class="bar"><i style="width:' +
             (100 * boss.hp) / boss.spec.hp +
@@ -336,6 +370,8 @@ export class Interface {
         g.hero.lastPose +
         '　' +
         g.hero.carry.state +
+        (g.hero.carry.state==='drawn' ? '　脱战 '+g.hero.carry.quiet.toFixed(2)+' / 7.00s' : '') +
+        (s.iai && s.stage>=0?'　居合':'') +
         '　刀段 ' +
         (s.stage + 1) +
         '　有效帧 ' +

@@ -4,6 +4,7 @@ import { initPhysics, Physics } from './core/physics'
 import { Input } from './core/input'
 import { ChaseCamera } from './render/camera'
 import { FirstPersonRig } from './render/first-person'
+import { EnemyVisibility } from './render/enemy-visibility'
 import { TUNE, clamp } from './core/config'
 import { loadActors } from './actors/rig'
 import { Run } from './game/run'
@@ -26,6 +27,7 @@ async function boot() {
     world = new World(scene, film.renderer, physics),
     ui = new Interface(game, camera, film),
     hands = new FirstPersonRig(game.hero),
+    enemyVisibility = new EnemyVisibility(),
     titleCam = new T.PerspectiveCamera(49, 1, 0.13, 320)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
@@ -48,11 +50,18 @@ async function boot() {
   const position = new T.Vector3(),
     heroTitle = new T.Vector3(0, height(0, 5) + 0.02, 5)
   let qa: typeof import('./game/replay') | undefined
-  if (import.meta.env.DEV && new URL(location.href).searchParams.has('qa')) {
+  const query = new URL(location.href).searchParams
+  const inspectTraveler = import.meta.env.DEV && query.get('qa') === 'traveler'
+  const fastReplay = import.meta.env.DEV && query.has('fast') && query.get('qa') === 'acceptance'
+  if (inspectTraveler) {
+    const { installTravelerReview } = await import('./game/traveler-review')
+    installTravelerReview(game, world, ui, film, camera)
+  } else if (import.meta.env.DEV && query.has('qa')) {
     qa = await import('./game/replay')
     qa.initReplay(game, ui, film)
   }
   document.getElementById('loading')!.hidden = true
+  if (inspectTraveler) return
   film.renderer.setAnimationLoop((stamp) => {
     if (!qa && game.mode !== 'play' && stamp - prev < 15) return
     const raw = (stamp - prev) / 1000
@@ -110,7 +119,7 @@ async function boot() {
         }
       }
       if (game.mode === 'play') {
-        acc += dt
+        acc += fastReplay ? TUNE.step * 12 : dt
         let count = 0
         while (
           acc + 1e-9 >= TUNE.step &&
@@ -123,15 +132,15 @@ async function boot() {
         }
       }
       const alpha = clamp(acc / TUNE.step, 0, 1)
-      const poseAlpha = game.mode === 'play' && game.stop <= 0 ? alpha : 1
-      position.lerpVectors(physics.previous, physics.pos, poseAlpha)
-      game.hero.poseHistory?.display(poseAlpha)
+      position.lerpVectors(physics.previous, physics.pos, alpha)
+      game.hero.root.position.copy(position)
+      game.hero.poseHistory?.display(game.stop > 0 ? 1 : alpha)
       for (const e of game.enemies) {
         e.rig.root.visible = e.state !== 'dead'
         e.rig.root.position.lerpVectors(e.previous, e.pos, alpha)
       }
-      game.fragments.render(poseAlpha)
-      const speed = game.hero.locomotion!.speed
+      game.fragments.render(game.mode === 'play' && game.stop <= 0 ? alpha : 1)
+      const speed = Math.hypot(physics.vel.x, physics.vel.z)
       if (game.mode === 'play' && game.stop <= 0)
         visualTime += dt * game.worldRate
       if (game.mode === 'play') camera.impact = Math.max(camera.impact, game.pulse)
@@ -142,6 +151,7 @@ async function boot() {
         input,
         physics,
         Math.max(game.film, game.sheathCinema * 0.7),
+        game.hitDirection,
       )
       game.hero.root.visible = !camera.eyeView
       hands.update(camera.eyeView)
@@ -185,18 +195,28 @@ async function boot() {
       position,
       Math.hypot(physics.vel.x, physics.vel.z),
       active,
+      game.dodgeTime > 0,
     )
+    game.hero.traveler?.fabric.present()
     game.sound.cinema(game.mode === 'play' ? game.film : 0)
-    ui.update(dt)
-    film.render(
-      scene,
-      active,
-      nowT,
-      game.mode === 'title' ? 0 : game.film,
-      game.mode === 'play' ? game.pulse : 0,
-    )
+    ui.update(dt, active)
+    game.hero.batch?.sync()
+    for (const enemy of game.enemies) enemy.rig.batch?.sync()
+    try {
+      if (game.mode !== 'title')
+        enemyVisibility.apply(game.enemies, active.position, position, camera.eyeBlend, dt, (enemy) => enemy.rig.batch?.display)
+      film.render(
+        scene,
+        active,
+        nowT,
+        game.mode === 'title' ? 0 : game.film,
+        game.mode === 'play' ? game.pulse : 0,
+      )
+    } finally {
+      enemyVisibility.restore()
+      game.hero.poseHistory?.restore()
+    }
     qa?.afterFrame(game, ui, film, raw, frames)
-    game.hero.poseHistory?.restore()
     if (qa?.complete()) film.renderer.setAnimationLoop(null)
   })
 }

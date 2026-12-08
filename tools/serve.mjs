@@ -1,10 +1,11 @@
 // Dependency-free, loopback-only server for the packaged build.
 import http from 'node:http'
-import { createReadStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { dirname, extname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../dist')
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 const arg = process.argv.indexOf('--port'),
   port = Number(arg < 0 ? 4188 : process.argv[arg + 1])
 if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -18,6 +19,7 @@ const types = {
   '.glb': 'model/gltf-binary',
   '.png': 'image/png',
   '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
   '.json': 'application/json',
   '.svg': 'image/svg+xml',
 }
@@ -70,6 +72,6 @@ server.on('error', (err) => {
 })
 server.listen(port, '127.0.0.1', () =>
   console.log(
-    '风息之刃 V0.2.0  http://127.0.0.1:' + port + '/  ·  Ctrl+C 停止',
+    '风息之刃 V' + version + '  http://127.0.0.1:' + port + '/  ·  Ctrl+C 停止',
   ),
 )

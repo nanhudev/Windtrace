@@ -1,5 +1,12 @@
+@font-face {
+  font-family: 'Windtrace Han';
+  src: url('/fonts/windtrace-cjk.woff2') format('woff2');
+  font-display: swap;
+}
 * {
   box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
 }
 html,
 body {
@@ -9,7 +16,7 @@ body {
   overflow: hidden;
   background: #15251f;
   color: #f2eddc;
-  font-family: 'Songti SC', 'Noto Serif CJK SC', 'STSong', Georgia, serif;
+  font-family: 'Songti SC', 'Noto Serif CJK SC', 'STSong', Georgia, 'Windtrace Han', serif;
 }
 button,
 input {
@@ -104,7 +111,7 @@ footer {
 .result,
 .slider {
   font-family:
-    'Avenir Next', 'PingFang SC', 'Microsoft YaHei', Arial, sans-serif;
+    'Avenir Next', 'PingFang SC', 'Microsoft YaHei', Arial, 'Windtrace Han', sans-serif;
 }
 .brand b {
   font-size: 13px;
@@ -164,7 +171,7 @@ footer {
   line-height: 1.2;
 }
 .latin {
-  font-family: 'Baskerville', 'Iowan Old Style', Georgia, serif;
+  font-family: 'Baskerville', 'Iowan Old Style', Georgia, 'Windtrace Han', serif;
   font-style: italic;
   font-size: clamp(19px, 2.1vw, 32px);
   letter-spacing: 0.035em;
@@ -206,7 +213,7 @@ footer {
   transform: translateY(-2px);
 }
 .arrow {
-  font-family: Georgia, serif;
+  font-family: Georgia, 'Windtrace Han', serif;
   font-size: 25px;
   line-height: 0.8;
   font-weight: 400;
@@ -324,7 +331,7 @@ kbd {
   color: #ebd29e;
   font:
     26px Georgia,
-    serif;
+    'Windtrace Han', serif;
   margin-top: 5px;
 }
 #hud {
@@ -333,12 +340,27 @@ kbd {
     0 1px 5px #13241d,
     0 0 12px #13241d99;
 }
+.health,
+.wave {
+  isolation: isolate;
+}
+.health::before,
+.wave::before {
+  content: '';
+  position: absolute;
+  inset: -21px -51px -26px;
+  z-index: -1;
+  background: radial-gradient(ellipse at 37% 44%, #10211fcc 6%, #10211f9c 42%, transparent 72%);
+}
+.wave::before {
+  background: radial-gradient(ellipse at 66% 43%, #10211fcc 6%, #10211f9c 44%, transparent 73%);
+}
 .health {
   position: absolute;
   top: 5%;
   left: 3.8%;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
 }
 .crest {
@@ -358,13 +380,13 @@ kbd {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.08em;
 }
 .hp-name b {
   font:
     14px Georgia,
-    serif;
+    'Windtrace Han', serif;
 }
 .hp-name em {
   opacity: 0.7;
@@ -402,9 +424,21 @@ kbd {
 }
 .wave span,
 .pausehint {
-  font-family: Arial, 'PingFang SC', sans-serif;
+  font-family: Arial, 'PingFang SC', 'Windtrace Han', sans-serif;
   font-size: 11px;
   color: #ecead5;
+}
+.wave .destination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 3px;
+  color: #f4d9a2;
+}
+.destination i {
+  display: inline-block;
+  font: 15px/1 Arial, sans-serif;
 }
 .pausehint {
   position: absolute;
@@ -420,25 +454,132 @@ kbd {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
-  white-space: nowrap;
+  width: max-content;
+  max-width: 80vw;
+  text-align: center;
   font-size: 12px;
   color: #fff0cc;
 }
 .hint:not(:empty) {
   padding: 8px 14px;
-  background: #17231e88;
+  background: linear-gradient(90deg, #17231ea8, #101c18e0 20%, #101c18e0 80%, #17231ea8);
   border-top: 1px solid #cbb57a6b;
 }
 .counter-text {
   color: #ffe1a0;
-  font-family: 'Songti SC', serif;
+  font-family: 'Songti SC', 'Windtrace Han', serif;
   font-size: 20px;
   letter-spacing: 0.2em;
 }
-.wind-slash-text {
+.execution-text {
   color: #e8d8ff;
   text-shadow: 0 0 12px #906dd9b5;
+}
+.block-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: #eee9d5;
+}
+.technique {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: max-content;
+  margin-top: 6px;
+  padding: 2px 5px;
+  color: #e8ddbd;
+  background: #15221dbc;
+  border: 1px solid #e0ce9b4c;
+  font: 11px/1.3 Arial, 'PingFang SC', 'Windtrace Han', sans-serif;
+}
+.technique svg {
+  width: 12px;
+  height: 12px;
+}
+.technique kbd {
+  border: 0;
+  padding: 0;
+}
+.technique.ready {
+  color: #fff1c1;
+  background: #44381ce6;
+  border-color: #deb66dcb;
+}
+.enemy-health {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.enemy-meter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 46px;
+  transform-origin: center bottom;
+}
+.enemy-meter.armor {
+  width: 61px;
+}
+.enemy-hp,
+.enemy-posture {
+  display: block;
+  height: 5px;
+  padding: 1px;
+  background: #14211deb;
+  box-shadow: 0 1px 5px #08110b8c;
+  border-radius: 1px;
+}
+.enemy-hp i,
+.enemy-posture i {
+  display: block;
+  height: 100%;
+  background: #e7c391;
+  transform-origin: left;
+}
+.enemy-hp i {
+  transition: transform 100ms ease-out;
+}
+.enemy-meter.at-execute .enemy-hp i {
+  background: #e7e7bd;
+}
+.enemy-meter.at-execute::after {
+  content: '';
+  position: absolute;
+  right: -5px;
+  bottom: 1px;
+  width: 4px;
+  height: 4px;
+  background: #e7e7bd;
+  border: 1px solid #14211d;
+  transform: rotate(45deg);
+}
+.enemy-meter.execute-ready::after {
+  background: #ffd480;
+  box-shadow: 0 0 6px #ffd480da;
+}
+.enemy-posture,
+.enemy-break {
+  display: none;
+}
+.enemy-meter.broken .enemy-posture,
+.enemy-meter.broken .enemy-break {
+  display: block;
+}
+.enemy-posture {
+  height: 4px;
+  margin-top: 2px;
+}
+.enemy-posture i {
+  background: #e2f7ea;
+}
+.enemy-break {
+  text-align: center;
+  color: #fcf5d9;
+  font: 11px/1.4 Arial, 'PingFang SC', 'Windtrace Han', sans-serif;
+  text-shadow: 0 1px 4px #14211d, 0 0 8px #14211d;
 }
 .elite {
   position: absolute;
@@ -466,7 +607,7 @@ kbd {
   white-space: pre;
   font:
     11px/1.55 ui-monospace,
-    monospace;
+    'Windtrace Han', monospace;
 }
 #loading {
   position: fixed;

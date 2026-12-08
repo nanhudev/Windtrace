@@ -6,6 +6,44 @@ import { height } from './terrain'
 
 const windborneLimit = 64
 
+function windBeacon() {
+  const crown = new T.Vector3(26.0, height(26, -43) + 10.65, -43)
+  const column = 13
+  const geo = new T.CylinderGeometry(0.31, 1.29, column, 12, 1, true)
+  const mat = new T.ShaderMaterial({
+    uniforms: { time: { value: 0 }, crown: { value: crown } },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec3 beamPoint;
+      varying float heightOnBeam;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.);
+        beamPoint = w.xyz;
+        heightOnBeam = uv.y;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: `
+      uniform float time;
+      uniform vec3 crown;
+      varying vec3 beamPoint;
+      varying float heightOnBeam;
+      void main() {
+        float radial = max(0., dot(normalize(beamPoint.xz - crown.xz), normalize(cameraPosition.xz - beamPoint.xz)));
+        float fade = smoothstep(.0,.09,heightOnBeam) * (1. - smoothstep(.44,1.,heightOnBeam));
+        float shimmer = .83 + .12 * sin(heightOnBeam * 13. - time * .54) + .05 * cos(time * 1.5);
+        float range = length(cameraPosition.xz - crown.xz);
+        float haze = smoothstep(5.,12.,range) * (1. - smoothstep(83.,133.,range));
+        gl_FragColor = vec4(.91, .74, .39, .24 * shimmer * haze * fade * radial * radial);
+      }`,
+  })
+  const beam = new T.Mesh(geo, mat)
+  beam.name = 'QuietWindTowerBeacon'
+  beam.position.copy(crown)
+  beam.position.y += column * 0.5
+  return beam
+}
+
 // Local shafts under the two old trees. Their feathered cross sections fade at either end.
 export class Air {
   private pollen: T.Points
@@ -14,9 +52,11 @@ export class Air {
   private pos: Float32Array
   private seed: Float32Array
   private drifting: T.InstancedMesh
+  private beacon = windBeacon()
   private flight: { source: FloraSource; phase: number; period: number; drift: number; color: T.Color }[]
   private particle = new T.Object3D()
   constructor(scene: T.Scene, sources: FloraSource[]) {
+    scene.add(this.beacon)
     const random = rng(809),
       shaftGeo = new T.BufferGeometry(),
       p: number[] = [],
@@ -121,6 +161,7 @@ export class Air {
   }
   update(t: number, player: T.Vector3) {
     this.shafts.uniforms.time.value = t
+    this.beacon.material.uniforms.time.value = t
     for (let i = 0; i < this.pos.length; i += 3) {
       const x = this.seed[i] * 48 + t * 0.38 - player.x,
         z = this.seed[i + 2] * 48 + t * 0.09 - player.z

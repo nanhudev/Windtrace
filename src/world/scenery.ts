@@ -37,12 +37,64 @@ const A = new T.Vector3(),
   B = new T.Vector3(),
   C = new T.Vector3(),
   N = new T.Vector3()
+// Keep the silhouettes and facet colours, but round the light across adjoining bark,
+// foliage and chipped stone. Sharp masonry edges have distinct smoothing groups.
+function softenSurface(g:T.BufferGeometry,kind:string){
+  if(kind!=='stone'&&kind!=='bark'&&kind!=='leaves')return
+  const normal=g.getAttribute('normal') as T.BufferAttribute,pos=g.getAttribute('position')
+  const source=Float32Array.from(normal.array),groups=new Map<string,number[]>()
+  for(let i=0;i<pos.count;i++){
+    const key=Math.round(pos.getX(i)*1000)+','+Math.round(pos.getY(i)*1000)+','+Math.round(pos.getZ(i)*1000)
+    const indices=groups.get(key)
+    if(indices)indices.push(i);else groups.set(key,[i])
+  }
+  const crease=kind==='bark'?.28:kind==='leaves'?.32:.64
+  const amount=kind==='bark'?.76:kind==='leaves'?.48:.42
+  for(const indices of groups.values())for(const i of indices){
+    A.fromArray(source,i*3);B.set(0,0,0)
+    for(const j of indices){C.fromArray(source,j*3);if(A.dot(C)>crease)B.add(C)}
+    A.lerp(B.normalize(),amount).normalize()
+    normal.setXYZ(i,A.x,A.y,A.z)
+  }
+}
+
+function flagGeometry() {
+  const geometry = new T.BufferGeometry()
+  const positions: number[] = []
+  const colors: number[] = []
+  const uv: number[] = []
+  const indices: number[] = []
+  const piping = new T.Color('#b9975b')
+  const cloth = new T.Color('#ad4c31')
+  for (let row = 0; row < 12; row++) {
+    for (let col = 0; col < 4; col++) {
+      const u = col / 3
+      const v = row / 11
+      positions.push((u - 0.5) * 0.71, -v * 2.37 + (row === 11 ? Math.abs(u - 0.5) * 0.35 : 0), 0)
+      uv.push(u, v)
+      const tint = col === 0 || col === 3 ? piping : cloth
+      colors.push(tint.r, tint.g, tint.b)
+      if (row < 11 && col < 3) {
+        const a = row * 4 + col
+        indices.push(a, a + 4, a + 1, a + 1, a + 4, a + 5)
+      }
+    }
+  }
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 export class Sculpt {
   b = new Map<string, Batch>()
   rand = rng(5160031)
   mats: Record<string, T.Material>
   private textile?: T.MeshStandardMaterial
-  cloth: { m: T.Mesh; phase: number }[] = []
+  private flags: { matrix: T.Matrix4; phase: number }[] = []
+  private flagTime = { value: 0 }
   constructor(
     public scene: T.Scene,
     public physics: Physics,
@@ -100,6 +152,7 @@ export class Sculpt {
       g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
       g.setAttribute('color', new T.Float32BufferAttribute(b.col, 3))
       g.computeVertexNormals()
+      softenSurface(g,k)
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, this.mats[k])
       mesh.name = k
@@ -108,6 +161,17 @@ export class Sculpt {
       this.scene.add(mesh)
     }
     this.b.clear()
+    if (this.flags.length && this.textile) {
+      const geometry = flagGeometry()
+      geometry.setAttribute('windPhase', new T.InstancedBufferAttribute(
+        Float32Array.from(this.flags, (flag) => flag.phase), 1,
+      ))
+      const banner = new T.InstancedMesh(geometry, this.textile, this.flags.length)
+      banner.name = 'InstancedMeadowBanners'
+      this.flags.forEach(({ matrix }, index) => banner.setMatrixAt(index, matrix))
+      banner.receiveShadow = true
+      this.scene.add(banner)
+    }
   }
   // Variable-radius, crooked polygonal branches. The ring orientation tracks the local branch tangent.
   branch(points: P[], radii: number[], col: string, mat = 'bark', n = 7) {
@@ -232,20 +296,29 @@ export class Sculpt {
         }),
       )
     }
-    for (let j = 0; j < 3; j++)
-      for (let i = 0; i < n; i++)
-        this.quad(
-          'stone',
-          all[j][i],
-          all[j][(i + 1) % n],
-          all[j + 1][(i + 1) % n],
-          all[j + 1][i],
-          col,
-          0.83 + 0.22 * this.rand(),
-        )
-    for (let i = 1; i < n - 1; i++)
-      this.tri('stone', all[3][0], all[3][i], all[3][i + 1], col)
-    this.physics.cameraHull(all.flat())
+    const rings = all.map((ring) => ring.flatMap((point, i) => {
+      const next = ring[(i + 1) % n]
+      const mix = (t: number): P => [
+        point[0] + (next[0] - point[0]) * t,
+        point[1] + (next[1] - point[1]) * t,
+        point[2] + (next[2] - point[2]) * t,
+      ]
+      return [mix(.19), mix(.81)]
+    }))
+    for (let j = 0; j < 3; j++) {
+      for (let i = 0; i < n; i++) {
+        const shade = 0.91 + 0.13 * this.rand()
+        for (let k = i * 2; k < i * 2 + 2; k++) {
+          const next = (k + 1) % (n * 2)
+          this.quad('stone', rings[j][k], rings[j][next],
+            rings[j + 1][next], rings[j + 1][k], col, shade)
+        }
+      }
+    }
+    const crown = rings[3]
+    for (let i = 1; i < crown.length - 1; i++)
+      this.tri('stone', crown[0], crown[i], crown[i + 1], col)
+    this.physics.cameraHull(rings.flat())
     if (collide) this.physics.rock(x, z, 0.67 * s, 0.8 * s)
   }
   crown(
@@ -552,27 +625,7 @@ export class Sculpt {
     }
   }
   banner(x: number, y: number, z: number, s: number, angle: number) {
-    const w = 0.71 * s,
-      h = 2.37 * s,
-      pos: number[] = [],
-      uv: number[] = [],
-      colors: number[] = [],
-      indices: number[] = []
-    for (let j = 0; j < 12; j++)
-      for (let i = 0; i < 4; i++) {
-        pos.push(
-          (i / 3 - 0.5) * w,
-          (-j / 11) * h + (j === 11 ? Math.abs(i / 3 - 0.5) * 0.35 * s : 0),
-          0,
-        )
-        uv.push(i / 3, j / 11)
-        const color = new T.Color(i === 0 || i === 3 ? '#b9975b' : '#ad4c31')
-        colors.push(color.r, color.g, color.b)
-        if (j < 11 && i < 3) {
-          let a = j * 4 + i
-          indices.push(a, a + 4, a + 1, a + 1, a + 4, a + 5)
-        }
-      }
+    const w = .71 * s
     if (!this.textile) {
       const c = document.createElement('canvas')
       c.width = 128
@@ -611,19 +664,22 @@ export class Sculpt {
         side: T.DoubleSide,
         roughness: 0.91,
       })
+      this.textile.onBeforeCompile = (shader) => {
+        shader.uniforms.flagClock = this.flagTime
+        shader.vertexShader =
+          'uniform float flagClock; attribute float windPhase;\n' + shader.vertexShader
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           float hang = -position.y / 2.37;
+           float roll = flagClock * 2.2 + windPhase - hang * 5. + position.x * 1.77;
+           transformed.z += hang * (.25 + .21 * sin(roll));`,
+        )
+      }
     }
-    const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-    g.setIndex(indices)
-    g.computeVertexNormals()
-    const m = new T.Mesh(g, this.textile)
-    m.position.set(x, y, z)
-    m.rotation.y = angle
-    m.castShadow = true
-    this.scene.add(m)
-    this.cloth.push({ m, phase: this.rand() * 6 })
+    const matrix = new T.Matrix4().makeRotationY(angle).scale(new T.Vector3(s, s, s))
+    matrix.setPosition(x, y, z)
+    this.flags.push({ matrix, phase: this.rand() * 6 })
     this.branch(
       [
         [x - w * 0.73, y + 0.03, z],
@@ -874,17 +930,6 @@ export class Sculpt {
     this.flush()
   }
   update(t: number) {
-    for (const { m, phase } of this.cloth) {
-      const a = m.geometry.attributes.position
-      for (let j = 0; j < 12; j++)
-        for (let i = 0; i < 4; i++) {
-          const f = j / 11
-          a.setZ(
-            j * 4 + i,
-            f * (0.33 + 0.25 * Math.sin(t * 2.2 + phase - f * 5 + i * 0.42)),
-          )
-        }
-      a.needsUpdate = true
-    }
+    this.flagTime.value = t
   }
 }

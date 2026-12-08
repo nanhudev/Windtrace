@@ -23,6 +23,7 @@ export class Physics {
   pos = new Vector3()
   previous = new Vector3()
   vel = new Vector3()
+  private push = new Vector3()
   facing = Math.PI
   grounded = true
   coyote = 0
@@ -59,6 +60,7 @@ export class Physics {
     this.pos.set(x, height(x, z) + 0.04, z)
     this.previous.copy(this.pos)
     this.vel.set(0, 0, 0)
+    this.push.set(0, 0, 0)
     this.grounded = true
     this.coyote = 0.095
     this.buffered = 0
@@ -100,6 +102,12 @@ export class Physics {
     // The camera and corpses use the silhouette. Living actors use the coarse colliders.
     if (hull)
       this.world.createCollider(hull.setCollisionGroups(0x00080002))
+  }
+  repel(from: Vector3, speed: number) {
+    this.push.set(this.pos.x - from.x, 0, this.pos.z - from.z)
+    if (this.push.lengthSq() < 1e-5)
+      this.push.set(-Math.sin(this.facing), 0, -Math.cos(this.facing))
+    this.push.normalize().multiplyScalar(speed)
   }
   tick(
     dt: number,
@@ -145,8 +153,9 @@ export class Physics {
       this.vel.y = this.grounded
         ? -0.9
         : approach(this.vel.y, -40, TUNE.move.gravity * dt)
-    let mx = (this.vel.x + Math.sin(this.facing) * drive) * dt,
-      mz = (this.vel.z + Math.cos(this.facing) * drive) * dt
+    let mx = (this.vel.x + this.push.x + Math.sin(this.facing) * drive) * dt,
+      mz = (this.vel.z + this.push.z + Math.cos(this.facing) * drive) * dt
+    this.push.multiplyScalar(Math.exp(-8.4 * dt))
     for (const other of this.crowd) {
       if (
         other.state === 'dead' ||
@@ -199,6 +208,20 @@ export class Physics {
     )
     return hit ? hit.timeOfImpact : length
   }
+  cameraDistance(from: Vector3, dir: Vector3, length: number, radius = 0.21) {
+    this.cameraBall.radius = radius
+    const hit = this.world.castShape(
+      from,
+      this.upright,
+      dir,
+      this.cameraBall,
+      0.01,
+      length,
+      true,
+      scenery,
+    )
+    return hit ? hit.time_of_impact : length
+  }
   footGround(point: Vector3, normal: Vector3) {
     const y = this.pos.y + 0.39
     const hit = this.world.castRayAndGetNormal(
@@ -214,20 +237,6 @@ export class Physics {
     point.y = y - hit.timeOfImpact + 0.008
     normal.copy(hit.normal)
     return true
-  }
-  cameraDistance(from: Vector3, dir: Vector3, length: number, radius = 0.21) {
-    this.cameraBall.radius = radius
-    const hit = this.world.castShape(
-      from,
-      this.upright,
-      dir,
-      this.cameraBall,
-      0.01,
-      length,
-      true,
-      scenery,
-    )
-    return hit ? hit.time_of_impact : length
   }
   clearCameraAnchor(anchor: Vector3, radius: number) {
     this.cameraBall.radius = radius

@@ -1,4 +1,11 @@
 import { clamp, TUNE } from './config'
+
+const gameKeys = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyR', 'KeyV', 'KeyE',
+  'ShiftLeft', 'ShiftRight', 'Space', 'Escape',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+])
+
 export class Input {
   keys = new Set<string>()
   yaw = 0
@@ -12,10 +19,14 @@ export class Input {
   sheath = 0
   windSlash = 0
   jump = 0
+  dodge = 0
   onPause = () => {}
   onDebug = () => {}
   onZoom = (n: number) => {}
-  private dragged = false
+  private mouseButtons = 0
+  get guardHeld() {
+    return this.keys.has('KeyQ') || (this.mouseButtons & 2) !== 0
+  }
   constructor(public canvas: HTMLCanvasElement) {
     const events = ['contextmenu', 'auxclick']
     for (const name of events)
@@ -26,59 +37,65 @@ export class Input {
         if (!e.repeat) this.onDebug()
         return
       }
-      if (!this.active) return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (
-        [
-          'KeyW',
-          'KeyA',
-          'KeyS',
-          'KeyD',
-          'KeyQ',
-          'KeyR',
-          'KeyV',
-          'KeyE',
-          'Space',
-          'Escape',
-          'ArrowUp',
-          'ArrowDown',
-          'ArrowLeft',
-          'ArrowRight',
-        ].includes(e.code)
-      )
-        e.preventDefault()
-      if (!e.repeat) {
-        if (e.code === 'KeyV') {
+      if (!this.active || e.metaKey || e.ctrlKey || e.altKey || !gameKeys.has(e.code)) return
+      e.preventDefault()
+      // Releasing focus clears held keys. An OS repeat must not restart them.
+      if (e.repeat || this.keys.has(e.code)) return
+      const guarding = this.guardHeld,
+        shifting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+      this.keys.add(e.code)
+      switch (e.code) {
+        case 'KeyV': {
           this.firstPerson = !this.firstPerson
           const tilt = TUNE.camera.framingTilt * (this.firstPerson ? -1 : 1)
           this.pitch = this.limitPitch(this.pitch + tilt)
-          return
+          break
         }
-        if (e.code === 'KeyR') this.sheath = 1
-        if (e.code === 'KeyE') {
+        case 'KeyR':
+          this.sheath = 1
+          break
+        case 'KeyE':
           this.windSlash = 1
-          return
-        }
-        if (e.code === 'KeyQ') this.guard = 1
-        if (e.code === 'Space') this.jump++
-        if (e.code === 'Escape') this.onPause()
+          break
+        case 'KeyQ':
+          if (!guarding) this.guard = 1
+          break
+        case 'Space':
+          this.jump++
+          break
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          if (!shifting) this.dodge = 1
+          break
+        case 'Escape':
+          this.onPause()
+          break
       }
-      this.keys.add(e.code)
     })
     document.addEventListener('keyup', (e) => this.keys.delete(e.code))
-    canvas.addEventListener('pointerdown', (e) => {
-      if (!this.active) return
-      this.dragged = true
+    const mouseDown = (e: MouseEvent) => {
+      const mask = mouseButtonMask(e.button)
+      if (!this.active || !mask || (this.mouseButtons & mask) !== 0) return
+      const guarding = this.guardHeld
+      this.mouseButtons |= mask
       if (e.button === 0) this.strike++
-      if (e.button === 2) this.guard = 1
-      if (!this.locked) this.grab()
+      if (e.button === 2 && !guarding) this.guard = 1
+      if (!this.locked && e.button !== 1) this.grab()
+    }
+    const mouseUp = (e: MouseEvent) => {
+      this.mouseButtons &= ~mouseButtonMask(e.button)
+    }
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!e.pointerType || e.pointerType === 'mouse') mouseDown(e)
     })
-    window.addEventListener('pointerup', () => (this.dragged = false))
+    // Pointerdown only fires for the first button in a chord.
+    canvas.addEventListener('mousedown', mouseDown)
+    window.addEventListener('pointerup', mouseUp)
+    window.addEventListener('mouseup', mouseUp)
+    window.addEventListener('pointercancel', () => (this.mouseButtons = 0))
     document.addEventListener('mousemove', (e) => {
-      if (
-        this.active &&
-        (this.locked || this.dragged || e.target === this.canvas)
-      ) {
+      this.mouseButtons &= e.buttons
+      if (this.active && (this.locked || this.mouseButtons !== 0)) {
         this.yaw -= e.movementX * TUNE.camera.sensitivity * this.sensitivity
         this.pitch = this.limitPitch(
           this.pitch + e.movementY * TUNE.camera.sensitivity * this.sensitivity,
@@ -98,10 +115,16 @@ export class Input {
     document.addEventListener('pointerlockchange', () => {
       const was = this.locked
       this.locked = document.pointerLockElement === canvas
-      if (was && !this.locked && this.active) this.onPause()
+      if (was && !this.locked && this.active) {
+        this.clear()
+        this.onPause()
+      }
     })
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.active) this.onPause()
+      if (document.hidden && this.active) {
+        this.clear()
+        this.onPause()
+      }
     })
     window.addEventListener('blur', () => {
       if (this.active) this.onPause()
@@ -127,8 +150,8 @@ export class Input {
   }
   clear() {
     this.keys.clear()
-    this.jump = this.strike = this.guard = this.sheath = this.windSlash = 0
-    this.dragged = false
+    this.jump = this.strike = this.guard = this.sheath = this.windSlash = this.dodge = 0
+    this.mouseButtons = 0
   }
   direction() {
     const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')),
@@ -139,4 +162,8 @@ export class Input {
       (-side * Math.sin(this.yaw) - forward * Math.cos(this.yaw)) / len,
     ]
   }
+}
+
+function mouseButtonMask(button: number) {
+  return button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0
 }
