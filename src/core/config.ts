@@ -19,6 +19,7 @@ export const TUNE = {
   dodge: { duration: 0.26, invulnerable: 0.18, cooldown: 0.55, speed: 14.5, hitstunLock: 0.075, perfectWindow: 0.20 },
   camera: {
     fov: 72,
+    far: 820,
     distance: 5.3,
     pitch: 0.285,
     framingTilt: 0.105,
@@ -126,7 +127,7 @@ export const TUNE = {
     sleepRetention: 4.2,
     lifetime: 6.5,
   },
-  map: { extent: 90, segments: 100 },
+  map: { extent: 140, segments: 112 },
   health: 100,
 } as const
 export function clamp(v: number, lo: number, hi: number) {

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
+import { Scene } from 'three'
+import { foes } from '../src/actors/enemy'
 import { TUNE } from '../src/core/config'
+import { fixedPosts } from '../src/game/field'
+import { Sculpt } from '../src/world/scenery'
 import { initPhysics, Physics } from '../src/core/physics'
-import { boundaryWind, groundGrid, vistaGrid } from '../src/world/terrain'
+import { boundaryWind, groundGrid, height, meadowSpawn, northOverlook, roadCenter, towerSite, vistaGrid } from '../src/world/terrain'
 
 before(initPhysics)
 
@@ -33,12 +37,59 @@ test('every playable terrain edge shares a face with the outer landscape', () =>
 test('an outward sprint meets a gradual return wind before the terrain collider ends', () => {
   const physics = new Physics()
   try {
-    assert.equal(boundaryWind(58, 0), 0)
-    assert.ok(boundaryWind(79, 0) > 0 && boundaryWind(79, 0) < 1)
+    assert.equal(boundaryWind(northOverlook.x, northOverlook.z), 0)
+    assert.ok(boundaryWind(134, 0) > 0 && boundaryWind(134, 0) < 1)
     assert.equal(boundaryWind(TUNE.map.extent, 0), 1)
-    physics.reset(70, 0)
+    physics.reset(124, 0)
     for (let i = 0; i < 600; i++) physics.tick(1 / 120, 1, 0, false, 9.4, 0, 12)
-    assert.ok(physics.pos.x > 75 && physics.pos.x < TUNE.map.extent - 1)
+    assert.ok(physics.pos.x > 130 && physics.pos.x < TUNE.map.extent - 1)
+    assert.ok(physics.grounded)
+  } finally {
+    physics.world.free()
+  }
+})
+
+test('the old road is continuously runnable, from the southern shoulder to the northern lip', () => {
+  assert.equal(TUNE.map.extent * 2, 280)
+  assert.equal(roadCenter(meadowSpawn.z), meadowSpawn.x)
+  const summit = height(northOverlook.x,northOverlook.z)
+  assert.ok(summit > height(meadowSpawn.x,meadowSpawn.z) + 8)
+  assert.ok(summit > height(northOverlook.x,-155) + 10)
+  for (let z = meadowSpawn.z; z > northOverlook.z; z--) {
+    const x = roadCenter(z), next = roadCenter(z-1)
+    const grade = Math.abs(height(x,z)-height(next,z-1)) / Math.hypot(next-x,1)
+    assert.ok(grade < .42, `road grade ${grade} at z=${z}`)
+    assert.equal(boundaryWind(x,z), 0)
+  }
+})
+
+test('the tower crown clears terrain from the southern saddle and both wings', () => {
+  const crown = height(towerSite.x,towerSite.z) + towerSite.crown
+  for (const [x,z] of [[meadowSpawn.x,meadowSpawn.z], [-53,-31], [51,-43], [-64,-67]]) {
+    const eye = height(x,z) + 1.55
+    for (let i = 1; i < 100; i++) {
+      const t = i/100
+      const ground = height(x+(towerSite.x-x)*t, z+(towerSite.z-z)*t)
+      assert.ok(eye+(crown-eye)*t > ground)
+    }
+  }
+})
+
+test('the built arcades and summit stairs leave the approach and all 13 enemy posts clear', () => {
+  const physics = new Physics()
+  try {
+    new Sculpt(new Scene(), physics).build()
+    physics.reset(roadCenter(-38), -38)
+    for (const {post: [kind,x,z]} of fixedPosts) {
+      assert.ok(physics.enemySpawn(x,z,foes[kind].r), `blocked ${kind} post at ${x},${z}`)
+    }
+    // A raised uphill face previously stopped an ordinary sprint at z=-84.
+    for (let i = 0; i < 1300 && physics.pos.z > -103; i++) {
+      const nextZ = physics.pos.z - 2
+      const dx = roadCenter(nextZ) - physics.pos.x, length = Math.hypot(dx, 2)
+      physics.tick(TUNE.step, dx/length, -2/length, false, TUNE.move.speed, 0, TUNE.move.turn)
+    }
+    assert.ok(physics.pos.z <= -103, `approach stopped at ${physics.pos.toArray()}`)
     assert.ok(physics.grounded)
   } finally {
     physics.world.free()

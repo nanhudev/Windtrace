@@ -17,7 +17,7 @@ import { World } from './world/world'
 import { HorizonSilhouettes } from './world/visibility'
 import { Fauna } from './world/fauna'
 import { Interface } from './ui/interface'
-import { boundaryWind, height } from './world/terrain'
+import { boundaryWind, height, meadowSpawn, northOverlook } from './world/terrain'
 import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 import type { MapMount } from './maps/mount'
@@ -61,7 +61,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     enemyVisibility = new EnemyVisibility(),
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
-    titleCam = new T.PerspectiveCamera(48, 1, 0.09, 320)
+    titleCam = new T.PerspectiveCamera(48, 1, 0.09, camera.camera.far)
   if (fauna) game.onClash = (at) => fauna.startle(at)
   camera.camera.add(hands.root)
   scene.add(camera.camera)
@@ -83,8 +83,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     acc = 0,
     previousMode = game.mode
   const position = new T.Vector3(),
-    heroTitle = map ? physics.pos.clone() : new T.Vector3(0, height(0, 5) + 0.02, 5),
-    openingSpawn = new T.Vector3(0, height(0, 5) + 0.04, 5)
+    openingSpawn = new T.Vector3(meadowSpawn.x, height(meadowSpawn.x, meadowSpawn.z) + 0.04, meadowSpawn.z),
+    heroTitle = map ? physics.pos.clone() : openingSpawn.clone()
   let titleSpace = 0
   const titleView = (t: number, dt = 0) => {
     const state = game.flow.state
@@ -318,6 +318,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     }
     previousMode = game.mode
     const sceneTime = qa?.review(active, position, sceneryTime) ?? sceneryTime
+    world?.scenery.setWaymarksAwake(game.completed && !game.practice && game.mode !== 'title' && game.mode !== 'opening')
     world?.update(
       sceneTime,
       position,
@@ -341,7 +342,9 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
       ? .34 + camera.battle * .56 : 0
     const rimGust = game.mode === 'play' ? map ? physics.traversal?.wind ?? 0 : boundaryWind(position.x, position.z) * .65 : 0
-    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + rimGust)
+    const altarWind = world && game.mode === 'play' && !game.practice
+      ? .58 * (1 - T.MathUtils.smoothstep(Math.hypot(position.x - northOverlook.x, position.z - northOverlook.z), 8, 61)) : 0
+    game.sound.cinema(game.mode === 'play' ? game.film : 0, gust + Math.max(rimGust, altarWind))
     session.update(dt)
     ui.update(dt, active, entry.progress)
     if (gameplay.visible) {

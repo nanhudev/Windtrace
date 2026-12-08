@@ -1,4 +1,5 @@
 import type { EnemyKind } from '../actors/enemy'
+import { meadowStations } from '../world/terrain'
 export type Post = readonly [
   kind: EnemyKind,
   x: number,
@@ -12,83 +13,87 @@ type Camp = {
   sight: number
   posts: readonly Post[]
 }
+// The order of camps and posts is the permanent enemy ID order in journey saves.
 export const camps: readonly Camp[] = [
   {
     name: '风息古道',
-    subtitle: 'The Quiet Road',
-    center: [0, -13],
-    sight: 11,
+    subtitle: 'The Wind Road',
+    center: meadowStations[0].center,
+    sight: 19,
     posts: [
-      ['roamer', -3.1, -12.2, 0],
-      ['roamer', 3.55, -13.6, 1.15],
+      ['roamer', -8.5, 20.3, 0],
+      ['roamer', -2.1, 16.1, 1.5],
     ],
   },
   {
-    name: '西古树林',
-    subtitle: 'The Western Grove',
-    center: [-15, -14],
-    sight: 12,
+    name: '苍林静谷',
+    subtitle: 'The Stillwood Vale',
+    center: meadowStations[1].center,
+    sight: 19,
     posts: [
-      ['beast', -14.5, -12, 0],
-      ['beast', -17.2, -16, 1.25],
+      ['beast', -51.2, -28.2, 0],
+      ['beast', -56.4, -33.5, 1.6],
     ],
   },
   {
     name: '东石碑坡',
     subtitle: 'The Eastern Stelae',
-    center: [16, -12],
-    sight: 13,
+    center: meadowStations[2].center,
+    sight: 21,
     posts: [
-      ['roamer', 13.3, -9.9, 0.95],
-      ['beast', 18.6, -13.1, 0],
+      ['roamer', 47.2, -40, 1.3],
+      ['beast', 54.8, -45.2, 0],
     ],
   },
   {
     name: '三连断拱门',
     subtitle: 'The Broken Arcades',
-    center: [4.5, -27],
-    sight: 13,
+    center: meadowStations[3].center,
+    sight: 21,
     posts: [
-      ['guardian', 4.6, -25.5, 0],
-      ['roamer', -2.6, -24.9, 1.2],
-      ['wisp', 9.45, -23.4, .65],
+      ['guardian', 3.5, -52.2, 0],
+      ['roamer', -1.8, -48.5, 1.3],
+      ['wisp', 7.2, -49.5, .9],
     ],
   },
   {
-    name: '西北遗石',
-    subtitle: 'The Standing Stones',
-    center: [-27, -26],
-    sight: 12.5,
+    name: '风蚀残碑',
+    subtitle: 'The Weathered Stone',
+    center: meadowStations[4].center,
+    sight: 18,
     posts: [
-      ['guardian', -26.3, -26, 0],
-      ['beast', -23.7, -25, 1.1],
-      ['wisp', -30.5, -29.1, .75],
+      ['guardian', -64.7, -68.1, 0],
+      ['beast', -60.6, -64.8, 1.4],
+      ['wisp', -69.1, -70.1, 1.0],
     ],
   },
   {
-    name: '残塔风坛',
+    name: '断塔风坛',
     subtitle: 'The Wind Altar',
-    center: [26, -42],
-    sight: 14,
-    posts: [['duelist', 25.5, -38.4, 0]],
+    center: meadowStations[5].center,
+    sight: 22,
+    posts: [['duelist', 12, -116.5, 0]],
   },
 ]
-// Refuge points keep startled animals on this side of the cliffs and out of the main path.
+
+// Animals cross the margins of the old road and retreat into the lee of its
+// western clearings. Endpoints and cover stay on the same side of the ravine.
 export const meadowHabitats = {
   flocks: [
-    [-3.1, -6.8, -9.4, -5.2], [-8.7, -9.2, -17.1, -7.5], [-15.8, -15.2, -23.2, -17.4],
-    [5.5, -25.6, -.6, -31.8], [11.4, -29.2, 19.1, -23.6], [16.7, -11.2, 23.1, -7.8],
+    [5, 59, 14, 51], [-16, 24, -24, 16], [-48, -24, -57, -16],
+    [-60, -44, -72, -49], [-46, -64, -56, -74], [31, -39, 38, -47],
   ],
   blooms: [
-    [-2.45, -4.5, false], [3.4, -8.6, false], [-8.7, -12, false], [-14.2, -12.9, true],
-    [-16.1, -16.2, true], [10.2, -24.8, false], [12.7, -8.3, false], [-20.4, -17.1, true],
+    [2, 53, false], [-13, 19, false], [-31, -13, false], [-46, -28, true],
+    [-60, -38, true], [-51, -63, true], [40, -40, false], [13, -87, false],
   ],
   deer: [
-    [-8, -20, -12.4, -25.9, .72], [16, -21, 23.6, -18.8, .64],
-    [-23, -7, -27.1, -12.4, .84], [-25.7, -8.4, -29.6, -12.6, .61],
+    [-42, -22, -50, -18, .76], [-46, -19, -55, -15, .64],
+    [-63, -51, -76, -54, .84], [-69, -53, -79, -60, .61],
   ],
 } as const
-export const journeyOrder = [0, 3, 1, 2, 4, 5] as const
+// The west fork links its two clearings before rejoining the central gates.
+export const journeyOrder = [0, 1, 4, 3, 2, 5] as const
 export const scoutHealth = 42
 export const fixedPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))
 export const totalFoes = fixedPosts.length

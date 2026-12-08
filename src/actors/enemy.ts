@@ -90,12 +90,12 @@ export class Enemy {
   private dormantClock = 0
   private lastSide = 0
 
-  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number) {
+  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number, groundHeight = height) {
     this.rig = new Rig(kind)
     this.spec = foes[kind]
     this.hp = this.spec.hp
     this.attack = attacks[kind][0]
-    this.pos.set(x, height(x, z), z)
+    this.pos.set(x, groundHeight(x, z), z)
     this.previous.copy(this.pos)
     this.home.copy(this.pos)
     this.pose(0)
@@ -339,9 +339,10 @@ export class Enemy {
       this.lastSide = chosenSide
     }
     this.pos.addScaledVector(route, Math.min(step, Math.max(0, gap - 0.018)))
-    this.pos.x = clamp(this.pos.x, -86, 86)
-    this.pos.z = clamp(this.pos.z, -86, 86)
-    this.pos.y = height(this.pos.x, this.pos.z)
+    const limit = physics.extent - this.spec.r
+    this.pos.x = clamp(this.pos.x, -limit, limit)
+    this.pos.z = clamp(this.pos.z, -limit, limit)
+    this.pos.y = physics.height(this.pos.x, this.pos.z)
   }
   private facePlayer(dx: number, dz: number, rate: number, dt: number) {
     this.face += clamp(deltaAngle(this.face, Math.atan2(dx, dz)), -dt * rate, dt * rate)

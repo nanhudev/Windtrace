@@ -4,10 +4,11 @@ import { canopy } from '../render/daylight'
 import { rng } from '../core/config'
 import type { Physics } from '../core/physics'
 import { meadowFinish } from './materials'
+import { meadowWind } from './clouds'
 import { landscapeShadowLayer } from './visibility'
-import { height, roadCenter, towerSite, track, type GroundContact } from './terrain'
+import { height, meadowStations, northOverlook, roadCenter, towerSite, type GroundContact } from './terrain'
 type P = [number, number, number]
-const flagColumns=6, flagRows=19
+const flagColumns = 6, flagRows = 12
 type Batch = { p: number[]; col: number[] }
 const A = new T.Vector3(),
   B = new T.Vector3(),
@@ -39,7 +40,10 @@ export class Sculpt {
   private readonly leaves: T.MeshStandardMaterial
   readonly solids: { kind: string; geometry: T.BufferGeometry }[] = []
   private textile?: T.MeshStandardMaterial
-  cloth: { m: T.Mesh; phase: number }[] = []
+  private cloth: { m: T.Mesh; phase: number; wake: boolean }[] = []
+  private awoken = false
+  private unfurl = 0
+  private lastTime?: number
   private clothMesh?: T.Mesh
   private crowns: { position: P; radii: P; tint: T.Color; angle: number }[] = []
   private readonly breeze = { value: 0 }
@@ -165,11 +169,7 @@ export class Sculpt {
           [-w / 2 + bevel, d / 2],
           [-w / 2, d / 2 - bevel],
           [-w / 2, -d / 2 + bevel],
-        ].map(([a, b],i) => {
-          const nick=Math.sin(x*2.23+y*4.37+z*1.21+i*2.61)
-          const erosion=Math.min(.071,bevel*.61)*nick
-          return cv(a*mul + erosion,yy + erosion*.51,b*mul - erosion*.65)
-        })
+        ].map(([a, b]) => cv(a * mul, yy, b * mul))
     const rings = [pts(0.93, 0), pts(1, bevel), pts(1, h - bevel), pts(0.9, h)]
     for (let j = 0; j < 3; j++)
       for (let i = 0; i < 8; i++)
@@ -180,7 +180,7 @@ export class Sculpt {
           rings[j + 1][(i + 1) % 8],
           rings[j][(i + 1) % 8],
           col,
-          0.95 + this.rand() * 0.06,
+          j === 2 ? 1.035 : 1,
         )
     for (let i = 1; i < 7; i++)
       this.tri('stone', rings[3][0], rings[3][i + 1], rings[3][i], col)
@@ -209,45 +209,17 @@ export class Sculpt {
         }),
       )
     }
-    const radius = Math.max(...all.flat().map(([px, , pz]) => Math.hypot(px - x, pz - z)))
-    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + radius
     for (let j = 0; j < layers.length - 1; j++)
       for (let i = 0; i < n; i++) {
-        const shade = [0.82, 0.92, 0.89, 0.98][j] + 0.05 * this.rand()
-        if (outsideSpawn)
-          this.quad('stone', all[j][i], all[j][(i + 1) % n],
+        const shade = [.90, .97, 1, 1.035][j]
+        this.quad('stone', all[j][i], all[j][(i + 1) % n],
             all[j + 1][(i + 1) % n], all[j + 1][i], col, shade)
       }
-    if (!outsideSpawn) return
     for (let i = 1; i < n - 1; i++)
       this.tri('stone', all[4][0], all[4][i], all[4][i + 1], col)
     if (s > 0.59) this.physics.cameraHull(all.flat())
     if (collide) this.physics.rock(x, z, 0.67 * s, 0.8 * s)
     if (s > 0.52) this.contacts.push({ x, z, radius: 1.19 * s, strength: 0.68 })
-  }
-  private slab(x: number, z: number, width: number, length: number, angle: number, color: string) {
-    const side: P[] = [], base: P[] = []
-    const yawX = Math.cos(angle), yawZ = Math.sin(angle)
-    const y = height(x, z)
-    const sides = 6 + Math.floor(this.rand() * 2)
-    for (let i = 0; i < sides; i++) {
-      const a = i * Math.PI * 2 / sides
-      const radius = .74 + this.rand() * .29
-      const dx = Math.sin(a) * width * .5 * radius, dz = Math.cos(a) * length * .5 * radius
-      const px = x + dx * yawX - dz * yawZ, pz = z + dz * yawX + dx * yawZ
-      const level = height(px, pz)
-      side.push([px, level + this.rand() * .092 - .027, pz])
-      base.push([px, level - .15, pz])
-    }
-    const surface: P = [x + .073, y + .095, z - .061]
-    const outsideSpawn = Math.hypot(x, z - 5) >= 2.5 + Math.hypot(width, length) * .54
-    for (let i = 0; i < sides; i++) {
-      const n = (i + 1) % sides
-      const shade = .96 + this.rand() * .05
-      if (!outsideSpawn) continue
-      this.tri('stone', surface, side[i], side[n], color, shade)
-      this.quad('stone', base[i], base[n], side[n], side[i], color, .72)
-    }
   }
   crown(x: number, y: number, z: number, rx: number, ry: number, rz: number, palette: string[]) {
     const n=8+Math.floor(this.rand()*4)
@@ -407,133 +379,7 @@ export class Sculpt {
       for (let i=0;i<7;i++) trunk.push(p(cx+Math.cos(i*Math.PI*2/7)*r,cy,cz+Math.sin(i*Math.PI*2/7)*r))
     this.physics.cameraHull(trunk)
   }
-  arch(
-    cx: number,
-    z: number,
-    base: number,
-    r: number,
-    leg: number,
-    depth: number,
-    partial = false,
-  ) {
-    const outer = r + 0.69,
-      stones = ['#a9ab93', '#b6b59c', '#a0a48d', '#bcb8a1', '#aaa991'],
-      pick = () => stones[(this.rand() * stones.length) | 0]
-    for (const side of [-1, 1]) {
-      const x = cx + side * (r + 0.34)
-      for (let j = 0; j < 4; j++)
-        this.block(
-          x,
-          base + (j * leg) / 4,
-          z,
-          1.1 + (j === 0 ? 0.42 : 0),
-          leg / 4 - 0.032,
-          depth + (j === 0 ? 0.38 : 0),
-          0,
-          pick(),
-          0.07,
-        )
-      this.block(
-        x,
-        base + leg - 0.21,
-        z,
-        1.38,
-        0.24,
-        depth + 0.24,
-        0,
-        '#989a84',
-      )
-      const foot = height(x, z) - 0.25
-      if (foot < base) {
-        this.block(
-          x,
-          foot,
-          z,
-          1.41,
-          base - foot + 0.04,
-          depth + 0.26,
-          0,
-          '#818a79',
-        )
-        this.physics.block(
-          x,
-          (foot + base) * 0.5,
-          z,
-          0.6,
-          (base - foot) * 0.5,
-          0.78,
-        )
-      }
-      this.physics.block(x, base + leg * 0.5, z, 0.51, leg * 0.5, depth * 0.47)
-    }
-    for (let j = 0; j < 13; j++) {
-      if (partial && j >= 5 && j < 11) continue
-      const a = (j / 13) * Math.PI + 0.006,
-        b = ((j + 1) / 13) * Math.PI - 0.006
-      const point = (angle: number, rad: number, d: number): P => [
-        cx + Math.cos(angle) * rad,
-        base + leg + Math.sin(angle) * rad,
-        z + d,
-      ]
-      const front = [
-          point(a, r, depth / 2),
-          point(a, outer, depth / 2),
-          point(b, outer, depth / 2),
-          point(b, r, depth / 2),
-        ],
-        back = [
-          point(a, r, -depth / 2),
-          point(a, outer, -depth / 2),
-          point(b, outer, -depth / 2),
-          point(b, r, -depth / 2),
-        ],
-        color = pick()
-      this.quad('stone', front[0], front[1], front[2], front[3], color)
-      this.quad('stone', back[3], back[2], back[1], back[0], color)
-      for (let k = 0; k < 4; k++)
-        this.quad(
-          'stone',
-          front[k],
-          back[k],
-          back[(k + 1) % 4],
-          front[(k + 1) % 4],
-          color,
-          0.88,
-        )
-      const hull = [...front, ...back]
-      if (!partial || j < 4 || j > 10) {
-        const top = base + leg + outer + 0.17
-        const fa = point(a, outer, depth * 0.47),
-          fb = point(b, outer, depth * 0.47),
-          ba = point(a, outer, -depth * 0.47),
-          bb = point(b, outer, -depth * 0.47),
-          cap = (p: P): P => [p[0], top, p[2]]
-        this.quad(
-          'stone',
-          fa,
-          cap(fa),
-          cap(fb),
-          fb,
-          '#a1a48f',
-          0.87 + 0.13 * this.rand(),
-        )
-        this.quad('stone', bb, cap(bb), cap(ba), ba, '#999e87')
-        this.quad('stone', cap(fa), cap(ba), cap(bb), cap(fb), '#adb194')
-        hull.push(cap(fa), cap(fb), cap(ba), cap(bb))
-      }
-      this.physics.cameraHull(hull)
-      const m = (a + b) / 2
-      this.physics.block(
-        cx + Math.cos(m) * (r + 0.335),
-        base + leg + Math.sin(m) * (r + 0.335),
-        z,
-        0.4,
-        0.33,
-        depth * 0.47,
-      )
-    }
-  }
-  banner(x: number, y: number, z: number, s: number, angle: number) {
+  banner(x: number, y: number, z: number, s: number, angle: number, wake = false) {
     const w = 0.71 * s,
       h = 2.37 * s,
       pos: number[] = [],
@@ -556,36 +402,7 @@ export class Sculpt {
         }
       }
     if (!this.textile) {
-      const c = document.createElement('canvas')
-      c.width = 512
-      c.height = 1536
-      const ctx = c.getContext('2d')!
-      ctx.scale(4,4)
-      ctx.fillStyle = '#eee0ca'
-      ctx.fillRect(0, 0, 128, 384)
-      ctx.strokeStyle = '#ad8253'
-      ctx.lineWidth = 3
-      ctx.strokeRect(9, 8, 110, 370)
-      ctx.strokeStyle = '#513c2c'
-      ctx.lineWidth = 6
-      ctx.beginPath()
-      ctx.moveTo(63, 55)
-      ctx.lineTo(90, 116)
-      ctx.lineTo(63, 164)
-      ctx.lineTo(39, 116)
-      ctx.closePath()
-      ctx.stroke()
-      ctx.lineWidth = 4
-      ctx.beginPath()
-      ctx.moveTo(76, 87)
-      ctx.lineTo(51, 130)
-      ctx.lineTo(71, 119)
-      ctx.lineTo(58, 148)
-      ctx.stroke()
-      const map = new T.CanvasTexture(c)
-      map.colorSpace = T.SRGBColorSpace
       this.textile = new T.MeshStandardMaterial({
-        map,
         vertexColors: true,
         side: T.DoubleSide,
         roughness: meadowFinish.cloth,
@@ -601,11 +418,11 @@ export class Sculpt {
     m.position.set(x, y, z)
     m.rotation.y = angle
     m.castShadow = true
-    this.cloth.push({ m, phase: this.rand() * 6 })
+    this.cloth.push({ m, phase: this.rand() * 6, wake })
     this.branch(
       [
-        [x - w * 0.73, y + 0.03, z],
-        [x + w * 0.73, y + 0.027, z],
+        [x - w * Math.cos(angle) * .59, y + .03, z + w * Math.sin(angle) * .59],
+        [x + w * Math.cos(angle) * .59, y + .03, z - w * Math.sin(angle) * .59],
       ],
       [0.035 * s, 0.035 * s],
       '#776548',
@@ -613,280 +430,255 @@ export class Sculpt {
       5,
     )
   }
-  private vines(x:number, y:number, z:number, length:number) {
-    const random=rng(Math.round((x+90)*166))
-    const stalk:P[]=Array.from({length:5},(_,i)=>[x+Math.sin(i*1.13)*.19,y-i*length/4,z+Math.sin(i*1.52)*.043])
-    this.branch(stalk,[.029,.027,.024,.017,.008],'#4c5b39','bark',5)
-    for(let i=0;i<12;i++) {
-      const v=i/12
-      const thin=.048+random()*.09
-      const side=i%2===0?1:-1
-      this.crowns.push({position:[x+Math.sin(v*4.52)*.19+side*thin,y-v*length,z+.034],
-        radii:[thin,.07+random()*.08,.034],angle:random()*Math.PI,tint:new T.Color(i%3?'#667a43':'#87924b')})
+  // A convex profile is cut from a single stone. The same front and back contour
+  // gives the camera its collision hull, including broken corners and angled tops.
+  private carved(x: number, y: number, z: number, yaw: number, depth: number,
+    outline: [number, number][], color: string, bevel = .10) {
+    const shape = new T.Shape(outline.map(([a, b]) => new T.Vector2(a, b)))
+    const g = new T.ExtrudeGeometry(shape, {
+      depth, bevelEnabled: true, bevelSize: bevel, bevelThickness: bevel,
+      bevelSegments: 1, steps: 1, curveSegments: 1,
+    })
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const point = (a: number, b: number, c: number): P =>
+      [x + cos*a + sin*c, y + b, z - sin*a + cos*c]
+    const positions = g.attributes.position
+    const vertex = (i: number) => point(positions.getX(i), positions.getY(i), positions.getZ(i) - depth/2)
+    for (let i = 0; i < positions.count; i += 3)
+      this.tri('stone', vertex(i), vertex(i+1), vertex(i+2), color)
+    this.physics.cameraHull(outline.flatMap(([a,b]) => [point(a,b,-depth/2-bevel),point(a,b,depth/2+bevel)]))
+    g.dispose()
+  }
+
+  private arch(z: number, radius: number, shoulder: number, depth: number, gap: readonly number[]) {
+    const cx = roadCenter(z)
+    const base = height(cx,z)
+    const width = 1.46, divisions = 11
+    const limestone = '#c4baa1', flank = '#afa994'
+    for (const side of [-1,1]) {
+      const x = cx + side * (radius + width/2)
+      const ground = Math.min(height(x,z), base) - .48
+      this.contacts.push({x,z,radius:2.8,strength:.8})
+      this.block(x,ground,z,2.42,base-ground+.45,depth+.64,0,flank,.11)
+      const legHeight = base + shoulder - ground
+      this.carved(x,ground,z,0,depth,[
+        [-1.04,.2],[1.04,.2],[width/2,legHeight],[-width/2,legHeight],
+      ], limestone)
+      this.physics.block(x,ground+legHeight/2,z,.83,legHeight/2,depth/2)
+      this.block(x,base+shoulder-.31,z,width+.38,.35,depth+.34,0,'#d0c5a9',.18)
+    }
+    // Three different breaks leave a legible succession of vaults along the road.
+    // The negative space above each opening reveals the crown of the next.
+    for (let i = 0; i < divisions; i++) {
+      if (gap.includes(i)) continue
+      const a = Math.PI * i / divisions + .0015
+      const b = Math.PI * (i+1) / divisions - .0015
+      const wedge = (angle: number, r: number): [number,number] =>
+        [Math.cos(angle)*r, Math.sin(angle)*r]
+      this.carved(cx,base+shoulder,z,0,depth,[
+        wedge(a,radius),wedge(a,radius+width),wedge(b,radius+width),wedge(b,radius),
+      ], i === 5 ? '#d4c9aa' : limestone,.035)
     }
   }
+
+  private stele(x: number, z: number, h: number, yaw: number, cut = 1) {
+    const y = height(x,z) - .2
+    const w = .23*h + .19, d = .48*w + .20
+    this.carved(x,y,z,yaw,d,[
+      [-w/2,0],[w/2,0],[w*.43,h*(cut===1 ? .89 : .98)],[w*.11,h],[-w*.39,h*(cut===1 ? .98 : .81)],
+    ], cut===1 ? '#b7b29d' : '#a2a899', Math.min(.12,.06*w))
+    this.physics.block(x,y+h*.47,z,w*.47,h*.47,d*.5,yaw)
+    this.contacts.push({x,z,radius:w*1.25,strength:.75})
+    if (h < 2.7) return
+    // One incised stroke survives on the weather side.
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), face = d*.5 + Math.min(.12,.06*w) + .012
+    const glyph = (u: number,v: number): P => [x+u*cos+face*sin,y+v,z-u*sin+face*cos]
+    this.tri('stone',glyph(-w*.095,h*.74),glyph(w*.035,h*.76),glyph(w*.005,h*.48),'#8d927f')
+  }
+
+  private standard(x: number, z: number, h: number) {
+    const y = height(x,z)
+    this.block(x,y-.22,z,.79,.57,.83,.08,'#aaa795')
+    this.branch([[x,y-.16,z],[x,y+h,z]], [.11,.068], '#73644e')
+    this.banner(x+.53,y+h-.1,z,1.55,.06)
+    this.physics.rock(x,z,.16,h)
+  }
+
+  private grove() {
+    // A break in the western canopy runs from the first clearing to the memory stone.
+    const trees = [
+      [-12,65,1.52], [-62,-26,1.74], [-70,-57,1.65], [-47,-47,1.45],
+      [-59,-13,1.15],[-70,-19,1.2],[-81,-29,1.15],[-72,-39,1.32],[-83,-48,1.17],
+      [-43,-19,1.22],[-41,-34,1.25],[-51,-58,1.27],[-55,-77,1.38],[-76,-77,1.15],
+      [-84,-64,1.1],[-89,-22,1.18],[-33,-28,.97],[-77,12,1.16],[-37,18,1.12],
+      [36,37,1.24],[68,9,1.25],[75,-31,.93],[78,-63,1.18],[52,-87,.97],
+      [-29,93,.94],[54,103,1.08],[-96,59,1.1],[-103,-90,.94],[-44,-100,.91],
+      [103,43,.94],[101,-86,.88],[85,83,1.02],[-111,1,1.15],
+    ]
+    for (const [i,[x,z,s]] of trees.entries()) this.tree(x,z,s,i===1)
+  }
+
+  private altar() {
+    const [cx,cz] = meadowStations[5].center
+    // The duel floor follows the existing plateau; thin ceremonial inlays cannot
+    // catch the character controller. Two gaps open to the steps and the overlook.
+    const sectors = 36, r = 10
+    this.contacts.push({x:cx,z:cz,radius:16.3,strength:.54})
+    const foot = (angle:number, radius:number, lift=.075):P => {
+      const x = cx + radius*Math.sin(angle), z = cz + radius*Math.cos(angle)
+      return [x,height(x,z)+lift,z]
+    }
+    for (let i = 0; i < sectors; i++) {
+      const a = Math.PI*2*i/sectors, b = Math.PI*2*(i+1)/sectors
+      this.tri('stone',foot(a,0,.05),foot(a,r,.05),foot(b,r,.05),'#b6b39d')
+      if (Math.abs(Math.sin((a+b)/2)) < .26) continue
+      this.quad('stone',foot(a,r+.92),foot(b,r+.92),foot(b,r),foot(a,r),'#c8c1a7')
+      this.quad('stone',foot(a,r-.31),foot(b,r-.31),foot(b,r-.46),foot(a,r-.46),'#9a9e89')
+    }
+    for (const bearing of [-.58,0,.58]) {
+      const angle = Math.PI+bearing
+      this.tri('stone',foot(angle-.24,1.1), foot(angle,7.7), foot(angle+.24,1.1),'#9a9f8a')
+    }
+    // These exposed treads are the dressed surface of the hillside. Their
+    // shallow downhill lips stay inside the capsule's ground clearance.
+    for (let i=0; i<27; i++) {
+      const z = -83.5 - .62*i, x = roadCenter(z)
+      const yaw = Math.atan(roadCenter(z+.5)-roadCenter(z-.5))
+      const half = 2.85 + .34*Math.sin(i*.17)
+      const at = (side:number, longitudinal:number, lift:number):P => {
+        const xx = x + side*half*Math.cos(yaw) + longitudinal*Math.sin(yaw)
+        const zz = z - side*half*Math.sin(yaw) + longitudinal*Math.cos(yaw)
+        return [xx,height(xx,zz)+lift,zz]
+      }
+      const frontL = at(-1,.29,.082), frontR = at(1,.29,.082)
+      const backL = at(-1,-.29,.026), backR = at(1,-.29,.026)
+      this.quad('stone',frontL,frontR,backR,backL,'#bfb9a2')
+      this.quad('stone',at(-1,.29,-.04),at(1,.29,-.04),frontR,frontL,'#979987')
+    }
+    const { x, z, crown } = towerSite
+    const y = height(x,z)-.48, facets = 8, towerRadius = 4.82
+    const half = towerRadius*Math.tan(Math.PI/facets)
+    const sill = crown*.45, lintel = crown*.75
+    this.contacts.push({x,z,radius:7.5,strength:.86})
+
+    // One hollow lower drum anchors the silhouette. A visitor can enter its
+    // tall south door and see the shaded inner wall several metres beyond it.
+    for (let i=0; i<facets; i++) {
+      const a = i*Math.PI*2/facets, sin = Math.sin(a), cos = Math.cos(a)
+      const cx = x+towerRadius*sin, cz = z+towerRadius*cos, base = Math.min(y,height(cx,cz)-.48)
+      const stone = i%3===1 ? '#aaa998' : '#a1a696'
+      const face = (u:number, h:number, depth:number):P =>
+        [cx + u*cos + depth*sin, y+h, cz-u*sin+depth*cos]
+      const panel = (x0:number,x1:number,bottom:number,top:number,color:string,d:number) => {
+        this.carved(cx,y,cz,a,d,[[x0,bottom],[x1,bottom],[x1,top],[x0,top]],color,.07)
+      }
+      const foundation = (x0:number,x1:number) => {
+        const mid = (x0+x1)/2
+        this.block(cx+mid*cos,base,cz-mid*sin,x1-x0,y-base+1.02,1.72,a,'#8d9688',.13)
+        this.physics.block(cx+mid*cos,y+3.68,cz-mid*sin,(x1-x0)/2,3.84,.72,a)
+      }
+      if (i===0) {
+        const door = 1.51, slopeStart = 4.28, doorTop = 5.36
+        for (const side of [-1,1]) {
+          const edge = side*half, jamb = side*door, inset = side*(door-.69)
+          this.carved(cx,y,cz,a,1.52,[
+            [edge,0],[jamb,0],[jamb,slopeStart],[inset,doorTop],[edge,doorTop],
+          ],stone,.04)
+          foundation(Math.min(edge,jamb),Math.max(edge,jamb))
+        }
+        panel(-half,half,doorTop,sill-.19,stone,1.52)
+      } else {
+        panel(-half,half,base-y,sill-.19,stone,1.52)
+        foundation(-half,half)
+        if (i>=3 && i<=5) {
+          // Weather-darkened, sheltered stone visible through the front door.
+          this.quad('stone',face(-half,0,-.85),face(-half,6.44,-.85),
+            face(half,6.44,-.85),face(half,0,-.85),'#535f58')
+        }
+      }
+      // A projecting continuous cornice separates the massive lower drum from
+      // the open lantern. The crown keeps five bays; three have fallen away.
+      this.block(cx,y+sill-.43,cz,half*2+.17,.84,2.04,a,'#c1baa0',.13)
+      if (i===0 || i===1 || i===2 || i===3 || i===7) {
+        this.block(cx,y+lintel-.22,cz,half*2+.16,.98,1.65,a,'#b9b49d',.12)
+      }
+      if (i===1 || i===2 || i===3) {
+        const broken = i===1 ? [1.0,2.18] : i===2 ? [2.18,crown-lintel] : [crown-lintel,2.72]
+        this.carved(cx,y+lintel+.67,cz,a,1.34,[
+          [-half,0],[half,0],[half,broken[1]-.67],[-half,broken[0]-.67],
+        ],stone,.085)
+      }
+    }
+    for (const i of [-1,0,1,2,3,4]) {
+      const a = (i-.5)*Math.PI*2/facets
+      const corner = towerRadius/Math.cos(Math.PI/facets)
+      const px=x+corner*Math.sin(a), pz=z+corner*Math.cos(a)
+      // The deep window recesses remain open through the rear of the lantern.
+      this.block(px,y+sill+.30,pz,1.14,lintel-sill-.43,1.51,a,'#a7aa98',.13)
+    }
+    this.banner(x-1.04,y+lintel+.41,z+towerRadius+.91,1.78,0)
+    // Each cloth standard is oriented towards one of the three distant passes.
+    for (const [dx,dz,h,yaw] of [[-5.5,.1,3.6,.63],[4.6,1.4,3.1,-.4],[6.7,-.8,4.2,-.7]]) {
+      const wx = northOverlook.x+dx, wz = northOverlook.z+dz
+      this.stele(wx,wz,h,yaw)
+      this.banner(wx+.59*Math.cos(yaw),height(wx,wz)+h*.77,wz-.59*Math.sin(yaw)+.14,1.48,yaw,true)
+    }
+  }
+
   build() {
-    const rr = this.rand
-    this.tree(-11, -12, 1.62, true)
-    this.tree(17, -22, 1.3, true)
-    this.tree(27, 13, 1.18)
-    this.tree(-28, 13, 1.08)
-    this.tree(-29, -27, 1.31)
-    this.tree(34, -38, 1.5)
-    for (let i = 0; i < 39; i++) {
-      const a = i * 2.399 + rr() * 0.27,
-        d = 39 + rr() * 42
-      this.tree(Math.cos(a) * d, Math.sin(a) * d, 0.57 + rr() * 0.64)
+    this.grove()
+    this.arch(-44,6.4,6.7,2.55,[])
+    this.arch(-55,7.3,7.7,2.85,[6,7])
+    this.arch(-66,6.2,5.85,2.45,[3,4,5,6])
+    // A lateral aisle once continued east from the first gate. Only a battered
+    // launch and the far abutment survive; the central passage is unobstructed.
+    const aisle = roadCenter(-44)+7.13, aisleY = height(roadCenter(-44),-44)
+    this.carved(aisle,aisleY,-44,0,2.48,[
+      [.16,6.1],[1.76,6.32],[3.85,8.5],[5.66,9.05],[5.26,10.34],[2.85,9.78],[.16,8.04],
+    ],'#b4b098',.075)
+    const farPier = aisle+10.8, foot = height(farPier,-44)-.35
+    this.carved(farPier,foot,-44,0,2.4,[
+      [-1.56,0],[1.63,0],[1.27,5.23],[.58,6.01],[-.88,5.28],
+    ],'#afa995',.11)
+    this.physics.block(farPier,foot+2.55,-44,1.38,2.64,1.16)
+    // A single buttress holds the second gate's lee shoulder.
+    const brace=roadCenter(-55)-8.03, braceBase=height(brace,-55)-.4
+    this.carved(brace,braceBase,-55.32,0,3.30,[
+      [-4.45,0],[.16,0],[.16,7.51],[-1.30,6.92],[-3.84,2.20],
+    ],'#aeab98',.12)
+    this.physics.block(brace-2.14,braceBase+1.35,-55.32,2.02,1.35,1.53)
+    // The last shoulder fell outward, leaving a much lower open pair of ribs.
+    const fallen = roadCenter(-66)-10.1, bed=height(fallen,-68)-.34
+    this.carved(fallen,bed,-68,-.35,2.06,[
+      [-3.28,0],[2.55,0],[2.93,.87],[1.29,2.02],[-2.84,1.17],
+    ],'#b5b09c',.12)
+    this.physics.block(fallen,bed+.51,-68,2.77,.57,.95,-.35)
+    const central = roadCenter(-55)
+    this.banner(central+7.95,height(central,-55)+7.8,-53.34,1.74,.08)
+    this.banner(roadCenter(-44)-7.07,height(roadCenter(-44),-44)+6.6,-42.55,1.15,0)
+    for (const [z,offset,h] of [[56,7,1.8],[40,-5.5,3.1],[25,7.4,2.4],[12,-9.3,1.7],
+      [-4,7.5,2.2],[-18,-6.5,1.5],[-37,10.5,2.65],[-75,-7.1,1.85]]) {
+      this.stele(roadCenter(z)+offset,z,h,.17*Math.sign(offset))
     }
-    const z = -27,
-      base = height(9, z) - 0.08
-    for (const [j, cx] of [-2.8, 4.62, 12.04, 19.46].entries())
-      this.arch(cx, z, base, 3.35, 3.17, 1.46, j === 3)
-    this.rand = rng(7453)
-    for (const x of [-6.5,.9,8.35,15.75,23.2]) {
-      this.contacts.push({ x, z, radius: 2.7, strength: .84 })
-      const bed=Math.min(height(x-.75,z-.7),height(x+.75,z+.7),height(x,z))-.64
-      this.block(x,bed,z,1.61,Math.max(.31,base-bed+.15),1.86,.02,'#91917b',.1)
-    }
-    this.vines(-5.95,base+2.25,z+1.02,1.61)
-    this.vines(15.95,base+2.7,z+1.02,2.2)
-    this.rand = rr
-    for (let j = 0; j < 13; j++) {
-      const x = -6.6 + j * 1.86
-      if (j === 2 || j === 12) continue
-      this.block(
-        x,
-        base + 7.34,
-        z,
-        1.8,
-        0.54 + (j % 3) * 0.08,
-        1.73,
-        0,
-        '#a5a58c',
-        0.11,
-      )
-    }
-    this.banner(4.03, base + 6.62, z + 0.84, 1.08, 0)
-    this.banner(11.46, base + 6.56, z + 0.85, 1.28, 0)
-    for (const [x, zz, s] of [
-      [-8, -2, 1],
-      [9, -9, 0.91],
-      [-17, 2, 0.75],
-      [18, -15, 1.05],
-      [-5, -36, 0.97],
-      [25, -3, 0.73],
-    ]) {
-      let y = height(x, zz)
-      this.contacts.push({ x, z: zz, radius: s * 1.9, strength: 0.88 })
-      this.block(x, y - 0.1, zz, 1.27 * s, 0.32 * s, 1.04 * s, 0.12, '#aba78d')
-      this.block(
-        x,
-        y + 0.18 * s,
-        zz,
-        0.84 * s,
-        1.4 * s,
-        0.76 * s,
-        0.12,
-        '#9c9e88',
-      )
-      this.block(
-        x,
-        y + 1.55 * s,
-        zz,
-        0.98 * s,
-        0.2 * s,
-        0.86 * s,
-        0.12,
-        '#beb79d',
-      )
-      if (s > 0.89) {
-        this.block(
-          x,
-          y + 1.73 * s,
-          zz,
-          0.59 * s,
-          0.6 * s,
-          0.62 * s,
-          0.12,
-          '#a5a38b',
-        )
-        this.block(
-          x,
-          y + 2.3 * s,
-          zz,
-          0.65 * s,
-          0.24 * s,
-          0.66 * s,
-          0.12,
-          '#c2b99f',
-        )
-      }
-      this.physics.block(x, y + 1.1 * s, zz, 0.42 * s, 1.1 * s, 0.42 * s, 0.12)
-    }
-    for (let i = 0; i < 170; i++) {
-      const a = rr() * 6.283,
-        d = 11 + rr() * 75,
-        x = Math.cos(a) * d,
-        z = Math.sin(a) * d,
-        s = (rr() < 0.18 ? 1.65 : 0.35) + rr() * 1.05
-      if (track(x, z) < 2.15 + s * 0.6) continue
-      this.rock(
-        x,
-        z,
-        s,
-        ['#9d9c87', '#8b9481', '#b7b29b', '#889181'][i % 4],
-        s > 0.9,
-      )
-    }
-    for (let i = 0; i < 170; i++) {
-      const z = (rr() - 0.5) * 138,
-        x = roadCenter(z) + (rr() - 0.5) * 3.9
-      if (rr() < 0.56) {
-        this.slab(
-          x,
-          z,
-          0.3 + rr() * 1.13,
-          0.24 + rr() * 0.99,
-          rr() * 2.3,
-          ['#bbab8b', '#a79f87', '#978b74'][i % 3],
-        )
-      }
-    }
-    // The distant beacon has a broken circular stair, carved crown and hanging pennants.
-    const tx = towerSite.x,
-      tz = towerSite.z,
-      ty = height(tx, tz)
-    this.contacts.push({ x: tx, z: tz, radius: 5.8, strength:.96 })
-    const basin=Math.min(...Array.from({length:16},(_,i)=>{
-      const a=i*Math.PI*2/16
-      return height(tx+3.6*Math.sin(a),tz+3.6*Math.cos(a))
-    }))-.85
-    this.rand = rng(9187)
-    for(let i=0;i<16;i++) {
-      const a=i*Math.PI*2/16
-      const x=tx+3.03*Math.sin(a), z=tz+3.03*Math.cos(a)
-      const local=height(x,z)
-      const footing=Math.min(basin,local-.63)
-      this.block(x,footing,z,1.41,ty-footing+.11,1.34,a,i%3===0?'#858570':'#979582',.12)
-      const tread=Math.min(ty-.03,Math.max(local-.1,ty-.42))
-      if(i%4!==3)this.block(tx+3.74*Math.sin(a),tread-.24,tz+3.74*Math.cos(a),
-        1.22,.29,.61,a,'#a5a38a',.14)
-    }
-    this.vines(tx+.74,ty+3.91,tz+.92,2.75)
-    this.rand = rr
-    for (let i = 0; i < 11; i++) {
-      const a = (i / 11) * Math.PI * 2
-      const xx = tx + Math.sin(a) * 2.82,
-        zz = tz + Math.cos(a) * 2.82,
-        n = 3 + (i % 4)
-      for (let j = 0; j < n; j++)
-        this.block(
-          xx + Math.sin(a) * j * 0.025,
-          ty + j * 0.92,
-          zz,
-          1.52,
-          0.905,
-          1.14,
-          a,
-          '#a6a890',
-        )
-      this.physics.block(xx, ty + n * 0.45, zz, 0.7, n * 0.45, 0.54, a)
-    }
-    for (const [dx, dz, h] of [
-      [0, 0, towerSite.crown],
-      [-1.6, 0.3, 7.2],
-      [1.3, -0.6, 8.9],
-    ]) {
-      for (let j = 0; j < 6; j++)
-        this.block(
-          tx + dx,
-          ty + (j * h) / 6,
-          tz + dz,
-          1.35 - j * 0.1,
-          h / 6 - 0.025,
-          1.45 - j * 0.1,
-          0.12,
-          '#a4a891',
-        )
-      this.banner(tx + dx + 0.55, ty + h - 0.52, tz + dz + 0.44, 0.93, 0)
-    }
-    for (const [px, pz, sc] of [
-      [7.7, -8.2, 1.0],
-      [-7.4, -14.8, 0.85],
-    ]) {
-      const ground = height(px, pz),
-        pole = 5.15 * sc
-      this.branch(
-        [
-          [px, ground - 0.1, pz],
-          [px + 0.03, ground + 2.9 * sc, pz],
-          [px + 0.19, ground + pole, pz + 0.08],
-        ],
-        [0.11 * sc, 0.083 * sc, 0.045 * sc],
-        '#725d45',
-      )
-      this.block(px, ground - 0.08, pz, 0.58, 0.48, 0.58, 0.12, '#a7a58d')
-      this.branch(
-        [
-          [px - 0.12, ground + pole - 0.24, pz + 0.06],
-          [px + 1.27 * sc, ground + pole - 0.17, pz + 0.1],
-        ],
-        [0.045, 0.035],
-        '#8c7550',
-      )
-      this.banner(
-        px + 0.65 * sc,
-        ground + pole - 0.23,
-        pz + 0.13,
-        1.22 * sc,
-        0.11,
-      )
-      this.physics.rock(px, pz, 0.14, pole)
-      for (let k = 0; k < 3; k++) {
-        const yy = ground + pole - 0.23 - k * 0.12
-        this.branch(
-          [
-            [px + 0.085, yy, pz - 0.07],
-            [px + 0.16, yy + 0.01, pz + 0.1],
-          ],
-          [0.077, 0.077],
-          '#ad9370',
-          'bark',
-          6,
-        )
-      }
-    }
-    // Fallen carved masonry and a traversable broken stair at the eastern arch.
-    for (let j = 0; j < 7; j++) {
-      const xx = 13 + j * 0.17,
-        zz = -20 - j * 0.76,
-        yy = height(13, -20) - 0.1,
-        hh = 0.26 + j * 0.27
-      this.block(xx, yy, zz, 3.35 - j * 0.13, hh, 0.9, 0.04, '#a4a08a', 0.09)
-      this.physics.block(
-        xx,
-        yy + hh * 0.5,
-        zz,
-        (3.35 - j * 0.13) * 0.47,
-        hh * 0.5,
-        0.43,
-        0.04,
-      )
-    }
-    for (let k = 0; k < 8; k++) {
-      const xx = -8.5 + Math.sin(k * 0.83) * 1.24,
-        zz = -22 + k * 0.43
-      this.block(
-        xx,
-        height(xx, zz) - 0.06,
-        zz,
-        0.65 + rr() * 0.65,
-        0.27 + rr() * 0.49,
-        0.5 + rr() * 0.53,
-        rr() * 0.9,
-        '#969881',
-      )
-    }
+    this.standard(roadCenter(32)+8,32,5.7)
+    this.standard(roadCenter(7)-8,7,4.8)
+    this.stele(-60,-51,4.25,-.38,0)
+    const shardY = height(-58.75,-50.3)-.22
+    this.carved(-58.75,shardY,-50.3,.84,.58,[[-1.04,0],[1.04,0],[.98,.37],[-.63,.84],[-1.02,.59]],'#a2a899',.05)
+    this.physics.block(-58.75,shardY+.24,-50.3,.91,.24,.29,.84)
+    for (const [x,z,h,angle] of [
+      [58,-53,6.9,-.48],[62,-48,4.7,-.29],[65,-42,2.9,-.56],[44,-53,3.5,.15],
+      [57,-32,2.2,-.18],[67,-56,1.85,.31],[-74,-67,2.1,-.26],[-60,-75,1.53,.44],
+    ]) this.stele(x,z,h,angle,0)
+    // Large grouped outcrops leave the six sparring floors, old road and both
+    // branch paths navigable. Their mass is concentrated on the east escarpment.
+    for (const [x,z,s] of [
+      [67,-47,6.5],[73,-50,4],[68,-37,4.2],[66,-68,4.6],[39,-60,3.3],
+      [49,-28,3.7],[80,-58,5.7],[-77,-48,5.1],[-77,-53,2.6],[-90,-19,4.5],
+      [-59,-88,4.8],[90,32,4.9],[91,37,2.4],[-32,41,2.6],[35,52,2.1],
+      [44,68,3.3],[-22,91,3.4],[39,-100,3.1],[-29,-95,3.8],[-94,95,4.1],
+    ]) this.rock(x,z,s,'#a8ac99',true)
+    this.altar()
     this.flush()
     this.flushCrowns()
     const flags = this.cloth.map(({ m }) => {
@@ -900,24 +692,36 @@ export class Sculpt {
       this.clothMesh.name = 'Windbanners'
       this.clothMesh.castShadow = this.clothMesh.receiveShadow = true
       banners.computeBoundingSphere()
-      banners.boundingSphere!.radius += 1
+      banners.boundingSphere!.radius += 6
       this.scene.add(this.clothMesh)
     }
   }
+  setWaymarksAwake(awake: boolean) {
+    this.awoken = awake
+  }
   update(t: number) {
-    this.breeze.value=t
+    this.breeze.value = t
     if (!this.clothMesh) return
+    const dt = Math.max(0, Math.min(.2, t - (this.lastTime ?? t)))
+    this.lastTime = t
+    this.unfurl = T.MathUtils.damp(this.unfurl, this.awoken ? 1 : 0, 1.9, dt)
     const geometry = this.clothMesh.geometry
     const positions = geometry.attributes.position
     let offset = 0
-    for (const { m, phase } of this.cloth) {
+    for (const { m, phase, wake } of this.cloth) {
       const base = m.geometry.attributes.position
-      const gust = .5 + .5 * Math.cos(m.position.x * .185 + m.position.z * .086 - t * 1.19)
+      const gust = .52 + .32 * Math.sin(phase + t * 1.6)
+      const spread = wake ? this.unfurl : .84
       for (let i = 0; i < base.count; i++) {
-        const f = Math.floor(i / flagColumns) / (flagRows-1)
-        const drape = f * (.12 + .46 * gust + .15 * Math.sin(t * 2.4 + phase - f * 5 + (i % flagColumns) * .39))
+        const f = Math.floor(i / flagColumns) / (flagRows - 1)
+        const length = -base.getY(i)
+        const swell = Math.sin(t * 3.8 + phase - 6 * f)
+        const reach = length * spread * (.54 + .35 * gust + .11 * swell)
         A.fromBufferAttribute(base, i).applyMatrix4(m.matrix)
-        positions.setXYZ(offset + i, A.x + drape * .83, A.y + f * gust * .075, A.z + drape * .45)
+        const drop = wake ? .13 + .56 * spread : .87
+        positions.setXYZ(offset + i, A.x + reach * meadowWind.x,
+          m.position.y - length * drop + reach * .09 * swell,
+          A.z + reach * meadowWind.y)
       }
       offset += base.count
     }
