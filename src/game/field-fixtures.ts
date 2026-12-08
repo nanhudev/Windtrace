@@ -252,18 +252,15 @@ export async function fieldChecks(g: Run) {
     }
   })
   const struck = g.fragments.last && { ...g.fragments.last }
-  const bonus = g.growth.earned
   expect(
     '真实防反反击击杀、截面与双刚体',
     g.parries > 0 &&
       g.kills === 1 &&
       !!struck &&
       struck.caps > 0 &&
-      struck.shapes.every((n) => n > 0) &&
-      bonus === 33,
+      struck.shapes.every((n) => n > 0),
     {
       struck,
-      bonus,
       parries: g.parries,
       kills: g.kills,
       counters: g.counters,
@@ -275,12 +272,11 @@ export async function fieldChecks(g: Run) {
   g.physics.reset(-3.5, -7.6)
   tick(12)
   expect(
-    '重访驻点不刷新、不重复发经验',
+    '重访驻点保留清剿记录',
     g.defeated.has(enemy.id) &&
       !g.enemies.includes(enemy) &&
-      g.enemies.length === totalFoes - 1 &&
-      g.growth.earned === bonus,
-    { remaining: g.remaining, bonus },
+      g.enemies.length === totalFoes - 1,
+    { remaining: g.remaining },
   )
   const profiles = []
   for (const kind of ['roamer', 'beast', 'guardian', 'duelist'] as const) {
@@ -332,26 +328,11 @@ export async function fieldChecks(g: Run) {
   tick(137)
   const severed = g.events.some((event) => event.name === 'sever' && event.id === ordinary.id)
   expect(
-    '普通一段斩击也切开倒地并发放基础经验',
+    '普通一段斩击可击倒敌人',
     g.kills === 1 &&
       severed &&
-      g.fragments.pieces.length === 2 &&
-      g.growth.earned === 26,
-    { kills: g.kills, xp: g.growth.earned, severed },
-  )
-  const other = g.enemies[0]
-  other.pos.set(0, height(0, 3.35), 3.35)
-  other.hp = 1
-  other.camp = -1
-  other.enter('broken', 10)
-  g.physics.reset(0, 5)
-  g.hp = 52
-  tap(0)
-  tick(70)
-  expect(
-    '升级立即回血并保留战斗内领悟机会',
-    g.growth.level === 2 && g.hp === 67 && g.growth.pending === 1 && g.sword.stage < 0,
-    { level: g.growth.level, hp: g.hp, mode: g.mode, pending: g.growth.pending },
+      g.fragments.pieces.length === 2,
+    { kills: g.kills, severed },
   )
   const combos = []
   for (const stage of [1, 2]) {
@@ -369,11 +350,11 @@ export async function fieldChecks(g: Run) {
       if (g.kills && finisher < 0) finisher = g.sword.stage
       if (g.sword.stage >= 0 && g.sword.stage < stage && g.sword.phase > 0.49) tap(0)
     })
-    combos.push({ stage, finisher, kills: g.kills, caps: g.fragments.last?.caps ?? 0, xp: g.growth.earned })
+    combos.push({ stage, finisher, kills: g.kills, caps: g.fragments.last?.caps ?? 0 })
   }
   expect(
     '二段与三段终结击均能切开同一目标',
-    combos.every((c) => c.finisher === c.stage && c.kills === 1 && c.caps > 0 && c.xp === 26),
+    combos.every((c) => c.finisher === c.stage && c.kills === 1 && c.caps > 0),
     combos,
   )
   start()
@@ -390,7 +371,6 @@ export async function fieldChecks(g: Run) {
       mode: g.mode,
       kills: g.kills,
       remaining: g.remaining,
-      level: g.growth.level,
     },
   )
   const positionAtVictory = g.physics.pos.clone()
@@ -403,12 +383,11 @@ export async function fieldChecks(g: Run) {
   )
   start()
   expect(
-    '新挑战恢复固定名册并归零成长',
+    '新挑战恢复固定名册和满生命',
     g.remaining === totalFoes &&
-      g.growth.level === 1 &&
-      g.growth.earned === 0 &&
+      g.hp === TUNE.health &&
       g.fragments.pieces.length === 0,
-    { remaining: g.remaining, level: g.growth.level },
+    { remaining: g.remaining },
   )
   g.start(571, true)
   tick(3700)

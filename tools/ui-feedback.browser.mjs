@@ -108,56 +108,10 @@ async function checkViewport(size, port) {
     console.log(width + 'px: journey started')
     await hud.waitFor({ state: 'visible' })
     await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('#hud')).opacity) > .99)
-    const breath = await page.locator('.duel-breath').innerText()
-    assert.match(breath, /调息/)
-    assert.doesNotMatch(breath, /风息|%/)
-    const meter = page.getByRole('meter', { name: '风息', exact: true })
-    assert.equal(await meter.count(), 1)
-    assert.equal(await meter.locator('output').textContent(), '34/100')
+    assert.equal(await page.locator('.weapon-hud, .growth, .duel-breath').count(), 0)
     assert.match(await page.locator('[data-waypoint]').textContent(), /^\d+ m$/)
-    console.log(width + 'px: opening matte and initial HUD checked')
     await page.keyboard.press('Escape')
-    await activate('techniques')
-    const panel = page.locator('.arsenal-panel')
-    const scroll = panel.locator('.arsenal-scroll')
-    assert.deepEqual(await panel.evaluate(node => [...node.querySelectorAll('*')]
-      .filter(child => ['auto', 'scroll'].includes(getComputedStyle(child).overflowY))
-      .map(child => child.className)), ['arsenal-scroll'])
-    assert.equal(await panel.evaluate(node => getComputedStyle(node).overflowY), 'hidden')
-    const badges = await panel.locator('kbd').evaluateAll(elements => elements.map(el => {
-      const text = document.createRange()
-      text.selectNodeContents(el)
-      return [el.textContent, getComputedStyle(el).whiteSpace, text.getClientRects().length]
-    }))
-    assert.ok(badges.every(([, whitespace, lines]) => whitespace === 'nowrap' && lines === 1), JSON.stringify(badges))
-    assert.ok(badges.some(([key]) => key === 'F / 1') && badges.some(([key]) => key === 'C / 2'))
-    assert.ok((await action('dismiss-overlay').boundingBox()).y + (await action('dismiss-overlay').boundingBox()).height <= size.height)
-    if (width === 640 && await scroll.evaluate(node => node.scrollHeight > node.clientHeight)) {
-      await page.keyboard.press('End')
-      await page.waitForFunction(() => document.querySelector('.arsenal-scroll').scrollTop > 0)
-    }
-    console.log(width + 'px: arsenal checked')
-    await screenshot('arsenal')
-    await page.keyboard.press('Escape')
-    await activate('resume')
-
-    // Use the actual renderer and WindGauge while setting up a level-three feedback frame.
-    await page.evaluate(() => {
-      const { game } = window.feedbackAudit
-      game.growth.restore(120)
-      game.autoInsight = false
-      game.wind.gain(100)
-    })
-    await page.locator('.wind-meter.full').waitFor()
-    await page.locator('[data-weapon=release].release-ready').waitFor()
-    assert.equal(await meter.locator('.charged').count(), 3)
-    await screenshot('full-wind')
-    await page.keyboard.press('Tab')
-    await page.locator('.insight-card').first().waitFor()
-    assert.deepEqual((await page.locator('.insight-card-mark').allTextContents()).sort(), ['刃', '波', '風'])
-    await screenshot('insight')
-    await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+    assert.equal(await action('techniques').count(), 0)
     await activate('title')
 
     await page.evaluate(() => { window.feedbackAudit.manual = true })
@@ -172,22 +126,19 @@ async function checkViewport(size, port) {
     await page.keyboard.press('q')
     const parried = await page.evaluate(() => {
       const { game, tick } = window.feedbackAudit
-      for (let i = 0; i < 160 && !game.canWindSlash; i++) tick(1 / 120)
-      return game.canWindSlash
+      for (let i = 0; i < 160 && !game.sword.canCounter; i++) tick(1 / 120)
+      return game.sword.canCounter
     })
     assert.equal(parried, true)
-    const enhanced = page.locator('[data-weapon=slash].enhanced')
-    await enhanced.waitFor()
-    assert.equal(await enhanced.locator('.weapon-time').textContent(), '零耗')
-    assert.equal(await enhanced.evaluate(node => getComputedStyle(node, '::before').animationName), 'parry-slot-sheen')
-    const hint = await page.locator('.battle-hint.show').boundingBox()
-    const weapons = await page.locator('.weapon-hud').boundingBox()
-    const gap = Math.round(width === 640 ? weapons.y - hint.y - hint.height : weapons.x - hint.x - hint.width)
-    assert.ok(gap >= 18, 'Battle message-to-weapon clearance: ' + gap)
+    const counter = page.locator('.battle-hint.counter-open')
+    await counter.waitFor()
+    assert.match(await counter.innerText(), /左键.*反击|左键.*处决/)
+    const text = await page.locator('.duel-timing').innerText()
+    assert.match(text, /完美 \+\d+ ms/)
     await screenshot('parry')
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ viewport: size, legendRows: new Set(keys.map(key => key.y)).size,
-      mattePixels: Math.round(bar), arsenalScrollers: 1, parryClearance: gap, consoleErrors: errors.length }))
+      mattePixels: Math.round(bar), consoleErrors: errors.length }))
   } catch (error) {
     console.error('UI feedback check failed at', width + 'px', errors)
     await screenshot('error').catch(() => {})

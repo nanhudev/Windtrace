@@ -4,7 +4,6 @@ import { daylight } from '../render/daylight'
 import { meadowHabitats } from '../game/field'
 import { faunaGeometry, type FaunaKind } from './fauna-models'
 
-export type FaunaPulse = 'repulse' | 'release' | 'aftershock'
 const rate = 1 / 24
 const flockSize = 5, clusterSize = 6
 const far = Number.POSITIVE_INFINITY
@@ -33,11 +32,13 @@ const poseAngle = `
   } else if (faunaPart.x > 3.5) {
     angle=faunaPart.y*.46*max(0.,activity-.52)*2.*sin(phase*14.);
   }
+  angle *= faunaPart.z;
   float cs=cos(angle), sn=sin(angle);
 `
 const faunaPose = `
   if (faunaKind < 1.5 && abs(faunaPart.x-1.)<.1) {
-    transformed.xy=mat2(cs,sn,-sn,cs)*transformed.xy;
+    vec2 hinge=vec2(faunaPart.y*mix(.115,.026,step(.5,faunaKind)),0.);
+    transformed.xy=hinge+mat2(cs,sn,-sn,cs)*(transformed.xy-hinge);
   } else if (faunaKind < .5) {
     if (faunaPart.x > 2.5) {
       vec2 pivot = faunaPart.x > 3.5 ? vec2(-.075,.03) : vec2(.075,.222);
@@ -49,7 +50,7 @@ const faunaPose = `
       vec2 pivot=vec2(.71,.30);
       transformed.yz=pivot+mat2(cs,-sn,sn,cs)*(transformed.yz-pivot);
     } else if (faunaPart.x > 3.5) {
-      vec2 pivot=vec2(.68,position.z<0.?-.31:.28);
+      vec2 pivot=vec2(.68,faunaPart.x>5.5?-.32:.275);
       transformed.yz=pivot+mat2(cs,sn,-sn,cs)*(transformed.yz-pivot);
     }
   }
@@ -57,7 +58,11 @@ const faunaPose = `
     transformed=vec3(0.,.94,.41);
   if (faunaKind > .5 && faunaKind < 1.5) {
     float isLamp=step(4.5,faunaPart.x);
-    if (isLamp != faunaState.z && (isLamp > .5 || faunaPart.x > .5)) transformed=vec3(0.);
+    if (isLamp > .5 && faunaState.z < .5) transformed=vec3(0.);
+    if (faunaState.z > .5 && abs(faunaPart.x-1.)<.1) {
+      transformed.x *= .14;
+      transformed.z *= .46;
+    }
     transformed.y+=.14*sin(phase*4.7);
   }
 `
@@ -69,7 +74,7 @@ function batch(scene: T.Scene, kind: FaunaKind, size: number, clock: { value: nu
   m.onBeforeCompile = shader => {
     shader.uniforms.faunaClock = clock
     shader.uniforms.faunaKind = { value: kind === 'birds' ? 0 : kind === 'insects' ? 1 : 2 }
-    shader.vertexShader = 'uniform float faunaClock; uniform float faunaKind; attribute vec2 faunaPart; attribute vec4 faunaState; varying float faunaGlow;\n' + shader.vertexShader
+    shader.vertexShader = 'uniform float faunaClock; uniform float faunaKind; attribute vec3 faunaPart; attribute vec4 faunaState; varying float faunaGlow;\n' + shader.vertexShader
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n' + poseAngle + `
         if (faunaKind < 1.5 && abs(faunaPart.x-1.)<.1) objectNormal.xy=mat2(cs,sn,-sn,cs)*objectNormal.xy;
         else if (faunaKind > 1.5 && faunaPart.x > 1.5 && faunaPart.x < 3.5)
@@ -81,7 +86,7 @@ function batch(scene: T.Scene, kind: FaunaKind, size: number, clock: { value: nu
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.38,.85,.30)*faunaGlow;')
       .replace('#include <opaque_fragment>', `
         float rimSoft = pow(1.-abs(dot(normal,normalize(vViewPosition))),2.);
-        outgoingLight += vec3(.38,.25,.12)*rimSoft*(.15+.35*max(0.,normal.y));
+        outgoingLight += vec3(.30,.23,.16)*rimSoft*(.10+.24*max(0.,normal.y));
         #include <opaque_fragment>`)
   }
   m.customProgramCacheKey = () => 'meadow-fauna-silhouette'
@@ -136,21 +141,6 @@ export class Fauna {
     this.birds = batch(scene, 'birds', this.flock.length * flockSize, this.clock)
     this.insects = batch(scene, 'insects', this.bloom.length * clusterSize, this.clock)
     this.animals = batch(scene, 'deer', this.deer.length, this.clock)
-  }
-
-  pulse(kind: FaunaPulse, origin: Readonly<T.Vector3>, facing: number) {
-    const reach = kind === 'release' ? 27 : kind === 'aftershock' ? 18 : 16
-    const fx = Math.sin(facing), fz = Math.cos(facing)
-    const send = (animal: Animal, limit: number) => {
-      if (Number.isFinite(animal.age)) return
-      const dx = animal.to.x - origin.x, dz = animal.to.z - origin.z, distance = Math.hypot(dx,dz)
-      if (distance > limit || Math.abs(animal.to.y - origin.y) > 7.5) return
-      if (kind === 'release' && distance > 4 && dx * fx + dz * fz < distance * .48) return
-      animal.alarm = Math.min(animal.alarm, distance / (kind === 'release' ? 31 : 23))
-      animal.turn = dx * fz - dz * fx < 0 ? -1 : 1
-    }
-    for (const bird of this.flock) send(bird, reach)
-    for (const deer of this.deer) send(deer, reach * .73)
   }
 
   private markWake(player: Readonly<T.Vector3>, active: boolean) {

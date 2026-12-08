@@ -110,7 +110,7 @@ try {
     let input=false, reflected=false
     for(let i=0;i<430;i++) {
       step()
-      if(!input && g.events.some(e=>e.name==='wind-arrow-cue')) {
+      if(!input && g.events.some(e=>e.name==='arrow-cue')) {
         input=true
         for(const type of ['keydown','keyup']) document.dispatchEvent(new KeyboardEvent(type,{code:'KeyQ',bubbles:true,cancelable:true}))
       }
@@ -130,39 +130,13 @@ try {
       for(const type of ['keydown','keyup'])
         document.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true,cancelable:true}))
     }
-    const matrix=new T.Matrix4(), point=new T.Vector3()
-    const getY=wild=>{
-      wild.birds.mesh.getMatrixAt(0,matrix)
-      return point.setFromMatrixPosition(matrix).y
-    }
     const counts = new T.Scene()
     const newWild = () => new fauna.constructor(counts)
     const fresh=()=>{
       g.start(77331)
       for(const e of g.enemies) e.rig.dispose()
       g.enemies.length=0
-      g.growth.restore(125,['listen','stride'])
-      g.wind.gain(100)
     }
-    const trigger=key=>{
-      fresh()
-      g.physics.reset(0,5)
-      g.physics.facing=Math.PI
-      const wild=newWild()
-      const pulses=[]
-      g.onFaunaPulse=(kind,at,yaw)=>{ pulses.push(kind); wild.pulse(kind,at,yaw) }
-      wild.update(1/60,g.physics.pos,true)
-      const ground=getY(wild)
-      press(key)
-      let rise=0
-      for(let i=0;i<200;i++){
-        step()
-        wild.update(1/120,g.physics.pos,true)
-        rise=Math.max(rise,getY(wild)-ground)
-      }
-      return {pulses,rise}
-    }
-    const repulse=trigger('KeyC'), release=trigger('KeyX')
     fresh()
     g.input.yaw=0
     g.physics.reset(-2.45,-2.65)
@@ -200,12 +174,8 @@ try {
     for(const group of [scene,counts])group.traverse(node=>{
       if(node.isInstancedMesh) {node.dispose();node.geometry.dispose();node.material.dispose()}
     })
-    g.onFaunaPulse=(kind,at,yaw)=>fauna.pulse(kind,at,yaw)
-    return {repulse,release,gust,motes,draws,triangles,average}
+    return {gust,motes,draws,triangles,average}
   })
-  assert.deepEqual(ecology.repulse.pulses,['repulse'])
-  assert.deepEqual(ecology.release.pulses,['release','aftershock'])
-  assert.ok(ecology.repulse.rise>1 && ecology.release.rise>1,JSON.stringify(ecology))
   assert.ok(ecology.gust && ecology.motes>.18,JSON.stringify(ecology))
   assert.equal(ecology.draws,3)
   assert.ok(ecology.triangles<37000,JSON.stringify(ecology))

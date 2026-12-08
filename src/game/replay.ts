@@ -35,7 +35,6 @@ let guardSerial = 0,
 const held = new Set<string>(),
   visited = new Set<number>(),
   kills: unknown[] = [],
-  insights: { time: number; level: number; cards: number }[] = [],
   cuts: unknown[] = [],
   timings: number[] = []
 const saved = new Set<string>(),
@@ -177,7 +176,7 @@ export function initReplay(g: Run, _ui: Interface, _film: Film) {
   }
   g.onEvent = (name) => {
     const event = g.events.at(-1)!
-    if (name === 'cue' || name === 'crescent-cue' || name === 'wind-arrow-cue') {
+    if (name === 'cue' || name === 'arrow-cue') {
       guardAt = g.elapsed + TUNE.step
     }
     if (name === 'danger-cue') {
@@ -313,8 +312,6 @@ export function beforeTick(g: Run) {
       (e.state === 'windup' || e.state === 'swing') &&
       e.pos.distanceToSquared(p) < 20,
   )
-  if (!warning && g.hp <= 55 && g.defense.charges > 0 && g.defense.breathing === 0 &&
-      g.sword.stage < 0 && g.sword.stun === 0) press('KeyH')
   if (
     g.elapsed > nextCut &&
     dist < 2.35 &&
@@ -405,18 +402,6 @@ export function afterFrame(
     }
     return
   }
-  if (mode === 'techniques' || mode === 'wind-arts') {
-    if (clock > 1) {
-      done = true
-      const verify = mode === 'techniques'
-        ? import('./technique-fixtures').then(m => m.techniqueChecks(g, f))
-        : import('./wind-art-fixtures').then(m => m.windArtChecks(g, f))
-      void verify.catch((error) => report('V03-' + mode, {
-          passed: 0, total: 1, cases: [{ pass: false, error: String(error) }],
-      }))
-    }
-    return
-  }
   if (mode === 'mechanics' || mode === 'systems') {
     if (!began && clock > 1) {
       began = true
@@ -446,12 +431,6 @@ export function afterFrame(
     g.start(77331)
     return
   }
-  if (g.mode === 'insight') {
-    release()
-    insights.push({ time: g.elapsed, level: g.growth.level, cards: g.insightChoices.length })
-    press('Digit3')
-    return
-  }
   if (g.mode === 'play') {
     if (raw > 0 && g.elapsed > 1) {
       timings.push(raw * 1000)
@@ -478,7 +457,6 @@ export function afterFrame(
         hp: g.hp,
         parries: g.parries,
         cuts: cuts.length,
-        level: g.growth.level,
         area: g.area,
         position: g.physics.pos.toArray(),
         enemies: g.enemies
@@ -549,10 +527,7 @@ export function afterFrame(
       uniqueKills: [...g.defeated],
       kills,
       cuts,
-      insights,
       visited: [...visited],
-      level: g.growth.level,
-      xp: g.growth.earned,
       parries: g.parries,
       counters: g.counters,
       hp: g.hp,

@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { turnCamera } from './replay-input'
 import { Run } from './run'
-import { IAI_STAGE, TUNE, WIND_SLASH_STAGE } from '../core/config'
+import { IAI_STAGE, TUNE, CHARGED_STAGE } from '../core/config'
 import { height } from '../world/terrain'
 import { report } from '../core/capture'
 import { Sound } from './audio'
@@ -61,10 +61,6 @@ export async function mechanics(g: Run) {
     document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ShiftLeft' }))
     document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ShiftLeft' }))
   }
-  const pressE = (repeat = false) => {
-    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', repeat }))
-    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE' }))
-  }
   begin()
   sendQ(true)
   tick(1)
@@ -108,84 +104,17 @@ export async function mechanics(g: Run) {
       pausedInput,
     },
   )
-  for (const [kind, fraction, shouldExecute] of [
-    ['roamer', 0.19, true],
-    ['roamer', 0.2, false],
-    ['beast', 0.19, true],
-    ['guardian', 0.09, true],
-    ['guardian', 0.1, false],
-    ['duelist', 0.07, false],
-  ] as const) {
-    begin()
-    const enemy = g.spawn(kind, 0, 3.42)
-    enemy.hp = enemy.spec.hp * fraction
-    enemy.enter('broken', 30)
-    const rear = place(0, 7.2)
-    const far = place(0, -2)
-    g.sword.parry()
-    g.slow = TUNE.combat.slowDuration
-    pressE(true)
-    tick(1)
-    const heldDidNothing = g.sword.stage < 0
-    pressE()
-    tick(1)
-    const started = g.sword.stage === WIND_SLASH_STAGE
-    pressE()
-    tick(110)
-    const executed = g.events.some((event) => event.name === 'execute' && event.id === enemy.id)
-    const released = enemy.released
-    const hits = g.events.filter((event) => event.name === 'hit' && event.id === enemy.id).length
-    const activations = g.events.filter((event) => event.name === 'wind-slash').length
-    record(
-      '斜斩命中与斩杀边界 ' + kind + ' ' + Math.round(fraction * 100) + '%',
-      heldDidNothing && started && hits === 1 && activations === 1 &&
-        executed === shouldExecute && (!shouldExecute || (enemy.hp === 0 && released)) &&
-        rear.hp === 200 && far.hp === 200,
-      { hp: enemy.hp, executed, released, hits, activations, heldDidNothing, started, rear: rear.hp, far: far.hp },
-    )
-  }
   begin()
-  const left = place(-0.86, 3.45, 5)
-  const right = place(0.86, 3.45, 5)
-  g.sword.parry()
-  g.slow = TUNE.combat.slowDuration
-  pressE()
-  tick(110)
-  record(
-    '同一记斜斩沿刀路处决两个低血量目标',
-    left.hp === 0 && right.hp === 0 && g.hits === 2 && g.kills === 2,
-    { left: left.hp, right: right.hp, hits: g.hits, kills: g.kills },
-  )
-  for (const firstPerson of [false, true]) {
-    begin()
-    g.input.firstPerson = firstPerson
-    const center = place(0, -0.65)
-    const wing = place(-2.45, 1.25)
-    const flank = place(5.1, 4.1, 52)
-    const beyond = place(0, -2, 52)
-    g.sword.parry()
-    g.slow = TUNE.combat.slowDuration
-    pressE()
-    tick(110)
-    record(
-      '斜斩扇面远端与侧沿扣血 ' + (firstPerson ? '第一人称' : '第三人称'),
-      center.hp === 147 && wing.hp === 147 && flank.hp === 52 && beyond.hp === 52 &&
-        g.hits === 2 && g.windSlashDamage === 106,
-      { center: center.hp, wing: wing.hp, flank: flank.hp, beyond: beyond.hp, damage: g.windSlashDamage },
-    )
-  }
-  begin()
-  pressE()
-  tick(1)
-  const active = g.sword.stage === WIND_SLASH_STAGE && g.wind.energy === 0
-  tick(72)
-  g.sword.parry()
-  g.slow = TUNE.combat.filmSlowThreshold
-  pressE()
-  tick(1)
-  record('主动斜斩消耗一格，褪色结束后冷却中的 E 无法瞬发',
-    active && g.sword.canCounter && g.sword.stage < 0,
-    { active, canCounter: g.sword.canCounter, stage: g.sword.stage },
+  const chargedTarget = place(0, 2.42)
+  const outOfReach = place(0, -1)
+  const rear = place(0, 7.6)
+  g.input.canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0 }))
+  tick(155)
+  window.dispatchEvent(new PointerEvent('pointerup', { button: 0 }))
+  const charged = g.events.filter(event => event.name === 'charged-slash')
+  record('长按左键只接一记蓄力斩，刀路以外无伤害',
+    charged.length === 1 && chargedTarget.hp < 200 && outOfReach.hp === 200 && rear.hp === 200,
+    { charged, target: chargedTarget.hp, far: outOfReach.hp, rear: rear.hp },
   )
   begin()
   const behind = place(0, 7.2)
@@ -284,39 +213,6 @@ export async function mechanics(g: Run) {
       phases.length === 4 && phases.every((p) => p >= 0.45 && p <= 0.56), { phases })
   }
   begin()
-  g.wind.gain(35)
-  const testTarget = place(0, 3.33)
-  tapPointer(0)
-  let confirmPhase = 0, castPhase = 0
-  tick(140, () => {
-    if (g.sword.seen.has(testTarget.id) && !confirmPhase) {
-      confirmPhase = g.sword.phase
-      g.input.windArt = 'pursuit'
-    }
-    if (g.sword.stage === 0) castPhase = g.sword.phase
-  })
-  record('实刀命中后读入剑技并在收招前突进',
-    confirmPhase > 0 && castPhase >= confirmPhase && castPhase < .7 &&
-      g.events.some(event => event.name === 'wind-cast-pursuit'),
-    { confirmPhase, castPhase },
-  )
-  begin()
-  const artVictim = place(0, 2.9)
-  g.input.windArt = 'slash'
-  let releasedAt = 0, guardedAt = 0
-  tick(120, () => {
-    if (!releasedAt && g.events.some(event => event.name === 'wind-slash')) {
-      releasedAt = g.elapsed
-      sendQ(true)
-      sendQ(false)
-    }
-    if (!guardedAt && g.events.some(event => event.name === 'wind-cast-cancel')) guardedAt = g.elapsed
-  })
-  record('大斜斩剑气留在场上，格挡可取消挥斩后摇',
-    releasedAt > 0 && guardedAt - releasedAt > .10 && guardedAt - releasedAt < .25 && artVictim.hp < 200,
-    { releasedAt, guardedAt, hp: artVictim.hp },
-  )
-  begin()
   const executionTarget = place(0, 3.30, 52)
   executionTarget.enter('stagger', 20)
   executionTarget.posture = .94
@@ -326,14 +222,14 @@ export async function mechanics(g: Run) {
   tick(170, () => {
     if (!executionPressed && executionTarget.canFinish) {
       executionPressed = g.elapsed
-      g.input.windArt = 'slash'
+      tapPointer(0)
     }
   })
   const sparks = g.events.find(event => event.name === 'execute' && event.id === executionTarget.id)
-  record('轻斩破势后可在同一段收招中接断风绝杀',
+  record('轻斩破势后可在同一段收招中接处决',
     executionPressed > 0 && !!sparks && sparks.t - executionPressed < .20 &&
-      executionTarget.hp === 0 && g.hp >= 88 && g.defense.wind >= 52,
-    { pressed: executionPressed, execution: sparks?.t, hp: g.hp, wind: g.defense.wind },
+      executionTarget.hp === 0 && g.hp >= 88,
+    { pressed: executionPressed, execution: sparks?.t, hp: g.hp },
   )
   for (const [kind, distance, variant] of [
     ['roamer', 1.65, 0],
@@ -402,14 +298,13 @@ export async function mechanics(g: Run) {
       { leads, hp: g.hp, events: g.events },
     )
   }
-  for (const distance of [3.4, 6.5]) {
+  for (const distance of [4.0, 6.5]) {
     begin()
-    const enemy = g.spawn('duelist', 0, 5 - distance)
-    enemy.second = true
-    enemy.wind(attacks.duelist[3])
+    const enemy = g.spawn('wisp', 0, 5 - distance)
+    enemy.wind(attacks.wisp[0])
     let cue = 0, parry = 0
     tick(173, () => {
-      if (!cue && g.events.some(({ name }) => name === 'crescent-cue')) {
+      if (!cue && g.events.some(({ name }) => name === 'arrow-cue')) {
         cue = g.worldTime
         rightClick()
       }
@@ -417,7 +312,7 @@ export async function mechanics(g: Run) {
     })
     const lead = Math.round((parry - cue) * 1000)
     const reflected = g.events.some(({ name }) => name === 'reflect')
-    record('月牙剑气随预计命中转白 ' + distance + ' 米',
+    record('箭尖临近命中转白 ' + distance + ' 米',
       lead >= 220 && lead <= 250 && reflected && g.hp === TUNE.health,
       { lead, reflected, hp: g.hp, events: g.events },
     )

@@ -1,16 +1,6 @@
 import { rootDistance } from '../actors/strokes'
 import { Triangle, Vector3 } from 'three'
-import type { EnemyRank } from '../actors/enemy'
-import { AIR_IAI_STAGE, IAI_STAGE, TUNE, WIND_SLASH_STAGE, clamp } from '../core/config'
-
-export function windSlashHit(hp: number, maxHp: number, rank: EnemyRank) {
-  const spec = TUNE.combat.windSlash
-  const execute = hp > 0 && hp < maxHp * spec.executeRatio[rank]
-  return {
-    execute,
-    damage: execute ? Math.ceil(hp) : spec.damageByRank[rank],
-  }
-}
+import { IAI_STAGE, TUNE, CHARGED_STAGE, clamp } from '../core/config'
 
 const tri = new Triangle(),
   nearest = new Vector3(),
@@ -66,6 +56,7 @@ type SwordIntent = {
   stepping?: boolean
   guardDelay?: number
   finisher?: boolean
+  primaryHeld?: boolean
 }
 export class Sword {
   stage = -1
@@ -85,14 +76,14 @@ export class Sword {
   lastStage = -1
   seq = 0
   seen = new Set<number>()
-  guardExtension = 0
-  attackRate = 1
+  private strikeHold = 0
+  private chargedThisHold = false
   guardOpened = false
   started = false
-  get window() { return TUNE.combat.guardWindow + this.guardExtension }
+  get window() { return TUNE.combat.guardWindow }
   drive = 0
   get move() { return this.stage }
-  get iai() { return this.stage === IAI_STAGE || this.stage === AIR_IAI_STAGE }
+  get iai() { return this.stage === IAI_STAGE }
   get guardPhase() {
     return clamp((this.guardAge + TUNE.step) / TUNE.combat.guardRaise, 0, 1)
   }
@@ -115,16 +106,15 @@ export class Sword {
       comboGrace: 0,
       lastStage: -1,
       seq: 0,
-      guardExtension: 0,
-      attackRate: 1,
+      strikeHold: 0,
+      chargedThisHold: false,
       guardOpened: false,
       started: false,
     })
     this.seen.clear()
   }
   get spec() {
-    if (this.stage === WIND_SLASH_STAGE) return TUNE.combat.windSlash
-    if (this.stage === AIR_IAI_STAGE) return TUNE.combat.airIai
+    if (this.stage === CHARGED_STAGE) return TUNE.combat.charged
     if (this.iai) return TUNE.combat.iai
     return this.stage === 3
       ? TUNE.combat.counter
@@ -151,7 +141,7 @@ export class Sword {
     return this.stage < 0 || ('guardCancel' in spec &&
       this.phase >= (this.seen.size ? spec.hitCancel : spec.guardCancel))
   }
-  get canArt() {
+  get canFinish() {
     return this.stun === 0 && (this.stage < 0 || this.canDefend && (this.seen.size > 0 || this.phase >= this.spec.close))
   }
   get canStep() {
@@ -169,6 +159,12 @@ export class Sword {
   tick(real: number, actorDt: number, strike: boolean, guard: boolean, intent: SwordIntent = {}) {
     this.guardOpened = this.started = false
     this.drive = 0
+    if (!intent.primaryHeld) {
+      this.strikeHold = 0
+      this.chargedThisHold = false
+    } else if (!intent.stepping && !intent.holdGuard && this.stun <= 0) {
+      this.strikeHold += actorDt
+    }
     // Keep an early click through the committed part of a move with a combo link.
     if (this.stage < 0 || this.stage >= 2 && !this.iai)
       this.buffer = Math.max(0, this.buffer - real)
@@ -206,7 +202,7 @@ export class Sword {
     this.guardAge = this.guarding ? this.guardAge + actorDt : 0
     if (this.stage >= 0) {
       const from = this.phase
-      this.time += actorDt * this.attackRate
+      this.time += actorDt
       if (actorDt > 0)
         this.drive = (rootDistance(this.move, this.phase) - rootDistance(this.move, from)) / actorDt
       const p = this.phase
@@ -221,6 +217,11 @@ export class Sword {
         this.stage = -1
         this.comboGrace = TUNE.combat.comboGrace
       }
+    }
+    if (intent.finisher && this.buffer > 0 && this.canFinish && !intent.stepping &&
+        !intent.holdGuard && this.stage >= 0 && actorDt > 0) {
+      this.counterLeft = 0
+      this.cut(3)
     }
     if (
       !intent.stepping &&
@@ -238,6 +239,11 @@ export class Sword {
         this.iaiFollowup = next === 1 ? 1 : 0
         this.cut(intent.sheathed ? IAI_STAGE : next)
       }
+    } else if (!intent.stepping && !this.guarding && this.stage < 0 && this.stun === 0 &&
+        !this.canCounter && !intent.finisher && !this.chargedThisHold &&
+        this.strikeHold >= TUNE.combat.chargeHold) {
+      this.chargedThisHold = true
+      this.cut(CHARGED_STAGE)
     }
   }
   windStep() {

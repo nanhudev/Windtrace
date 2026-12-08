@@ -103,19 +103,11 @@ function addPart(
   name: string,
   geometry: BufferGeometry,
   material: Material,
-  shapes: { name: string; mesh: BufferGeometry }[] = [],
   finish?: TravelerFinish,
 ) {
   if (finish) {
     const uv=geometry.attributes.uv
     for(let i=0;i<uv.count;i++) uv.setXY(i,...tailorUV(finish,uv.getX(i),uv.getY(i)))
-  }
-  if (shapes.length) {
-    geometry.morphAttributes.position = shapes.map(({ name, mesh }) => {
-      mesh.attributes.position.name = name
-      return mesh.attributes.position
-    })
-    geometry.morphAttributes.normal = shapes.map(({ mesh }) => mesh.attributes.normal)
   }
   const part = new Mesh(geometry, material)
   part.name = name
@@ -207,26 +199,6 @@ function gripWrap() {
   return mergeGeometries(pieces)
 }
 
-function ribbon(short: boolean, lift: number, curl: number) {
-  const width = short ? 0.017 : 0.024
-  const length = short ? 0.161 : 0.237
-  return grid(Array.from({ length: 14 }, (_, i) => {
-    const v = i / 13
-    const bend = v * v
-    const angle = (short ? -0.83 : 0.35) + v * (short ? 1.49 : -1.19) + (lift * 0.56 - curl * 0.82) * bend
-    const x = 0.034 + 0.068 * v + (short ? 0.011 : 0.024) * Math.sin(Math.PI * v) + curl * 0.024 * bend
-    const y = (short ? -0.006 : 0.013) - (short ? 0.075 : 0.109) * bend + (lift * 0.096 - curl * 0.043) * bend
-    const z = (short ? 0.058 : 0.075) - length * v + (lift * 0.039 + curl * 0.044) * bend
-    return [0, 0.10, 0.27, 0.47, 0.69, 0.88, 1].map((u, j) => {
-      const side = (u - 0.5) * width * (1 - 0.29 * v + 0.078 * Math.sin(v * 36 + u * 5))
-      const crease = (0.0007 + 0.0024 * v) * Math.sin(u * Math.PI * 3.8 + v * 9)
-      const torn = [0.004, -0.006, 0.002, -0.009, -0.003, -0.008, 0.002][j] * v ** 12
-      return [x + side * Math.cos(angle) - crease * Math.sin(angle),
-        y + side * Math.sin(angle) + crease * Math.cos(angle), z + torn, u, v] as Point
-    })
-  }))
-}
-
 export function buildTravelerWeapon(tip: number) {
   const sword = new Group()
   sword.name = 'TravelerKatana'
@@ -244,30 +216,18 @@ export function buildTravelerWeapon(tip: number) {
   addPart(sword, 'Guard', fitting([
     [0.108, 0.061, 0.035], [0.111, 0.070, 0.041], [0.115, 0.073, 0.042],
     [0.121, 0.073, 0.042], [0.126, 0.067, 0.039], [seat, 0.058, 0.033],
-  ]), fittings, [], 'gold')
+  ]), fittings, 'gold')
   addPart(sword, 'CollarAndPommel', mergeGeometries([
     fitting([[seat, 0.035, 0.013], [0.134, 0.037, 0.014], [0.173, 0.035, 0.012],
       [0.193, 0.033, 0.010], [0.197, 0.032, 0.009]]),
     fitting([[-0.227, 0.026, 0.016], [-0.223, 0.031, 0.0195],
       [-0.216, 0.0325, 0.020], [-0.210, 0.033, 0.021]]),
-  ]), fittings, [], 'gold')
+  ]), fittings, 'gold')
   addPart(sword, 'Grip', fitting([
     [-0.216, 0.029, 0.0185], [-0.204, 0.030, 0.019], [-0.095, 0.029, 0.0185],
     [0.043, 0.030, 0.019], [0.095, 0.032, 0.020], [0.109, 0.029, 0.0185],
-  ]), fittings, [], 'lining')
-  addPart(sword, 'Braid', gripWrap(), fittings, [], 'braid')
-  const knotSections: Section[] = [
-    [0.052, 0.030, 0.019], [0.055, 0.034, 0.022], [0.064, 0.038, 0.025, 0.002],
-    [0.075, 0.036, 0.024, 0.003], [0.084, 0.031, 0.020],
-  ]
-  const knotRows = knotSections.map((row, i) => roundRow(row, i / 4))
-  addPart(sword, 'BandageKnot', grid(knotRows, false, true), fittings, [], 'linen')
-  for (const short of [false, true]) {
-    addPart(sword, short ? 'BandageTailShort' : 'BandageTailLong', ribbon(short, 0, 0), fittings, [
-      { name: 'Lift', mesh: ribbon(short, 1, 0) },
-      { name: 'Curl', mesh: ribbon(short, 0, 1) },
-    ], 'linen')
-  }
+  ]), fittings, 'lining')
+  addPart(sword, 'Braid', gripWrap(), fittings, 'braid')
   const saya = new Group()
   saya.name = 'TravelerSaya'
   // The bore widens towards the mouth to clear the curve along the entire slide.
@@ -288,12 +248,12 @@ export function buildTravelerWeapon(tip: number) {
     return roundRow([z, rx + 0.0042 + metalLip, ry + 0.004 + metalLip, x], z / 1.52, toSaya)
   })
   const heel = roundRow([1.520, 0.0065, 0.0049, 0.064], 1, toSaya)
-  addPart(saya, 'SayaShell', grid(shell.slice(2, -2), false, true), fittings, [], 'lacquer')
-  addPart(saya, 'SayaLiner', mergeGeometries([grid(bore, true, true), cap(bore.at(-1)!, true)]), fittings, [], 'lining')
+  addPart(saya, 'SayaShell', grid(shell.slice(2, -2), false, true), fittings, 'lacquer')
+  addPart(saya, 'SayaLiner', mergeGeometries([grid(bore, true, true), cap(bore.at(-1)!, true)]), fittings, 'lining')
   addPart(saya, 'SayaFittings', mergeGeometries([
     grid([bore[0], ...shell.slice(0, 3)], false, true),
     grid([...shell.slice(-3), heel], false, true),
     cap(heel),
-  ]), fittings, [], 'gold')
+  ]), fittings, 'gold')
   return { katana: sword, saya }
 }

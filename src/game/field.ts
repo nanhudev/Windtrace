@@ -1,5 +1,4 @@
 import type { EnemyKind } from '../actors/enemy'
-import { maxTechniqueRank, techniqueChoices, type Technique } from './techniques'
 export type Post = readonly [
   kind: EnemyKind,
   x: number,
@@ -94,84 +93,6 @@ export const scoutHealth = 42
 export const fixedPosts = camps.flatMap((camp, index) => camp.posts.map(post => ({ post, camp: index })))
 export const totalFoes = fixedPosts.length
 export const bossId = 1 + fixedPosts.findIndex(({ post }) => post[0] === 'duelist')
-export type SkillId = 'wind-slash'
-export const bounty: Record<EnemyKind, number> = {
-  roamer: 26,
-  beast: 32,
-  guardian: 75,
-  duelist: 180,
-  wisp: 38,
-}
-export const thresholds = [45, 75, 110, 155, 210] as const
-export class Growth {
-  level = 1
-  xp = 0
-  earned = 0
-  readonly owned = new Set<SkillId>()
-  private mastered = new Set<Technique>()
-  private ranks = new Map<Technique, number>()
-  private picks: Technique[] = []
-
-  get learned(): ReadonlySet<Technique> { return this.mastered }
-  get selections(): readonly Technique[] { return this.picks }
-  get pending() { return this.level - 1 - this.picks.length }
-  get next() { return thresholds[this.level - 1] ?? 0 }
-  rank(id: Technique) { return this.ranks.get(id) ?? 0 }
-
-  reset() {
-    this.level = 1
-    this.xp = this.earned = 0
-    this.mastered.clear()
-    this.ranks.clear()
-    this.picks.length = 0
-    this.owned.clear()
-
-  }
-
-  choices(seed: number) {
-    return this.pending > 0 ? techniqueChoices(seed, this.picks.length, this.ranks) : []
-  }
-
-  learn(seed: number, id: Technique) {
-    if (!this.choices(seed).includes(id)) return false
-    this.add(id)
-    return true
-  }
-
-  private add(id: Technique) {
-    this.mastered.add(id)
-    this.ranks.set(id, this.rank(id) + 1)
-    this.picks.push(id)
-  }
-
-  restore(earned: number, learned: readonly Technique[] = []) {
-    this.reset()
-    this.earn(earned)
-    for (const id of learned) {
-      if (this.pending === 0) break
-      if (this.rank(id) < maxTechniqueRank(id)) this.add(id)
-    }
-  }
-
-  award(kind: EnemyKind, technical: boolean) {
-    const base = bounty[kind]
-    const bonus = technical ? Math.round(base * 0.25) : 0
-    const value = base + bonus
-    return { value, bonus, levels: this.earn(value) }
-  }
-
-  private earn(value: number) {
-    const before = this.level
-    this.earned += value
-    this.xp += value
-    while (this.next && this.xp >= this.next) {
-      this.xp -= this.next
-      this.level++
-    }
-    return this.level - before
-
-  }
-}
 export function closestCamp(x: number, z: number) {
   let best = 0,
     distance = Infinity

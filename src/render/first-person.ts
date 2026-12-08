@@ -1,19 +1,14 @@
-import { CylinderGeometry, Group, Matrix4, Mesh, Vector3, type Object3D } from 'three'
+import { Bone, Group, Matrix4, Mesh, Skeleton, SkinnedMesh, type Object3D } from 'three'
 import type { Rig } from '../actors/rig'
-import { poseJointFlex } from '../actors/traveler-skin'
 import { TravelerBatch } from '../actors/traveler-batch'
-import { tailorUV, travelerSurface } from '../actors/traveler-material'
-
-const up = new Vector3(0,1,0)
 
 export class FirstPersonRig {
   readonly root = new Group()
-  private parts = new Map<Mesh, { copy: Mesh; weapon: boolean }>()
-  private sleeves: { elbow:Object3D; shoulder:Vector3; mesh:Mesh }[] = []
+  private parts = new Map<Mesh, Mesh>()
   private worldToBody = new Matrix4()
-  private joint = new Vector3()
-  private reach = new Vector3()
   private batch: TravelerBatch
+  private readonly source: SkinnedMesh
+  private readonly bones: Bone[]
 
   constructor(private hero: Rig) {
     this.root.name = 'first-person-rig'
@@ -22,32 +17,39 @@ export class FirstPersonRig {
     this.root.scale.setScalar(0.57)
     this.root.visible = false
 
-    const add = (object: Object3D, weapon: boolean) => {
-      if (!(object instanceof Mesh) || this.parts.has(object)) return
-      const copy = object.clone(false)
-      copy.morphTargetInfluences = object.morphTargetInfluences
+    hero.nodes.Weapon.traverse((part: Object3D) => {
+      if (!(part instanceof Mesh)) return
+      const copy = part.clone(false)
+      copy.morphTargetInfluences = part.morphTargetInfluences
       copy.matrixAutoUpdate = false
       copy.castShadow = false
       copy.layers.enable(0)
       this.root.add(copy)
-      this.parts.set(object, { copy, weapon })
+      this.parts.set(part, copy)
+    })
+
+    this.source = hero.nodes.TravelerBody as SkinnedMesh
+    const geometry = this.source.geometry.clone()
+    const sleeve = geometry.attributes.sleeve, index = geometry.index!
+    const triangles: number[] = []
+    for (let i = 0; i < index.count; i += 3) {
+      const a = index.getX(i), b = index.getX(i+1), c = index.getX(i+2)
+      if (Math.min(sleeve.getX(a), sleeve.getX(b), sleeve.getX(c)) > .52) triangles.push(a,b,c)
     }
-    hero.nodes.Weapon.traverse((part) => add(part, true))
-    this.root.updateMatrix()
-    const cameraToRig=this.root.matrix.clone().invert()
-    const upperSleeve=new CylinderGeometry(.069,.092,1,14,3)
-    const uv=upperSleeve.attributes.uv
-    for(let i=0;i<uv.count;i++) uv.setXY(i,...tailorUV('hood',uv.getX(i),1-uv.getY(i)))
-    for(const side of ['R','L']) {
-      const elbow=hero.nodes['Fore'+side]
-      elbow.traverse(part=>add(part,false))
-      const mesh=new Mesh(upperSleeve,travelerSurface())
-      mesh.name='ViewSleeve'+side
-      const shoulder=new Vector3(side==='R'?.53:-.49,-.83,-.61).applyMatrix4(cameraToRig)
-      this.root.add(mesh)
-      this.sleeves.push({elbow,shoulder,mesh})
-    }
-    this.batch=new TravelerBatch(this.root,this.root)
+    geometry.setIndex(triangles)
+    const sleeves = new SkinnedMesh(geometry, this.source.material)
+    sleeves.name = 'TravelerViewSleeves'
+    sleeves.frustumCulled = false
+    this.bones = this.source.skeleton.bones.map(source => {
+      const bone = new Bone()
+      bone.name = source.name + 'View'
+      bone.matrixAutoUpdate = false
+      this.root.add(bone)
+      return bone
+    })
+    this.root.add(sleeves)
+    sleeves.bind(new Skeleton(this.bones, this.source.skeleton.boneInverses), this.source.bindMatrix)
+    this.batch = new TravelerBatch(this.root, this.root)
   }
 
   update(visible: boolean) {
@@ -56,20 +58,16 @@ export class FirstPersonRig {
     this.hero.root.updateMatrixWorld(true)
     this.worldToBody.copy(this.hero.root.matrixWorld).invert()
     const armed = this.hero.carry.state !== 'sheathed'
-    for (const [source, { copy, weapon }] of this.parts) {
-      poseJointFlex(source)
-      copy.visible = source.visible && (!weapon || armed)
+    for (const [source, copy] of this.parts) {
+      copy.visible = source.visible && armed
       copy.matrix.multiplyMatrices(this.worldToBody, source.matrixWorld)
       copy.matrixWorldNeedsUpdate = true
     }
-    for(const {elbow,shoulder,mesh} of this.sleeves) {
-      elbow.getWorldPosition(this.joint).applyMatrix4(this.worldToBody)
-      this.reach.subVectors(this.joint,shoulder)
-      mesh.position.lerpVectors(shoulder,this.joint,.5)
-      mesh.scale.y=this.reach.length()+.030
-      mesh.quaternion.setFromUnitVectors(up,this.reach.normalize())
+    for (let i = 0; i < this.bones.length; i++) {
+      const bone = this.bones[i]
+      bone.matrix.multiplyMatrices(this.worldToBody, this.source.skeleton.bones[i].matrixWorld)
+      bone.matrixWorldNeedsUpdate = true
     }
     this.batch.sync()
   }
 }
-

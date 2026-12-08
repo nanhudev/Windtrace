@@ -27,7 +27,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Verify combat cues and sheathing in Chrome
+      - name: Verify cold steel cues and combat in Chrome
         if: github.event_name == 'pull_request'
         timeout-minutes: 4
         run: |
@@ -46,7 +46,6 @@ jobs:
           name: attack-warning-frames
           path: |
             QA/attack-warning-*.png
-            QA/wind-slash-*.png
           retention-days: 7
       - run: cp -R third-party dist/licenses
       - name: Package playable site

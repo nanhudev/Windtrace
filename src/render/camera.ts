@@ -3,7 +3,7 @@ import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
 
-type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; windCharge?: number; hitLens?: number; hitShake?: number }
+type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; hitLens?: number; hitShake?: number }
 
 export class ChaseCamera {
   camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, 320)
@@ -25,7 +25,6 @@ export class ChaseCamera {
   private bank = 0
   private framing = 0
   private lockBlend = 0
-  private windFocus = 0
   private ready = false
   private lensFov: number = TUNE.camera.fov
 
@@ -42,7 +41,6 @@ export class ChaseCamera {
     this.impact = 0
     this.battle = this.bank = this.framing = this.lockBlend = 0
     this.eyeRetreat = 0
-    this.windFocus = 0
   }
 
   update(
@@ -72,7 +70,6 @@ export class ChaseCamera {
     this.center.y += (TUNE.camera.firstPerson.eyeHeight - 1.23) * eye
     this.battle = damp(this.battle, scene?.drawn ? 1 : 0, scene?.drawn ? 6.4 : 2.85, dt)
     const close = this.battle * chase
-    this.windFocus = damp(this.windFocus, scene?.windCharge ?? 0, 18, dt)
     this.center.y -= close * .14
     if (target && range > 0.01) {
       const together = this.lockBlend * chase * Math.min(.84, range * .24) / range
@@ -118,7 +115,7 @@ export class ChaseCamera {
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
       shoulder = 1.02 - close * .34 - this.lockBlend * .35 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
       distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema +
-        this.lockBlend * chase * clamp(range * .09, .08, .80) - .62 * this.windFocus * chase
+        this.lockBlend * chase * clamp(range * .09, .08, .80)
 
     // Move the eye backward a little when a nearby actor fills the lens.
     let retreat = 0

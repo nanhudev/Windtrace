@@ -1,6 +1,5 @@
 import { clamp } from '../core/config'
 import type { ImpactKind } from './impact'
-import { windTune } from './wind-arts'
 export type OpeningCue = 'wind' | 'bell' | 'sheath'
 export type VolumeSetting = 'volume' | 'effectsVolume' | 'ambienceVolume' | 'uiVolume'
 type Channel = 'effects' | 'opening' | 'menu' | 'master'
@@ -220,27 +219,9 @@ export class Sound {
     )
     this.tone(235 + stage * 21, 58, 0.09, 0.14, 'triangle')
   }
-  windSlash() {
-    this.air(820, 4600, 0.16, 0.52, 0.72)
-    this.air(2200, 690, 0.23, 0.24, 1.1)
-    this.tone(186, 50, 0.17, 0.27, 'triangle')
-  }
-  windTear() {
-    this.air(980, 7150, .09, .72, .95)
-    this.air(3300, 470, .16, .45, 1.42)
-    this.tone(156, 43, .17, .35, 'triangle')
-  }
-  windInhale() {
-    this.air(180, 5150, windTune.release.charge, .62, 1.75, 0, 'effects', .23)
-    this.tone(52, 117, windTune.release.charge, .24, 'sine', .19)
-  }
-  windBurst(heavy = false) {
-    this.air(1450, 175, heavy ? .41 : .26, .54, .65)
-    this.tone(heavy ? 96 : 150, 38, .25, .44, 'triangle')
-  }
-  windSlashExecute() {
-    this.air(3300, 460, 0.13, 0.47)
-    this.tone(115, 38, 0.24, 0.58)
+  private executeContact(pan: number) {
+    this.air(3270, 460, .11, .42, 1.16, pan)
+    this.tone(107, 32, .22, .58, 'triangle', 0, pan)
     this.tone(1470, 1430, 0.26, 0.21, 'sine', 0.015)
     this.tone(2180, 2090, 0.18, 0.12, 'sine', 0.026)
   }
@@ -277,10 +258,11 @@ export class Sound {
     this.tone(940, 455, .065, heavy ? .12 : .15, 'triangle', 0, pan)
   }
   contact(kind: ImpactKind, pan: number) {
+    if (kind === 'guard') return this.guard(pan)
     if (kind === 'parry') return this.parry(pan)
     if (kind === 'break') return this.postureBreak(pan)
     if (kind === 'execute') {
-      this.windSlashExecute()
+      this.executeContact(pan)
       this.tone(71, 32, .24, .32, 'sine', .018, pan)
       return
     }
@@ -328,10 +310,6 @@ export class Sound {
     this.tone(388, 375, .33, .16, 'sine', .012, pan)
     this.tone(1106, 1068, .17, .12, 'triangle', .018, pan)
   }
-  breathe() {
-    this.air(355, 876, 0.57, 0.14, 0.65)
-    this.tone(246, 368, 0.53, 0.08, 'sine', 0.08)
-  }
   stoneBreak(pan: number) {
     this.tone(78, 34, .28, .39, 'triangle', 0, pan)
     this.tone(335, 218, .26, .19, 'sine', .01, pan)
@@ -354,10 +332,10 @@ export class Sound {
     )
     this.tone(1650, 2420, .23, .12, 'sine', .056, pan)
   }
-  guard() {
-    this.air(1500, 460, 0.088, 0.35, 1.15)
-    this.tone(156, 70, 0.12, 0.38, 'triangle')
-    this.tone(690, 530, 0.08, 0.08, 'sine', 0.013)
+  guard(pan = 0) {
+    this.air(1500, 460, 0.088, 0.38, 1.15, pan)
+    this.tone(156, 70, 0.12, 0.38, 'triangle', 0, pan)
+    this.tone(690, 530, 0.08, 0.10, 'sine', .013, pan)
   }
   windStep() {
     this.air(390, 1380, 0.20, 0.27, 0.68)

@@ -1,8 +1,7 @@
 import {
   BufferAttribute, BufferGeometry, DynamicDrawUsage, Group, Matrix3, Matrix4, Mesh,
-  Sphere, Vector3, type Material, type Object3D,
+  SkinnedMesh, Sphere, Vector3, type Material, type Object3D,
 } from 'three'
-import { poseJointFlex } from './traveler-skin'
 
 type Part = { mesh:Mesh; vertex:number; count:number }
 type Packet = { mesh:Mesh; parts:Part[] }
@@ -20,7 +19,12 @@ export class TravelerBatch {
 
   constructor(private root:Object3D, source:Object3D) {
     const buckets=new Map<Material,Mesh[]>()
+    const skins: SkinnedMesh[] = []
     source.traverse(node=>{
+      if (node instanceof SkinnedMesh) {
+        skins.push(node)
+        return
+      }
       if(!(node instanceof Mesh) || Array.isArray(node.material)) return
       const bucket=buckets.get(node.material)
       if(bucket) bucket.push(node)
@@ -28,6 +32,8 @@ export class TravelerBatch {
     })
     const world = root!==source
     this.display.name='TravelerDrawPackets'
+    root.add(this.display)
+    for (const skin of skins) this.display.attach(skin)
     for(const [material,meshes] of buckets){
       let vertices=0
       const parts=meshes.map(mesh=>{
@@ -60,11 +66,10 @@ export class TravelerBatch {
       const mesh=new Mesh(verticesBuffer,material)
       mesh.name=material.name
       mesh.receiveShadow=true
-      mesh.castShadow=world&&material.name==='Traveler woven and fitted surfaces'
+      mesh.castShadow=world && material.name === 'Traveler sword fittings'
       this.display.add(mesh)
       this.packets.push({mesh,parts})
     }
-    root.add(this.display)
   }
 
   sync() {
@@ -75,7 +80,6 @@ export class TravelerBatch {
       const position=mesh.geometry.attributes.position, normals=mesh.geometry.attributes.normal
       for(const part of parts){
         const source=part.mesh
-        poseJointFlex(source)
         const src=source.geometry.attributes
         const morph=source.geometry.morphAttributes
         this.transform.multiplyMatrices(this.inverse,source.matrixWorld)

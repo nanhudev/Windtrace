@@ -198,12 +198,11 @@ async function auditViewport(size) {
     await page.keyboard.press('q')
     await setHold('parry')
     await page.waitForFunction(() => window.uiAudit.held === 'parry')
-    const clock = page.locator('.parry-clock')
+    const clock = page.locator('.battle-hint.counter-open')
     const bounds = await clock.boundingBox()
     assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - size.width / 2) < 1)
     assert.ok(bounds.y > size.height / 2 && bounds.y + bounds.height < size.height)
-    assert.ok((await page.locator('.battle-copy').boundingBox()).y > bounds.y + bounds.height)
-    assert.equal(await page.locator('.weapon-slot[data-weapon="slash"]:visible').count(), 1)
+    assert.match(await clock.innerText(), /左键.*反击|左键.*处决/)
     assert.equal(await page.locator('.vital .learned-mark, #hud .wind-seal').count(), 0)
     assert.ok(await page.evaluate(() => window.uiAudit.game.film >= .85))
     const parrySeam = await measureCornerSeams()
@@ -226,7 +225,7 @@ async function auditViewport(size) {
     await page.locator('#hud').waitFor({ state: 'visible' })
     assert.equal(await page.locator('.scrim, .cinematic').count(), 0)
     assert.deepEqual(errors, [])
-    return { viewport: prefix, gaps, playSeam, parrySeam, parryRing: Math.round(bounds.width), consoleErrors: errors.length }
+    return { viewport: prefix, gaps, playSeam, parrySeam, parryPrompt: Math.round(bounds.width), consoleErrors: errors.length }
   } finally {
     await browser.close()
   }

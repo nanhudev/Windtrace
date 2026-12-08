@@ -3,7 +3,7 @@ import type { EnemyKind } from '../actors/enemy'
 
 export type AttackStyle =
   | 'sweep' | 'thrust' | 'leap' | 'cross-leap' | 'tail'
-  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'crescent' | 'low-sweep' | 'wind-arrow'
+  | 'hammer' | 'drag' | 'stomp' | 'iai' | 'rising' | 'cleave' | 'low-sweep' | 'arrow'
 
 export type EnemyBeat = {
   style: AttackStyle
@@ -52,7 +52,7 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
     { name: '跃起镇地', beats: [beat('stomp', 0.66, 0.55, 0.91, 0.56, 3.0, 1.8, 1.54, true, true)] },
   ],
   wisp: [
-    { name: '风翎追矢', beats: [beat('wind-arrow', .61, .37, .88, .26, 12.2, 0, .88)] },
+    { name: '引弦穿矢', beats: [beat('arrow', .61, .37, .88, .26, 12.2, 0, .88)] },
   ],
   duelist: [
     { name: '居合突袭二连', beats: [
@@ -65,7 +65,7 @@ export const attacks: Record<EnemyKind, EnemyAttack[]> = {
       beat('cleave', 0.73, 0.41, 0.82, 0.31, 2.73, 3.25, 1.4, true),
     ] },
     { name: '撤步穿心刺', beats: [beat('thrust', 0.56, 0.31, 0.62, 0.3, 3.41, 8.1, 1.25)] },
-    { name: '残风月牙剑气', beats: [beat('crescent', 0.53, 0.39, 0.76, 0.26, 14, 0, 1.18, true)] },
+    { name: '突步截刃', beats: [beat('thrust', .56, .36, .76, .30, 4.35, 9.4, 1.18, true)] },
     { name: '猩红居合突刺', beats: [beat('iai', 0.63, 0.33, 0.74, 0.34, 3.95, 9.1, 1.52, true, true)] },
     { name: '猩红下段横扫', beats: [beat('low-sweep', 0.54, 0.40, 0.81, 0.33, 3.16, 3.10, 1.48, true, true)] },
   ],

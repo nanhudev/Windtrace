@@ -11,42 +11,16 @@ export const duelRules = {
   perfectDodge: 0.4,
   perfectDodgeRate: 0.56,
   exposedTime: 1.25,
-  heal: 40,
-  breatheTime: 0.6,
-  maxBreaths: 3,
-  windPerDodge: 38,
-  windPerFinisher: 52,
   finisherHeal: 24,
-  finisherArtWind: 15,
   groveHeal: 26,
 } as const
-
-export type BreathSave = {
-  charges: number
-  wind: number
-  kills: number
-  parries: number
-}
 
 export class DuelDefense {
   posture = 0
   broken = 0
-  wind = 0
-  charges: number = duelRules.maxBreaths
-  breathing = 0
-  kills = 0
-  parries = 0
 
-  reset(saved?: BreathSave) {
-    this.posture = this.broken = this.breathing = 0
-    this.charges = saved?.charges ?? duelRules.maxBreaths
-    this.wind = saved?.wind ?? 0
-    this.kills = saved?.kills ?? 0
-    this.parries = saved?.parries ?? 0
-  }
-
-  snapshot(): BreathSave {
-    return { charges: this.charges, wind: Math.floor(this.wind), kills: this.kills, parries: this.parries }
+  reset() {
+    this.posture = this.broken = 0
   }
 
   tick(dt: number, held: boolean) {
@@ -67,44 +41,6 @@ export class DuelDefense {
 
   parry() {
     this.posture = clamp(this.posture - 0.19, 0, 0.99)
-    if (++this.parries !== 3) return
-    this.parries = 0
-    this.refill()
-  }
-
-  kill() {
-    if (++this.kills !== 4) return
-    this.kills = 0
-    this.refill()
-  }
-  private refill() {
-    this.charges = Math.min(duelRules.maxBreaths, this.charges + 1)
-  }
-
-  gainWind(amount: number) {
-    this.wind += amount
-    if (this.wind < 100) return
-    if (this.charges >= duelRules.maxBreaths) {
-      this.wind = 99
-      return
-    }
-    this.wind -= 100
-    this.refill()
-  }
-
-  begin() {
-    if (this.charges === 0 || this.breathing > 0) return false
-    this.breathing = duelRules.breatheTime
-    return true
-  }
-
-  breathe(dt: number) {
-    if (this.breathing <= 0) return false
-    this.breathing = Math.max(0, this.breathing - dt)
-    if (this.breathing > 1e-8) return false
-    this.breathing = 0
-    this.charges--
-    return true
   }
 }
 

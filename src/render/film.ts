@@ -6,10 +6,9 @@ const vertex =
 const film = `
 uniform sampler2D frame, depthMap;
 uniform vec2 pixel;
-uniform float density, time, mono, vignette, contactAO, nearZ, farZ, impact, cold;
-uniform vec4 windLens;
+uniform float density, mono, vignette, contactAO, nearZ, farZ, impact, cold;
+uniform vec2 strikeDirection;
 uniform float strikeRim;
-uniform float windStrength;
 varying vec2 v;
 #include <tonemapping_pars_fragment>
 
@@ -50,15 +49,7 @@ vec3 srgb(vec3 x) {
 }
 
 void main() {
-  vec2 sceneUV = v;
-  if (windStrength > 0.) {
-    vec2 axis = v - windLens.xy;
-    float radius = length(axis * vec2(windLens.w, 1.)) / windLens.z;
-    float distanceToRim = (radius - .77) * 5.;
-    float rim = exp(-distanceToRim * distanceToRim);
-    sceneUV += axis * rim * sin(radius * 15. - time * 13.) * windStrength * .25;
-  }
-  vec3 color = smoothEdges(sceneUV, texture2D(frame, sceneUV).rgb);
+  vec3 color = smoothEdges(v, texture2D(frame, v).rgb);
   vec3 halo = vec3(0.);
   if (contactAO > .5) {
     float z = depth(v);
@@ -103,9 +94,9 @@ void main() {
   display *= 1. - edge * (vignette * .34 + mono * .04);
   if (strikeRim > 0.) {
     float strikeEdge = edge * strikeRim;
-    float bearing = smoothstep(-.30, .36, dot(v * 2. - 1., windLens.xy * 2. - 1.));
+    float bearing = smoothstep(-.30, .36, dot(v * 2. - 1., strikeDirection * 2. - 1.));
     display = display * (1. - strikeEdge * .16) +
-      vec3(.15, .077, .028) * strikeEdge * (.44 + .56 * bearing);
+      vec3(.095, .100, .106) * strikeEdge * (.44 + .56 * bearing);
   }
   gl_FragColor = vec4(display + impact * .025, 1.);
 }
@@ -182,14 +173,12 @@ export class Film {
         depthMap: { value: this.target.depthTexture },
         pixel: { value: new T.Vector2() },
         density: { value: 1 },
-        time: { value: 0 },
         mono: { value: 0 },
         vignette: { value: this.vignette },
         impact: { value: 0 },
         cold: { value: 0 },
-        windLens: { value: new T.Vector4(.5, .5, .1, 1) },
+        strikeDirection: { value: new T.Vector2(.5, .5) },
         strikeRim: { value: 0 },
-        windStrength: { value: 0 },
         contactAO: { value: 1 },
         nearZ: { value: 0.13 },
         farZ: { value: 320 },
@@ -238,29 +227,18 @@ export class Film {
     this.scale = scale
     this.resize(this.w, this.h)
   }
-  warmEffects(scene: T.Scene, camera: T.Camera, group: T.Group) {
-    const previous = this.renderer.getRenderTarget()
-    for (const child of group.children) child.visible = true
-    this.renderer.setRenderTarget(this.target)
-    this.renderer.compile(group, camera, scene)
-    this.renderer.setRenderTarget(previous)
-    for (const child of group.children) child.visible = false
-  }
   render(
     scene: T.Scene,
     cam: T.PerspectiveCamera,
-    time: number,
+    _time: number,
     mono: number,
     impact = 0,
     cold = 0,
-    windCenter?: T.Vector3,
-    windCharge = 0,
     hitCenter?: T.Vector3,
     hitRim = 0,
   ) {
     const r = this.renderer,
       u = this.mat.uniforms
-    u.time.value = time
     u.mono.value = clamp(mono, 0, 1)
     u.vignette.value = this.vignette
     u.contactAO.value = this.contactAO && !this.blur ? 1 : 0
@@ -268,23 +246,13 @@ export class Film {
     u.cold.value = clamp(cold, 0, 1)
     u.nearZ.value = cam.near
     u.farZ.value = cam.far
-    u.windStrength.value = 0
     u.strikeRim.value = hitRim
     if (hitCenter && hitRim > 0) {
       const point = this.lensPoint.copy(hitCenter).project(cam)
       const visible = point.z > -1 && point.z < 1
       const x = visible ? clamp(point.x * .5 + .5, .08, .92) : .5
       const y = visible ? clamp(point.y * .5 + .5, .08, .92) : .5
-      u.windLens.value.set(x, y, .24 + (.65 - hitRim) * .24, cam.aspect)
-      u.windStrength.value = hitRim * .21
-    }
-    if (windCenter && windCharge > 0) {
-      const center = this.lensPoint.copy(windCenter).project(cam)
-      if (center.z > -1 && center.z < 1) {
-        const radius = clamp(1.35 / cam.position.distanceTo(windCenter), .07, .45) * (1.12 - windCharge * .53)
-        u.windLens.value.set(center.x * .5 + .5, center.y * .5 + .5, radius, cam.aspect)
-        u.windStrength.value = Math.sin(windCharge * Math.PI * .88)
-      }
+      u.strikeDirection.value.set(x, y)
     }
     r.info.reset()
     const measure = this.profile && ++this.frame % 8 === 0

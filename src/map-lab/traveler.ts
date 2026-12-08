@@ -1,12 +1,11 @@
 import * as T from 'three'
 import { TravelerBatch } from '../actors/traveler-batch'
-import { travelerSurface } from '../actors/traveler-material'
+import { travelerCloth, travelerCape, travelerScarf, travelerSurface } from '../actors/traveler-material'
+import { TravelerFabric } from '../actors/fabric'
 import { buildTraveler, travelerBladeTip } from '../actors/traveler-procedural'
 import { buildTravelerWeapon } from '../actors/weapon-model'
 import { clamp } from '../maps/shared/terrain'
 import type { Explorer } from './motion'
-
-interface ClothPanel { mesh:T.Mesh; rest:Float32Array; scarf:boolean; outer:boolean }
 
 export class Traveler {
   readonly root = new T.Group()
@@ -17,7 +16,7 @@ export class Traveler {
   private readonly forearms = ['ForeR','ForeL'].map(name=>this.bone(name))
   private readonly hand = this.bone('HandR')
   private readonly back = new T.Group()
-  private readonly panels:ClothPanel[] = []
+  private readonly fabric: TravelerFabric
   private readonly packet:TravelerBatch
   private readonly katana:T.Group
   private readonly blade:T.Object3D
@@ -35,12 +34,10 @@ export class Traveler {
     this.root.add(this.body)
     scene.add(this.root)
     this.sword(false)
-    for(const name of ['CapeOuter','CapeLining','ShoulderMantle','ScarfSilk']){
-      const mesh=this.body.getObjectByName(name) as T.Mesh
-      const positions=mesh.geometry.attributes.position as T.BufferAttribute
-      positions.setUsage(T.DynamicDrawUsage)
-      this.panels.push({ mesh, rest:new Float32Array(positions.array), scarf:name==='ScarfSilk', outer:name!=='ShoulderMantle' })
-    }
+    const nodes: Record<string,T.Object3D> = {}
+    this.body.traverse(node => { nodes[node.name] = node })
+    this.fabric = new TravelerFabric(nodes, this.back)
+    this.fabric.present()
     this.packet=new TravelerBatch(this.root,this.body)
     this.packet.sync()
     const line = new T.RingGeometry(1.28, 3.56, 35, 2, .18, Math.PI * 1.15)
@@ -88,7 +85,7 @@ export class Traveler {
     }
     this.blade.visible=drawn
   }
-  update(dt:number,time:number,player:Explorer,renderAt:T.Vector3,attack:number) {
+  update(dt:number,_time:number,player:Explorer,renderAt:T.Vector3,attack:number) {
     const motion=player.traversal,v=player.velocity
     const pace=Math.hypot(v.x,v.z), running=clamp(pace/6.4),slide=motion.sliding
     const stance=player.grounded ? 1 : 0
@@ -112,24 +109,10 @@ export class Traveler {
     this.arc.visible=attack>.085 && attack<.80
     this.arc.material.uniforms.uProgress.value=(attack-.085)/.72
     this.arc.rotation.y=-.83+attack*1.42
-    const gust=motion.wind*(motion.sheltered?.26:1), clothWind=.19+running*.55+gust*.91
-    for(const {mesh,rest,scarf,outer} of this.panels){
-      const g=mesh.geometry, points=g.attributes.position, uv=g.attributes.uv
-      for(let i=0;i<points.count;i++){
-        const x=rest[i*3],y=rest[i*3+1],z=rest[i*3+2]
-        const u=uv.getX(i)
-        const t=scarf?clamp(-z/.76):clamp((-.03-y)/(outer?1.0:.42))
-        const streaming=t*t*clothWind, tick=time*(5.1+gust*6.0), swish=Math.sin(tick-8*t+u*40.)*streaming
-        if(scarf){
-          points.setXYZ(i,x+swish*.18+gust*streaming*.40,y+streaming*.39+swish*.16,z-streaming*.49-swish*.16)
-        }else{
-          const back=clamp((.18-z)*1.36), loose=streaming*back
-          points.setXYZ(i,x+swish*.087+gust*loose*.15,y+loose*.23+swish*.039,z-loose*.35+swish*.075)
-        }
-      }
-      points.needsUpdate=true
-      g.computeVertexNormals()
-    }
+    const gust = motion.wind * (motion.sheltered ? .26 : 1)
+    this.fabric.update(dt, pace, slide ? .5 : 0, v.y, player.landing, swing,
+      this.root.rotation.y, renderAt.x, renderAt.z, 0, 0, gust)
+    this.fabric.present()
     this.packet.sync()
     // Match the footsteps to the surface response, including dust from wet stone joints.
     this.footstep=pendingFootstep(this.phase,dt,pace,stance)
@@ -137,6 +120,9 @@ export class Traveler {
   footstep=false
 
   dispose(){
+    const body = this.body.getObjectByName('TravelerBody') ?? this.packet.display.getObjectByName('TravelerBody')
+    if (body instanceof T.SkinnedMesh) body.skeleton.dispose()
+    this.fabric.dispose()
     this.packet.dispose()
     this.root.removeFromParent()
     const material=new Set<T.Material>(), textures=new Set<T.Texture>(), geometries=new Set<T.BufferGeometry>()
@@ -145,7 +131,7 @@ export class Traveler {
     this.root.traverse(node=>{
       if(!(node instanceof T.Mesh))return
       geometries.add(node.geometry)
-      for(const m of ([] as T.Material[]).concat(node.material)) if(m!==fabric)material.add(m)
+      for(const m of ([] as T.Material[]).concat(node.material)) if(![fabric,travelerCloth,travelerCape,travelerScarf].includes(m as T.MeshPhysicalMaterial))material.add(m)
     })
     for(const m of material){
       for(const value of Object.values(m)) if(value instanceof T.Texture && !shared.has(value))textures.add(value)
