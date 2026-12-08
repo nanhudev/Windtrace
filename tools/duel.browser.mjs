@@ -317,9 +317,13 @@ export async function sampleCombatPerformance(page) {
   await page.setViewportSize({ width: 768, height: 432 })
   // Measure the normal clock and renderer; the deterministic review intentionally has no animation loop.
   await page.goto(url, { waitUntil: 'domcontentloaded' })
-  await page.locator('[data-action="practice"]').click()
+  const practice = page.locator('[data-action="practice"]')
+  await practice.waitFor({ state: 'visible', timeout: 90_000 })
+  // Start the telemetry sample through the menu handler without waiting on extra
+  // compositor frames between scroll, pointer move and click on software GPUs.
+  await practice.dispatchEvent('click')
   await page.keyboard.press('F3')
-  await page.waitForFunction(() => document.querySelector('#debug')?.textContent.includes('FPS'))
+  await page.waitForFunction(() => document.querySelector('#debug')?.textContent.includes('FPS'), null, { timeout: 90_000 })
   const result = await page.evaluate(() => new Promise(resolve => {
     const canvas = document.querySelector('#game')
     const gl = canvas.getContext('webgl2')

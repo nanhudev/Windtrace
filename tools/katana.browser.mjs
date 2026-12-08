@@ -48,7 +48,7 @@ try {
     const { IAI_STAGE, TUNE } = await import('/src/core/config.ts')
     const { sheathPhases } = await import('/src/actors/scabbard.ts')
     const { g, film, render } = travelerReview
-    const camera = new PerspectiveCamera(34, innerWidth / innerHeight, .04, 320)
+    const camera = new PerspectiveCamera(34, innerWidth / innerHeight, .04, TUNE.camera.far)
     const eye = new Vector3(), target = eye.clone(), normal = eye.clone()
     window.katanaReview = {
       gaps(enemy) {
@@ -95,6 +95,8 @@ try {
         h.root.localToWorld(eye.set(-3.06, 1.62, 3.92))
       }
       camera.position.copy(eye); camera.lookAt(target); camera.updateMatrixWorld()
+      // Freeze the severed body at the same fixed tick as the blade and contact flash.
+      g.fragments.render(1)
       render(camera)
       if (pixelsOnly) {
         const sample = document.createElement('canvas'); sample.width = sample.height = 120
