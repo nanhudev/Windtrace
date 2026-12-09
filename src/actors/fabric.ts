@@ -106,13 +106,16 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     const stitch = row === 0, fraction = Math.max(0,row-1)/rowsPerBone
     const rib = Math.min(count-2,Math.floor(fraction)), f = fraction-rib
     const t = stations[rib]+(stations[rib+1]-stations[rib])*f
-    const p = stitch ? bindEdge[col] : cut(col,t)
+    // The two forepanels button to a common edge below the neck. Cut the
+    // right lapel on the bias so the offhand can pass across the chest.
+    const seamCol = !scarf && col>=21 ? col-21 : col
+    const p = stitch ? bindEdge[seamCol] : cut(col,t)
     const u = col/cols
     positions.push(p.x,p.y,p.z); colors.push(...draperyColors(u*2-1,t,scarf)); uv.push(u,t)
     if (stitch && scarf) { joints.push(bindOffset,0,0,0); weights.push(1,0,0,0) }
     else if (stitch) for (let k=0;k<4;k++) {
-      joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[col],k))
-      weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[col],k))
+      joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[seamCol],k))
+      weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[seamCol],k))
     } else {
       const rearColumn=(col-5)/6
       // A pleat is carried by its own chain across most of its width.
@@ -126,7 +129,7 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     }
     // Leave the top of the two forepanels open outside their inner
     // stitch. These working armholes let a guarding forearm cross the chest.
-    const tack = scarf || row>0 || (col===0 || col===18 || (col>=7 && col<15))
+    const tack = scarf || row>0 || (col===0 || col===21 || (col>=7 && col<15))
     if (tack && row<rows && col<cols && (scarf || (col!==4 && col!==17))) {
       const a=row*width+col,b=a+1,c=a+width
       indices.push(a,b,c,b,c+1,c)
@@ -145,7 +148,7 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   mesh.userData.gridWidth = width
   mesh.userData.sewnRows = 1
   mesh.userData.sewnFaces = scarf ? cols*2 : 20
-  mesh.userData.bodySeam = scarf ? knot : sourceIDs
+  mesh.userData.bodySeam = scarf ? knot : sourceIDs.map((id,i)=>i>=21 ? sourceIDs[i-21] : id)
   mesh.frustumCulled=false
   mesh.castShadow=mesh.receiveShadow=true
   parent.add(mesh); parent.updateWorldMatrix(true,true)
@@ -163,9 +166,6 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
         { const id=row*width+col; includeVertex(mesh,section,id,local); ids.push(id) }
     vertices.push(ids); sections.push(section); normals.push(new Vector3(0,0,!scarf&&(lane<2 || lane>=lanes-2) ? 1 : -1))
   }
-  mesh.userData.sectorCount=lanes
-  mesh.userData.surfaceBands=bands
-  mesh.userData.frontColumns=scarf ? [] : [0,1,2,3,18,19,20,21]
   mesh.userData.seamColumns=scarf ? [] : [4,17]
   drapery.set(mesh,{mesh,bones,roots,rest,sections,normals,stations,fanCount,vertices})
   return mesh

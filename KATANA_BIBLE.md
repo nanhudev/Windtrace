@@ -49,7 +49,7 @@
 3. 用 `registerWeaponModule(spec)` 注册，将 `getWeaponModule(spec.id)` 传给 `Run` 的武器参数。通过 `traveler.animator.current` 读取当前轨道、相位与时间窗，`rootMotionDelta` 给出本步位移。战斗系统已消费攻击位移，订阅方勿再次叠加。
 4. 风声、脚步或 `{ t, kind: 'weapon', tag: 'release' }` 等标记按本步跨越的时间点派发。命中相关标记写 `on: 'contact'`，由实际接触确认后派发。有鞘武器的金属声由鞘口约束确认。游戏侧用 `Run.onWeaponEvent` 接收回调。
 
-`tools/weapon-animation.test.ts` 用一套无鞘长柄测试道具验证上述接入路径，包括背挂、偏轴副手握点、刀路采样、有效窗、根位移和拖尾材质。
+无鞘长兵器默认斜背在 `BackWeaponSocket` 上。模组可用 `backCarryPose` 调整背负时的局部位置和角度，拔出后重回手部挂点。`tools/weapon-animation.test.ts` 用偏轴长柄和独立双刀验证背挂净距、握点、两手刃段采样、有效窗、根位移和拖尾材质。
 
 ## 复验
 
