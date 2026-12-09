@@ -49,7 +49,7 @@ export function dressed(w: number, h: number, d: number, bevel = .08) {
   ])
 }
 
-type Triangles = { positions: number[]; normals: number[]; colors: number[] }
+type Triangles = { positions: number[]; normals: number[]; colors: number[]; weather: number[]; wallUV: number[] }
 export function placement(x: number, y: number, z: number, yaw = 0) {
   return new T.Matrix4().makeRotationY(yaw).setPosition(x, y, z)
 }
@@ -70,12 +70,21 @@ export class Masonry {
     const v = new T.Vector3(), normal = new T.Vector3(), normalMatrix = new T.Matrix3().getNormalMatrix(matrix)
     let batch = this.batches.get(finish)
     if (!batch) {
-      batch = { positions: [], normals: [], colors: [] }
+      batch = { positions: [], normals: [], colors: [], weather: [], wallUV: [] }
       this.batches.set(finish, batch)
     }
+    const wallUV = g.getAttribute('ashWallUV')
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i)
       const elevation = T.MathUtils.smoothstep((v.y - bottom) / height, 0, .64)
+      // The thin sloping faces of dressed arrises catch wear first. Store it
+      // per face so a worn corner never brightens the whole adjoining wall.
+      const localUp = Math.abs(n.getY(i))
+      const arris = 4*localUp*(1-localUp)
+      const top = T.MathUtils.smoothstep(v.y, max.y-Math.min(height,.95), max.y)
+      const toe = 1-T.MathUtils.smoothstep(v.y, bottom, bottom+Math.min(height,.85))
+      batch.wallUV.push(wallUV?.getX(i) ?? 0, wallUV?.getY(i) ?? 0, wallUV?.getZ(i) ?? 0)
+      batch.weather.push(toe, arris, Math.max(top, .46*elevation))
       v.applyMatrix4(matrix)
       normal.fromBufferAttribute(n, i).applyMatrix3(normalMatrix).normalize()
       const occlusion = (.82 + .18 * elevation) * (normal.y < -.2 ? .78 : 1)
@@ -95,6 +104,8 @@ export class Masonry {
       g.setAttribute('position', new T.Float32BufferAttribute(data.positions, 3))
       g.setAttribute('normal', new T.Float32BufferAttribute(data.normals, 3))
       g.setAttribute('color', new T.Float32BufferAttribute(data.colors, 3))
+      g.setAttribute('ashWallUV', new T.Float32BufferAttribute(data.wallUV, 3))
+      g.setAttribute('ashPatina', new T.Float32BufferAttribute(data.weather, 3))
       g.computeBoundingSphere()
       const mesh = new T.Mesh(g, this.materials[finish])
       mesh.name = parent.name + ' / ' + finish

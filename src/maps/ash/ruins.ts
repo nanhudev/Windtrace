@@ -155,6 +155,24 @@ const elevations:Record<WallKind,WallProfile> = {
 }
 const kinds:readonly WallKind[]=['party','gatehouse','office','clerestory','scar','gatehouse','scar','party','clerestory','office']
 
+// The alpha channel shares the relief texture allocation. Each of the ten
+// facades gets a quadrant cell, with runoff beginning at its actual sill ends.
+export function facadeRunoff(u:number,v:number) {
+  const col=Math.floor(u*4), row=Math.floor(v*4), index=row*4+col
+  if(index>=ASH_WALLS.length) return 0
+  const shape=elevations[kinds[index]], width=ASH_WALLS[index][2], height=ASH_WALLS[index][3]
+  const x=(u*4-col-.5)*width, y=((v*4-row)*1.5-.32)*height
+  let stain=0
+  for(const window of shape.lights) {
+    const drop=window.bottom*height-y
+    if(drop<=0 || drop>6) continue
+    const offset=Math.abs(x-window.x*width)-window.width*width*.45
+    const d=offset+.065*Math.sin(drop*1.7+x)
+    stain=Math.max(stain,Math.exp(-d*d/(.032+drop*.014)-drop*.52))
+  }
+  return stain
+}
+
 function facade(batch: Masonry, base: T.Matrix4, width: number, h: number, id: number) {
   const kind=kinds[id], elevation=elevations[kind], arch=kind==='gatehouse'
   const depth=1.18+(id%3)*.15,hw=width/2,doorX=width*.235
@@ -182,6 +200,13 @@ function facade(batch: Masonry, base: T.Matrix4, width: number, h: number, id: n
   }
   const leaf=new T.ExtrudeGeometry(shape,{depth,bevelSize:.045,bevelThickness:.045,bevelSegments:1,steps:1,curveSegments:12})
   leaf.translate(0,0,-depth/2)
+  const points=leaf.getAttribute('position'), wallUV=new Float32Array(points.count*3)
+  for(let i=0;i<points.count;i++){
+    wallUV[i*3]=(id%4+.5+points.getX(i)/width)/4
+    wallUV[i*3+1]=(Math.floor(id/4)+(points.getY(i)/h+.32)/1.5)/4
+    wallUV[i*3+2]=1
+  }
+  leaf.setAttribute('ashWallUV',new T.BufferAttribute(wallUV,3))
   batch.add(leaf,'stone',base,.95+id%3*.02)
   const block=(w:number,height:number,d:number,finish:Finish,x:number,y:number,z:number,tint=1)=>
     batch.add(dressed(w,height,d),finish,local(base,x,y,z),tint)
@@ -274,10 +299,10 @@ function brokenShaft(batch: Masonry, base: T.Matrix4, h: number, w: number, lean
 function skewPole(batch: Masonry, base: T.Matrix4, h: number, lean: number, intact:boolean) {
   const tilted=base.clone().multiply(new T.Matrix4().makeRotationZ(lean))
   const shaft=new T.CylinderGeometry(.15,.27,h,9).translate(0,h/2-.42,0)
-  batch.add(shaft,'shadow',tilted,.72)
+  batch.add(shaft,'iron',tilted,.72)
   batch.add(dressed(.74,.83,.78,.10),'stone',local(base,0,-.47,0),.83)
   for(const y of [h*.19,h*.76]) batch.add(new T.CylinderGeometry(.27-(y/h)*.10,.27-(y/h)*.10,.13,9),'iron',local(tilted,0,y,0))
-  batch.add(dressed(intact?2.30:1.35,.17,.21,.028),'shadow',local(tilted,intact?0:-.29,h-.96,.17),.67)
+  batch.add(dressed(intact?2.30:1.35,.17,.21,.028),'iron',local(tilted,intact?0:-.29,h-.96,.17),.67)
   for(const x of intact?[-.86,.86]:[-.72])
     batch.add(new T.CylinderGeometry(.049,.061,.27,8),'iron',local(tilted,x,h-.68,.17),.96)
 }

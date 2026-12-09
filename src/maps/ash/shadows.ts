@@ -123,7 +123,7 @@ const atlasShader = /* glsl */ `
   uniform int uAshFirstCaster;
   float ashDepthTap(ivec2 origin, ivec2 local, float depth) {
     float first = texelFetch(uAshReceiverDepth,origin+clamp(local,ivec2(0),ivec2(${depthSamples-1})),0).r;
-    return 1.-smoothstep(.62,1.02,depth-first);
+    return 1.-smoothstep(.72,1.16,depth-first);
   }
   float ashFirstSurface(int id, vec2 uv, float depth) {
     ivec2 origin = ivec2(id % ${depthColumns}, id / ${depthColumns})*${depthSamples};
@@ -172,7 +172,7 @@ const atlasShader = /* glsl */ `
       vec3 dy = t*(rayDy-ray*(dot(rayDy.xz,forward)/farDepth));
       vec2 texels = vec2(${glyphSize-2*glyphGuard}.)/vec2(abs(caster.w),shape.z);
       vec2 footprint = (abs(vec2(dot(dx.xz,right),dx.y))+abs(vec2(dot(dy.xz,right),dy.y)))*texels;
-      float pixel = clamp(max(footprint.x,footprint.y)*.43,.55,6.);
+      float pixel = clamp(max(footprint.x,footprint.y)*.48,.66,6.6);
       // A finite white source subtends a progressively wider angle in the
       // occluder plane as the receiving stone recedes from the contact point.
       float sourceRadius = .97;
@@ -237,13 +237,18 @@ export function createImprints(stamps: readonly AshStamp[]) {
           .replace('#include <alphahash_fragment>', `
             #include <alphahash_fragment>
             vec2 ashMark = ashPigment(vAshReceiver);
-            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.94,.955,.955),ashMark.y*.48);
-            vec3 ashCharcoal = vec3(.010,.013,.017)+diffuseColor.rgb*.053;
+            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.94,.955,.955),ashMark.y*.64);
+            vec3 ashCharcoal = vec3(.006,.008,.011)+diffuseColor.rgb*.030;
             diffuseColor.rgb = mix(diffuseColor.rgb,ashCharcoal,ashMark.x*.985);
           `)
-          .replace('#include <roughnessmap_fragment>', `
-            #include <roughnessmap_fragment>
-            roughnessFactor = mix(roughnessFactor,.932,ashMark.x*.77);
+          .replace('#include <normal_fragment_begin>', `
+            roughnessFactor = mix(max(.18,roughnessFactor-.24*ashMark.y),.98,ashMark.x);
+            metalnessFactor *= 1.-ashMark.x;
+            #include <normal_fragment_begin>
+          `)
+          .replace('#include <lights_physical_fragment>', `
+            #include <lights_physical_fragment>
+            material.specularColor *= (1.+.34*ashMark.y)*(1.-.86*ashMark.x);
           `)
       }
       material.needsUpdate = true

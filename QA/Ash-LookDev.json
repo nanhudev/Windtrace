@@ -1,0 +1,709 @@
+{
+  "browser": "158.0.8127.0",
+  "viewport": {
+    "width": 800,
+    "height": 450
+  },
+  "publicRequests": [
+    "/",
+    "/assets/index-Nnf8aJ4a.js",
+    "/assets/index-B1vDQboe.css",
+    "/fonts/windtrace-cjk.woff2"
+  ],
+  "preview": [
+    {
+      "id": "levee",
+      "name": "旧堤南口",
+      "at": [
+        -16.828732303947163,
+        7.486930142524641,
+        108.80883094016099
+      ],
+      "plate": {
+        "width": 800,
+        "height": 450,
+        "deviation": 31.2
+      },
+      "camera": {
+        "x": -17.196236182214022,
+        "y": 9.41203775989089,
+        "z": 113.97971148728222
+      },
+      "arm": 5.2000000000000055,
+      "clearance": 1.893,
+      "grounded": true,
+      "calls": 46,
+      "triangles": 118530,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 3.43,
+        "p95Ms": 416.7
+      },
+      "walked": 1.56,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          720,
+          405
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "riverbed",
+      "name": "干河桥列",
+      "at": [
+        -11.918170952393098,
+        0.49384301021343047,
+        65.82871944604062
+      ],
+      "plate": {
+        "width": 640,
+        "height": 360,
+        "deviation": 37.51
+      },
+      "camera": {
+        "x": -15.920356185452864,
+        "y": 2.5994984215339834,
+        "z": 69.08735273512526
+      },
+      "arm": 5.200000000000002,
+      "clearance": 1.981,
+      "grounded": true,
+      "calls": 41,
+      "triangles": 116726,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 4.34,
+        "p95Ms": 300.1
+      },
+      "walked": 1.55,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          560,
+          315
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "cutwater",
+      "name": "巨墩背面",
+      "at": [
+        4.754049962607087,
+        0.15159288508625451,
+        31.394839528280432
+      ],
+      "plate": {
+        "width": 560,
+        "height": 315,
+        "deviation": 50.8
+      },
+      "camera": {
+        "x": 6.162799319523221,
+        "y": 2.0766074860879864,
+        "z": 26.408268000700332
+      },
+      "arm": 5.2,
+      "clearance": 1.859,
+      "grounded": true,
+      "calls": 41,
+      "triangles": 113702,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 6.15,
+        "p95Ms": 233.2
+      },
+      "walked": 1.53,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          480,
+          270
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "procession",
+      "name": "留影大阶",
+      "at": [
+        12.59987641479369,
+        4.544407907975081,
+        -8.269978002811555
+      ],
+      "plate": {
+        "width": 480,
+        "height": 270,
+        "deviation": 28.97
+      },
+      "camera": {
+        "x": 16.295198707467858,
+        "y": 6.407099194873591,
+        "z": -4.6319159804422885
+      },
+      "arm": 5.2,
+      "clearance": 2.345,
+      "grounded": true,
+      "calls": 45,
+      "triangles": 118542,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 4.02,
+        "p95Ms": 350
+      },
+      "walked": 1.04,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          480,
+          270
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "windows",
+      "name": "空窗背街",
+      "at": [
+        -30.29505065205594,
+        8.899933749607706,
+        -29.820811347743437
+      ],
+      "plate": {
+        "width": 480,
+        "height": 270,
+        "deviation": 44.19
+      },
+      "camera": {
+        "x": -30.869156069281384,
+        "y": 11.629935415875481,
+        "z": -33.73928797001662
+      },
+      "arm": 4.150000000000004,
+      "clearance": 1.874,
+      "grounded": true,
+      "calls": 45,
+      "triangles": 118910,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 4.5,
+        "p95Ms": 366.7
+      },
+      "walked": 1.73,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          480,
+          270
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "stillpoint",
+      "name": "白寂震心",
+      "at": [
+        5.099455552376728,
+        24.00600047703371,
+        -87.80006127593138
+      ],
+      "plate": {
+        "width": 480,
+        "height": 270,
+        "deviation": 24.55
+      },
+      "camera": {
+        "x": 3.6032762921973838,
+        "y": 25.930999224639983,
+        "z": -82.84134931574218
+      },
+      "arm": 5.199999999999995,
+      "clearance": 2.319,
+      "grounded": true,
+      "calls": 32,
+      "triangles": 103966,
+      "timing": {
+        "intervals": 12,
+        "meanFps": 8.18,
+        "p95Ms": 149.9
+      },
+      "walked": 1.49,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          480,
+          270
+        ],
+        "error": 0,
+        "lost": false
+      }
+    }
+  ],
+  "game": [
+    {
+      "id": "levee",
+      "name": "旧堤南口",
+      "actor": [
+        -16.999523254394532,
+        7.509578155517578,
+        109
+      ],
+      "camera": [
+        -16.651628278740386,
+        9.295033575828489,
+        114.35731386602252
+      ],
+      "direction": [
+        0.12597253704384842,
+        0,
+        -0.9920337292203004
+      ],
+      "calls": 51,
+      "triangles": 121630,
+      "resources": {
+        "geometries": 32,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 25.88
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 9.23,
+        "p95Ms": 150
+      },
+      "clearance": 1.787,
+      "walked": 2.75,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "riverbed",
+      "name": "干河桥列",
+      "actor": [
+        -11.999761581420898,
+        0.5116511726379395,
+        66
+      ],
+      "camera": [
+        -15.65221611363852,
+        2.481230474985616,
+        69.90422937299454
+      ],
+      "direction": [
+        0.809446082633983,
+        -0.03499285460433622,
+        -0.5861506115625394
+      ],
+      "calls": 47,
+      "triangles": 119946,
+      "resources": {
+        "geometries": 32,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 34.66
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 8.89,
+        "p95Ms": 150
+      },
+      "clearance": 1.845,
+      "walked": 2.74,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "cutwater",
+      "name": "巨墩背面",
+      "actor": [
+        4.799763202667236,
+        0.1652685546875,
+        31.30047607421875
+      ],
+      "camera": [
+        5.549544031829356,
+        1.9507509218313106,
+        25.98449110419688
+      ],
+      "direction": [
+        -0.3252480948998591,
+        0,
+        0.9456287203569973
+      ],
+      "calls": 47,
+      "triangles": 116922,
+      "resources": {
+        "geometries": 32,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 48.25
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 8.37,
+        "p95Ms": 150
+      },
+      "clearance": 1.734,
+      "walked": 2.74,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "procession",
+      "name": "留影大阶",
+      "actor": [
+        12.600001335144043,
+        4.553409233093261,
+        -8.269990921020508
+      ],
+      "camera": [
+        16.902690833804236,
+        6.275599024942385,
+        -5.048964332040088
+      ],
+      "direction": [
+        -0.6722086243585756,
+        0.011999712002073589,
+        -0.7402645285638227
+      ],
+      "calls": 50,
+      "triangles": 121642,
+      "resources": {
+        "geometries": 32,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 25.54
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 8.18,
+        "p95Ms": 133.3
+      },
+      "clearance": 2.188,
+      "walked": 2.45,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "windows",
+      "name": "空窗背街",
+      "actor": [
+        -30.39952278137207,
+        9.14908088684082,
+        -30.89475440979004
+      ],
+      "camera": [
+        -31.777777484180135,
+        12.09652599244447,
+        -35.822378826747446
+      ],
+      "direction": [
+        0.07016350569164151,
+        -0.22310636213174542,
+        0.9722657217270376
+      ],
+      "calls": 50,
+      "triangles": 122010,
+      "resources": {
+        "geometries": 32,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 44.35
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 8,
+        "p95Ms": 133.4
+      },
+      "clearance": 1.86,
+      "walked": 2.74,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    },
+    {
+      "id": "stillpoint",
+      "name": "白寂震心",
+      "actor": [
+        5.099999904632568,
+        24.01800224304199,
+        -87.80000305175781
+      ],
+      "camera": [
+        4.255761329797404,
+        25.80348042290505,
+        -82.4982009594442
+      ],
+      "direction": [
+        0.3420204370383629,
+        0,
+        -0.9396925138831783
+      ],
+      "calls": 37,
+      "triangles": 107066,
+      "resources": {
+        "geometries": 27,
+        "textures": 22,
+        "programs": 25
+      },
+      "plate": {
+        "width": 608,
+        "height": 342,
+        "deviation": 23.33
+      },
+      "timing": {
+        "intervals": 12,
+        "meanFps": 11.43,
+        "p95Ms": 100
+      },
+      "clearance": 2.202,
+      "walked": 2.55,
+      "gpu": {
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "buffer": [
+          608,
+          342
+        ],
+        "error": 0,
+        "lost": false
+      }
+    }
+  ],
+  "errors": [],
+  "warnings": [
+    "[.WebGL-0x39340114a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+    "[.WebGL-0x39340114a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)",
+    "THREE.WebGLRenderer: KHR_parallel_shader_compile extension not supported."
+  ],
+  "hotSwitch": {
+    "initialResources": {
+      "geometries": 29,
+      "textures": 14,
+      "programs": 16
+    },
+    "rebuiltResources": {
+      "geometries": 29,
+      "textures": 14,
+      "programs": 16
+    }
+  },
+  "geometryAudit": {
+    "before": {
+      "triangles": 51572,
+      "visual": "016cc87cf36759603b214f9c62cec1ef2d452b1f9cfa46a0dbd7c53b9ca404d5",
+      "colliders": 57,
+      "physics": "31e700836a23674e6f46cd6fc33f3e7be6d27d7ef422d766246c4feaafd9f3a8"
+    },
+    "after": {
+      "triangles": 51572,
+      "visual": "016cc87cf36759603b214f9c62cec1ef2d452b1f9cfa46a0dbd7c53b9ca404d5",
+      "colliders": 57,
+      "physics": "31e700836a23674e6f46cd6fc33f3e7be6d27d7ef422d766246c4feaafd9f3a8"
+    }
+  },
+  "sameFrameShaftComparison": {
+    "windows": {
+      "size": [
+        960,
+        540
+      ],
+      "pixelsAboveOneCode": 43099,
+      "maxDelta": 16
+    },
+    "riverbed": {
+      "size": [
+        960,
+        540
+      ],
+      "pixelsAboveOneCode": 3256,
+      "maxDelta": 4
+    }
+  },
+  "before": {
+    "preview": [
+      {
+        "id": "levee",
+        "calls": 41,
+        "triangles": 101774,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 3.65,
+          "p95Ms": 300
+        }
+      },
+      {
+        "id": "riverbed",
+        "calls": 41,
+        "triangles": 114134,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 5.07,
+          "p95Ms": 216.7
+        }
+      },
+      {
+        "id": "cutwater",
+        "calls": 40,
+        "triangles": 110950,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 7.06,
+          "p95Ms": 150.1
+        }
+      },
+      {
+        "id": "procession",
+        "calls": 44,
+        "triangles": 115278,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 5.67,
+          "p95Ms": 216.6
+        }
+      },
+      {
+        "id": "windows",
+        "calls": 45,
+        "triangles": 116318,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 5.45,
+          "p95Ms": 200
+        }
+      },
+      {
+        "id": "stillpoint",
+        "calls": 29,
+        "triangles": 101986,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 8.78,
+          "p95Ms": 133.4
+        }
+      }
+    ],
+    "game": [
+      {
+        "id": "levee",
+        "calls": 46,
+        "triangles": 104874,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 8.57,
+          "p95Ms": 166.7
+        }
+      },
+      {
+        "id": "riverbed",
+        "calls": 47,
+        "triangles": 117354,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 6.05,
+          "p95Ms": 250
+        }
+      },
+      {
+        "id": "cutwater",
+        "calls": 46,
+        "triangles": 114170,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 5.5,
+          "p95Ms": 200
+        }
+      },
+      {
+        "id": "procession",
+        "calls": 49,
+        "triangles": 118378,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 7.91,
+          "p95Ms": 150
+        }
+      },
+      {
+        "id": "windows",
+        "calls": 50,
+        "triangles": 119418,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 7.2,
+          "p95Ms": 200
+        }
+      },
+      {
+        "id": "stillpoint",
+        "calls": 34,
+        "triangles": 105086,
+        "timing": {
+          "intervals": 12,
+          "meanFps": 5.11,
+          "p95Ms": 583.3
+        }
+      }
+    ]
+  }
+}

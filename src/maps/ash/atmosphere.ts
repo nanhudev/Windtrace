@@ -1,9 +1,8 @@
 import * as T from 'three'
+import { layeredAir, sunlight } from './air'
+import { lightShafts } from './shafts'
 import { ashHeight } from './terrain'
 
-// Measured from the ground toward the present-day sun. Its shadows travel
-// northeast, across (and often through) the southward archival projections.
-const sunlight = new T.Vector3(-.855, .348, .383).normalize()
 const paleSky = new T.Color('#b5c2c7')
 
 function horizonEnvelope() {
@@ -58,15 +57,30 @@ function horizonEnvelope() {
   geometry.setAttribute('color', new T.Float32BufferAttribute(colors,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
-  material.onBeforeCompile = shader => {
-    // Distant slopes must also exist behind the 320 m formal-game camera.
-    // Give the farthest layer its proper atmospheric depth before clipping Z.
-    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
-      #include <project_vertex>
-      gl_Position.z = min(gl_Position.z,gl_Position.w*.99992);
-    `)
-  }
+  const material = new T.ShaderMaterial({
+    side:T.DoubleSide, vertexColors:true, uniforms:{ uSun:{value:sunlight} },
+    vertexShader:`
+      varying vec3 p,n,stone;
+      void main() {
+        p=(modelMatrix*vec4(position,1.)).xyz;
+        n=mat3(modelMatrix)*normal;
+        stone=color;
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+        gl_Position.z=min(gl_Position.z,gl_Position.w*.99992);
+      }`,
+    fragmentShader:`
+      varying vec3 p,n,stone;
+      uniform vec3 uSun;
+      ${layeredAir}
+      void main(){
+        vec3 face=normalize(n)*(gl_FrontFacing?1.:-1.);
+        float incidence=max(0.,dot(face,uSun));
+        vec3 lit=stone*(vec3(.25,.34,.44)+vec3(1.4,1.18,.93)*incidence);
+        gl_FragColor=vec4(ashAerial(lit,p,cameraPosition,uSun),1.);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+  })
   const mesh = new T.Mesh(geometry, material)
   mesh.name = '旧町以外 · 双层远岸'
   mesh.frustumCulled = false
@@ -105,43 +119,20 @@ function makeSky(clock: { value: number }) {
       void main() {
         vec3 d = normalize(vSkyDirection);
         float h = max(d.y,0.);
-        float angle = atan(d.z,d.x);
         // At a standing eye the top of the frame only reaches ~24 degrees.
         // Put the celadon/slate ceiling there, leaving the haze at eye level.
         float zenith = 1.-exp(-5.5*h);
         vec3 light = mix(vec3(1.20,1.25,1.24),vec3(.114,.168,.231),zenith);
         float aspect = dot(d.xz,vec2(-.91,.41));
         light *= .92+.085*aspect;
-        // Cirrostratus layers with long silver lower lips and broader, leaden
-        // bellies. Each silhouette stretches and tapers independently.
-        float t = uTime*.00092;
-        float longWave = .066*sin(2.*angle+.43+t) + .031*cos(4.*angle-.72+t)
-                       + .013*sin(7.*angle+sin(3.*angle)+t);
-        vec2 deck=d.xz/(h+.21);
-        vec2 wind=vec2(deck.x+.43*deck.y,deck.y-.43*deck.x);
-        // A flowing density field breaks the long banks into separate,
-        // brushed-out pieces. The smallest eddies span several visual degrees.
-        vec2 flow=wind*vec2(1.35,2.65)+vec2(t*1.4,3.18);
-        float plume=ashVapor(flow+vec2(.77*ashVapor(flow*.64+9.3),.28));
-        float feather=.58*plume+.27*ashVapor(flow*vec2(2.12,2.65)+12.7)
-                            +.15*ashVapor(flow*vec2(4.1,4.52)+6.2);
-        float wafer = h - (.179+longWave+.040*(plume-.5));
-        float gate = (.31+.60*smoothstep(-.9,.64,cos(angle*2.-.51+t))) * smoothstep(.20,.61,feather);
-        float scarp = .047+.021*cos(3.*angle+.34);
-        float roof = ashGauss((wafer-.043)/scarp);
-        light = mix(light,vec3(.18,.240,.293),roof*gate*.84);
-        float lip = ashGauss((wafer+.010)/(.012+.007*(1.+sin(4.*angle))));
-        light = mix(light,vec3(1.05,1.10,1.12),lip*gate*.71);
-        float hairline = ashGauss((wafer+.035+.008*sin(3.*angle))/.0068);
-        light = mix(light,vec3(.83,.90,.93),hairline*gate*.39);
-        float highWave = .052*sin(2.*angle-1.37+t)+.018*sin(6.*angle+1.2);
-        float wisp = ashGauss((h-.355-highWave-.077*(feather-.50))/(.030+.011*cos(5.*angle)));
-        float stream = clamp(.52+.48*cos(2.*angle+1.13),0.,1.);
-        light = mix(light,vec3(.66,.76,.80),wisp*stream*.53*smoothstep(.18,.60,feather));
-        // Very high translucent ice streaks weave over the darker ceiling.
-        float filaments = smoothstep(.40,.78,feather);
-        light = mix(light,vec3(.62,.70,.76),
-          filaments * .28 * smoothstep(.16,.40,h) * (1.-smoothstep(.64,.96,h)));
+        vec2 deck=d.xz/(h+.16)*vec2(.94,1.65)+vec2(uTime*.0009,6.18);
+        vec2 warp=vec2(ashVapor(deck*.62),ashVapor(deck*.71+12.3));
+        vec2 flow=deck+1.48*warp;
+        float density=.57*ashVapor(flow)+.29*ashVapor(flow*2.12+3.4)+.14*ashVapor(flow*4.07);
+        float banks=smoothstep(.42,.72,density)*smoothstep(.012,.15,h);
+        light=mix(light,vec3(.23,.31,.38),banks*.74);
+        float silver=smoothstep(.46,.7,density)-smoothstep(.57,.78,density);
+        light+=vec3(.29,.30,.29)*silver*smoothstep(.03,.20,h);
         // At the bottom of the sky the dense optical path hides the stratus.
         float horizon = ashGauss((h-.009)*14.);
         light += vec3(.099,.082,.062)*horizon;
@@ -175,11 +166,12 @@ function skyProbe(renderer: T.WebGLRenderer) {
       const align=Math.max(0, Math.cos(azimuth)*radial*sunlight.x + dy*sunlight.y + Math.sin(azimuth)*radial*sunlight.z)
       const nearHorizon=Math.exp(-Math.abs(dy)*4.)
       const sky=Math.max(0,dy), lobe=align**48*.85 + align**420*4.
-      const base=.12+.54*sky+.29*nearHorizon
+      const base=.18+.22*sky+.41*nearHorizon
+      const ground=Math.max(0,-dy)
       const i=(y*width+x)*4
-      pixels[i]=T.DataUtils.toHalfFloat(base*.91+lobe)
-      pixels[i+1]=T.DataUtils.toHalfFloat(base+lobe*.99)
-      pixels[i+2]=T.DataUtils.toHalfFloat(base*1.13+lobe*.96)
+      pixels[i]=T.DataUtils.toHalfFloat(base*(.64+.52*ground)+lobe)
+      pixels[i+1]=T.DataUtils.toHalfFloat(base*(.85+.19*ground)+lobe*.96)
+      pixels[i+2]=T.DataUtils.toHalfFloat(base*(1.17-.26*ground)+lobe*.89)
       pixels[i+3]=T.DataUtils.toHalfFloat(1)
     }
   }
@@ -191,7 +183,7 @@ function skyProbe(renderer: T.WebGLRenderer) {
   finally { source.dispose(); generator.dispose() }
 }
 
-function ashDrift(clock: { value: number }) {
+function ashDrift(clock: { value: number }, beams:T.Matrix4[]) {
   const count = 110, geometry = new T.InstancedBufferGeometry()
   geometry.setAttribute('position',new T.Float32BufferAttribute([-.32,-.72,0, .42,-.24,0, -.12,.92,0],3))
   const seeds = new Float32Array(count*4)
@@ -202,11 +194,12 @@ function ashDrift(clock: { value: number }) {
   }
   geometry.setAttribute('ashSeed', new T.InstancedBufferAttribute(seeds,4))
   geometry.instanceCount = count
-  const uniforms = { uTime: clock, uWalker: { value:new T.Vector3() }, uNear: { value:0 }, uSun: { value:sunlight } }
+  const uniforms = { uAshBeam:{value:beams}, uTime: clock, uWalker: { value:new T.Vector3() }, uNear: { value:0 }, uSun: { value:sunlight } }
   const material = new T.ShaderMaterial({
     side: T.DoubleSide, transparent:true, forceSinglePass:true, depthWrite:false, uniforms,
     vertexShader: /* glsl */`
       attribute vec4 ashSeed;
+      uniform mat4 uAshBeam[${beams.length}];
       uniform vec3 uWalker, uSun;
       uniform float uTime, uNear;
       varying float opacity;
@@ -224,9 +217,14 @@ function ashDrift(clock: { value: number }) {
         float radius = .006 + .007*ashSeed.w + max(0.,-mv.z)*.00032;
         mv.xy += mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*position.xy*radius;
         vec3 sight = normalize(center-cameraPosition);
-        float grazing = smoothstep(-.31,.89,dot(sight,uSun));
+        float grazing = smoothstep(.20,.90,dot(sight,uSun));
+        float beam = 0.;
+        for(int i=0;i<${beams.length};i++){
+          vec3 local=(uAshBeam[i]*vec4(center,1.)).xyz;
+          beam=max(beam,1.-smoothstep(.10,1.,dot(local,local)));
+        }
         opacity = (1.-smoothstep(6.3,8.85,max(abs(delta.x),abs(delta.y))))
-                * smoothstep(.5,1.8,-mv.z) * (.026+.49*grazing+.24*turn);
+                * smoothstep(.5,1.8,-mv.z) * grazing*(.17+.64*beam+.17*turn);
         gl_Position=projectionMatrix*mv;
       }
     `,
@@ -248,32 +246,32 @@ function ashDrift(clock: { value: number }) {
 
 export function createAtmosphere(scene: T.Scene, renderer: T.WebGLRenderer, clock = { value:0 }) {
   const previous = { background:scene.background, environment:scene.environment, fog:scene.fog,
-    intensity:scene.environmentIntensity }
+    intensity:scene.environmentIntensity, exposure:renderer.toneMappingExposure }
   const scenery = new T.Group(), sky = makeSky(clock), horizon = horizonEnvelope()
-  const dust = ashDrift(clock), env = skyProbe(renderer)
-  const fog = new T.FogExp2('#c7d0d2', .0051)
-  const sun = new T.DirectionalLight('#fff6e7', 4.28)
-  const fill = new T.HemisphereLight('#a8bdd1', '#495964', .43)
-  const half = 62, distance = 144
+  const {mesh:shafts,worldToBeam}=lightShafts()
+  const dust = ashDrift(clock,worldToBeam), env = skyProbe(renderer)
+  const sun = new T.DirectionalLight('#ffe9cb', 3.35)
+  const fill = new T.HemisphereLight('#9bb9d2', '#948776', .49)
+  const half = 44, distance = 144
   sun.userData.minimumShadowSize = 2048
   sun.castShadow = true
-  sun.shadow.mapSize.set(2048,2048)
+  sun.shadow.mapSize.set(3072,3072)
   const lens = sun.shadow.camera
   lens.left = lens.bottom = -half
   lens.right = lens.top = half
   lens.near = .6
   lens.far = 273
   lens.updateProjectionMatrix()
-  sun.shadow.bias = -.00012
-  sun.shadow.normalBias = .041
-  sun.shadow.radius = 1.4
+  sun.shadow.bias = -.000075
+  sun.shadow.normalBias = .024
+  sun.shadow.radius = 1.55
   scenery.name = '留影残墟 · 天光'
-  scenery.add(sun,sun.target,fill,sky,horizon,dust.mesh)
+  scenery.add(sun,sun.target,fill,sky,horizon,dust.mesh,shafts)
   scene.add(scenery)
-  scene.fog = fog
+  scene.fog = null
   scene.background = paleSky
   scene.environment = env.texture
-  scene.environmentIntensity = .24
+  scene.environmentIntensity = .65
   // Both render paths own their own tone mapping; this works before ACES
   // in the full game's HDR film pass as well as the preview renderer.
   renderer.toneMappingExposure = 1.
@@ -302,17 +300,19 @@ export function createAtmosphere(scene: T.Scene, renderer: T.WebGLRenderer, cloc
       if (disposed) return
       disposed = true
       scenery.removeFromParent()
-      for (const mesh of [sky,horizon,dust.mesh]) {
+      for (const mesh of [sky,horizon,dust.mesh,shafts]) {
         mesh.geometry.dispose()
         mesh.material.dispose()
       }
+      shafts.dispose()
       sun.dispose()
       if (scene.environment === env.texture) {
         scene.environment = previous.environment
         scene.environmentIntensity = previous.intensity
       }
+      if (renderer.toneMappingExposure === 1) renderer.toneMappingExposure = previous.exposure
       if (scene.background === paleSky) scene.background = previous.background
-      if (scene.fog === fog) scene.fog = previous.fog
+      if (scene.fog === null) scene.fog = previous.fog
       env.dispose()
     },
   }
