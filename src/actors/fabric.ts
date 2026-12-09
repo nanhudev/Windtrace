@@ -12,13 +12,14 @@ import {
 const step = 1 / 120
 const capeStops = [0,.042,.17,.38,.59,.80,1]
 const scarfStops = [0,.07,.15,.25,.37,.51,.67,.83,1]
+const rearward = new Vector3(0,0,-1)
 const rowsPerBone = 2
 const fans = ['LeftFront','LeftBack','CenterBack','RightBack','RightFront'] as const
 export const travelerPanels = { cape:[22,13], mantle:[48,10], scarf:[6,17] } as const
 type Nodes = Record<string,Object3D>
 type Pattern = {
   mesh: SkinnedMesh; bones: Bone[]; roots: Bone[]; rest: Vector3[]; vertices: number[][]
-  sections: Section[]; normals: Vector3[]; stations: number[]; fanCount: number
+  sections: Section[]; stations: number[]; fanCount: number
 }
 const drapery = new WeakMap<SkinnedMesh,Pattern>()
 function ease(a:number,b:number,x:number) {
@@ -48,9 +49,9 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
         .lerp(new Vector3().fromBufferAttribute(position,knot[edge+1]),along-edge).applyMatrix4(inverse)
       bindEdge.push(p); posedEdge.push(p)
     } else {
-      // Front right edge to front left edge, via centre back. Each seam vertex
+      // Right arm opening to left arm opening, via centre back. Each seam vertex
       // corresponds to an actual shared point of the shoulder cape.
-      const id = hem[j<5 ? 47-j : j>17 ? 23-j : 35-j]
+      const id = hem[35-j]
       sourceIDs.push(id)
       bindEdge.push(new Vector3().fromBufferAttribute(position,id).applyMatrix4(inverse))
       posedEdge.push(body.getVertexPosition(id,new Vector3()).applyMatrix4(inverse))
@@ -66,24 +67,20 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
       return new Vector3(pin.x*(1-roll) + roll*(u*halfWidth*Math.cos(twist)-.142*t*t+.024*Math.sin(t*Math.PI)),
         pin.y-.735*t+.024*u*t**4, pin.z*(1-roll)-.015-.20*t+.038*u*Math.sin(twist)*roll-.018*Math.sin(t*Math.PI))
     }
-    const front = column<5 || column>17
-    const side = Math.sign(u)
-    const theta = (column-11)/6 * 1.32
-    const opening = Math.abs(u)**3
+    const outer = Math.abs(u)
+    const flank = ease(3/11,1,outer)
+    const theta = Math.sign(u)*(
+      Math.min(1,outer*11/6)*1.32 + .76*ease(6/11,1,outer)*ease(.14,.65,t))
     const pleat = (.008+.018*t)*Math.cos(12*theta+.30*Math.sin(t*Math.PI))
-    const hemRadius = .315+.023*Math.sin(t*Math.PI)+pleat
     const flare = ease(0,.45,t)
-    // Open side vents let the sleeves and hip mount emerge beneath the
-    // shoulder cape. The narrow forepanels pass in front of the thighs;
-    // the three continuous rear gores gather behind the arms.
-    const tab = (Math.abs(column-11)-7)/4
-    const width = front ? side*(.225-.088*tab+.026*t*t) : Math.sin(theta)*hemRadius
-    const x = pin.x*(1-flare)+width*flare
-    const backDepth = .237+pleat + .032*Math.max(0,-Math.cos(theta))
-    const depth = front ? .107+.12+.025*tab+.015*Math.sin(Math.PI*tab) :
-      .101-Math.cos(theta)*backDepth-.055*(Math.abs(u)**.75)
-    const z = pin.z*(1-flare)+depth*flare
-    return new Vector3(x,pin.y-.061-(.704-.082*opening)*t+.012*Math.cos(theta*5)*t**4,z)
+    const radius = .315+.023*Math.sin(t*Math.PI)+pleat+.065*flank
+    const width = Math.sin(theta)*radius
+    const depth = .101 - Math.cos(theta)*(.237+pleat)-.055*outer**.75 +
+      .083*ease(.77,1,outer)*t
+    const vent = .125*(1-ease(0,.20,outer))*t**8
+    const hem = .009*Math.cos(8*theta)-.035*outer**3
+    return new Vector3(pin.x*(1-flare)+width*flare,
+      pin.y-.061-.683*t+vent+hem*t**3,pin.z*(1-flare)+depth*flare)
   }
   for (let fan=0;fan<fanCount;fan++) {
     let previous = new Vector3()
@@ -106,36 +103,33 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     const stitch = row === 0, fraction = Math.max(0,row-1)/rowsPerBone
     const rib = Math.min(count-2,Math.floor(fraction)), f = fraction-rib
     const t = stations[rib]+(stations[rib+1]-stations[rib])*f
-    // The two forepanels button to a common edge below the neck. Cut the
-    // right lapel on the bias so the offhand can pass across the chest.
-    const seamCol = !scarf && col>=21 ? col-21 : col
-    const p = stitch ? bindEdge[seamCol] : cut(col,t)
+    const p = stitch ? bindEdge[col] : cut(col,t)
     const u = col/cols
     positions.push(p.x,p.y,p.z); colors.push(...draperyColors(u*2-1,t,scarf)); uv.push(u,t)
     if (stitch && scarf) { joints.push(bindOffset,0,0,0); weights.push(1,0,0,0) }
     else if (stitch) for (let k=0;k<4;k++) {
-      joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[seamCol],k))
-      weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[seamCol],k))
+      joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[col],k))
+      weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[col],k))
     } else {
-      const rearColumn=(col-5)/6
+      const across=(col-5)/6
       // A pleat is carried by its own chain across most of its width.
       // Only the bias-cut join between neighboring gores blends laterally.
-      const blend = scarf || col<5 ? 0 : col>17 ? 4 :
-        1+ease(.35,.65,rearColumn)+ease(1.35,1.65,rearColumn)
+      const blend = scarf ? 0 :
+        ease(-.52,-.10,across)+ease(.53,.87,across)+ease(1.13,1.47,across)+ease(2.10,2.52,across)
       const fan = Math.floor(blend), neighbour = Math.min(fanCount-1,fan+1)
       const mix = blend-fan
       joints.push(fan*count+rib,fan*count+rib+1,neighbour*count+rib,neighbour*count+rib+1)
       weights.push((1-f)*(1-mix),f*(1-mix),(1-f)*mix,f*mix)
     }
-    // Leave the top of the two forepanels open outside their inner
-    // stitch. These working armholes let a guarding forearm cross the chest.
-    const tack = scarf || row>0 || (col===0 || col===21 || (col>=7 && col<15))
-    if (tack && row<rows && col<cols && (scarf || (col!==4 && col!==17))) {
+    // Stay sewn across the upper back. The side gores below the arm openings
+    // are cut from the same sheet, so they continue into the hem in profile.
+    const tack = scarf || row>0 || (col>=10 && col<12)
+    if (tack && row<rows && col<cols) {
       const a=row*width+col,b=a+1,c=a+width
       // Bias-cut corners tuck under the curved shoulder binding while an
       // arm rises. The two outer flaps remain free to open into the vent.
-      if (!scarf && row===0 && col===7) indices.push(a,b,c+1)
-      else if (!scarf && row===0 && col===14) indices.push(a,b,c)
+      if (!scarf && row===0 && col===10) indices.push(a,b,c+1)
+      else if (!scarf && row===0 && col===11) indices.push(a,b,c)
       else indices.push(a,b,c,b,c+1,c)
     }
   }
@@ -151,16 +145,17 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   mesh.name = scarf ? 'ScarfSilk' : 'CapeOuter'
   mesh.userData.gridWidth = width
   mesh.userData.sewnRows = 1
-  mesh.userData.sewnFaces = scarf ? cols*2 : 18
-  mesh.userData.bodySeam = scarf ? knot : sourceIDs.map((id,i)=>i>=21 ? sourceIDs[i-21] : id)
+  mesh.userData.sewnFaces = scarf ? cols*2 : 2
+  mesh.userData.bodySeam = scarf ? knot : sourceIDs
   mesh.frustumCulled=false
   mesh.castShadow=mesh.receiveShadow=true
   parent.add(mesh); parent.updateWorldMatrix(true,true)
   const skeleton = new Skeleton([...bones,...(scarf ? [parent as Bone] : body.skeleton.bones)])
   if (!scarf) body.skeleton.boneInverses.forEach((b,i)=>skeleton.boneInverses[bindOffset+i].copy(b))
   mesh.bind(skeleton,mesh.matrixWorld.clone())
-  const local = skinFrames(mesh), sections:Section[] = [], normals:Vector3[] = []
-  const bands = scarf ? [[0,3],[3,6]] : [[0,2],[2,4],[5,7],[7,8],[8,9],[9,11],[11,13],[13,14],[14,15],[15,17],[18,20],[20,22]]
+  const local = skinFrames(mesh), sections:Section[] = []
+  const bands = scarf ? [[0,3],[3,6]] :
+    [[0,2],[2,4],[4,6],[6,8],[8,9],[9,10],[10,11],[11,12],[12,13],[13,14],[14,16],[16,18],[18,20],[20,22]]
   const lanes = bands.length
   const vertices:number[][]=[]
   for (let rib=0;rib<count-1;rib++) for (let lane=0;lane<lanes;lane++) {
@@ -168,10 +163,9 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     for (let row=1+rib*rowsPerBone;row<=1+(rib+1)*rowsPerBone;row++)
       for (let col=bands[lane][0];col<=bands[lane][1];col++)
         { const id=row*width+col; includeVertex(mesh,section,id,local); ids.push(id) }
-    vertices.push(ids); sections.push(section); normals.push(new Vector3(0,0,!scarf&&(lane<2 || lane>=lanes-2) ? 1 : -1))
+    vertices.push(ids); sections.push(section)
   }
-  mesh.userData.seamColumns=scarf ? [] : [4,17]
-  drapery.set(mesh,{mesh,bones,roots,rest,sections,normals,stations,fanCount,vertices})
+  drapery.set(mesh,{mesh,bones,roots,rest,sections,stations,fanCount,vertices})
   return mesh
 }
 
@@ -183,7 +177,6 @@ class ClothChain {
   private readonly clearance: Float64Array
   private readonly lateral: Float64Array
   private readonly additional: Float64Array
-  private readonly directions: Vector3[]
   private readonly frames: Matrix4[]
   private readonly posed: Float64Array
   private readonly binds: Matrix4[]
@@ -199,7 +192,6 @@ class ClothChain {
     this.clearance=new Float64Array(n); this.lateral=new Float64Array(n); this.additional=new Float64Array(n)
     this.frames=data.bones.map(()=>new Matrix4())
     this.binds=skinFrames(data.mesh); this.posed=new Float64Array(data.mesh.geometry.attributes.position.count*3)
-    this.directions=data.roots.map((_,fan)=>new Vector3(0,0,!silk&&(fan===0||fan===4) ? 1 : -1))
     this.boxes=data.sections.map(()=>new Box3())
     this.reset()
   }
@@ -218,14 +210,14 @@ class ClothChain {
         const phase=time*(silk ? 3.2 : 1.82)-t*(silk ? 3.5 : 2.72)+side*.9
         const ripple=Math.sin(phase)
         const wake=.040+stream*(silk ? 1.14 : .99-.34*front)+wind*.035+ripple*(silk ? .056 : .018)
-        const pitch=(front>.99 ? -.038-.27*stream-.41*gait : wake)*exposure
+        const pitch=(wake + gait*.19 - front*.47*stream)*exposure
         const lateral=(spin*(silk ? .93 : .45+.18*side)+wind*(silk ? .20 : .075)+
           ripple*(silk ? .064 : .024)+side*(gait*.23+stream*.095))*exposure
         const stiffness=(silk ? 76 : 88)-(silk ? 51 : 48)*t
         const damping=(silk ? 1.31 : 1.51)*Math.sqrt(stiffness)
         this.pitchRate[k]+=((pitch-this.pitch[k])*stiffness-this.pitchRate[k]*damping+1.05*this.pitchRate[k-1])*step
         this.bankRate[k]+=((lateral-this.bank[k])*stiffness-this.bankRate[k]*damping+1.05*this.bankRate[k-1])*step
-        this.pitch[k]=clamp(this.pitch[k]+step*this.pitchRate[k],front>.99 ? -.87 : -.04,1.43)
+        this.pitch[k]=clamp(this.pitch[k]+step*this.pitchRate[k],-.04,1.43)
         this.bank[k]=clamp(this.bank[k]+step*this.bankRate[k],-.91,.91)
       }
     }
@@ -265,7 +257,6 @@ class ClothChain {
     const {bones,stations,rest,fanCount}=this.data, count=stations.length
     for (let fan=0;fan<fanCount;fan++) {
       this.previous.identity()
-      const normal=this.directions[fan]
       for (let i=0;i<count;i++) {
         const k=fan*count+i,bone=bones[k]
         bone.position.copy(rest[k])
@@ -277,9 +268,9 @@ class ClothChain {
         if (delta || left) {
           this.inverse.multiplyMatrices(frame,bone.parent!.matrixWorld).invert()
           const m=this.inverse.elements
-          bone.position.x+=left*m[0]+delta*normal.z*m[8]
-          bone.position.y+=left*m[1]+delta*normal.z*m[9]
-          bone.position.z+=left*m[2]+delta*normal.z*m[10]
+          bone.position.x+=left*m[0]-delta*m[8]
+          bone.position.y+=left*m[1]-delta*m[9]
+          bone.position.z+=left*m[2]-delta*m[10]
         }
         bone.updateWorldMatrix(false,false)
       }
@@ -287,29 +278,31 @@ class ClothChain {
     this.sample(frame)
   }
   present(frame:Matrix4,body:Box3[],sheath:Box3[],side:number,mantle?:Box3[]) {
-    const {sections,normals}=this.data
+    const {sections}=this.data
     // Only angular velocities carry inertia. Accumulating contact offsets
     // would push a shoulder progressively through successive limb bounds.
     this.clearance.fill(0)
     this.lateral.fill(0)
     this.pose(frame,side)
-    // First keep the cloth on the inboard side of the blade mount. Fore and
-    // rear gores then settle along opposing depth normals, never undoing
-    // lateral clearance. Every triangle belongs to one cut piece.
+    // Separate the sheath laterally before settling the full cloth toward
+    // the back. This keeps the unbroken side gores aligned with the centre.
     this.separateSheath(frame,sheath,side)
     const pushes = this.additional
-    for (let pass=0;pass<4;pass++) {
+    for (let pass=0;pass<6;pass++) {
       pushes.fill(0)
       let largest=0
       for (let s=0;s<sections.length;s++) {
-        const slab=this.boxes[s],dir=normals[s]
-        let shift=outwardClearance(slab,dir,body,pass===3)
-        if (mantle) shift=Math.max(shift,outwardClearance(slab,dir,mantle,true))
+        const slab=this.boxes[s]
+        let shift=outwardClearance(slab,rearward,body,pass>=3)
+        if (mantle) shift=Math.max(shift,outwardClearance(slab,rearward,mantle,true))
         if (shift<.00005) continue
         largest=Math.max(largest,shift)
         for (const joint of sections[s]) pushes[joint.bone]=Math.max(pushes[joint.bone],shift)
       }
-      if (largest===0) return
+      if (largest===0) {
+        if (pass<3) { pass=2; continue }
+        return
+      }
       for (let k=0;k<pushes.length;k++) this.clearance[k]+=pushes[k]
       this.pose(frame,side)
       // A diagonal back mount can enter a different depth band when the sleeve

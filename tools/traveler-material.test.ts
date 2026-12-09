@@ -41,8 +41,9 @@ test('dedicated wool, linen and leather have normalized Scharr slopes, physical 
 
 test('hem and back seal have raised threads and eyes have a separate emissive path inside the aperture', () => {
   const texture=embroideryMap(), {width,height,data}=texture.image
-  const center=Math.round(width*.66), at=(x:number,y:number,k=0)=>data![4*(y*width+x)+k]
-  assert.ok(at(center,Math.round(height*.24))>225)
+  const center=Math.round(width*.60), at=(x:number,y:number,k=0)=>data![4*(y*width+x)+k]
+  assert.ok(at(center,Math.round(height*.14))>225)
+  assert.ok(at(Math.round(width*.011),height >> 1)>225 && at(Math.round(width*.989),height >> 1)>225)
   assert.ok(at(27,height-8)>225 && at(55,Math.floor(height*.55))===0)
   let tilted=0; for(let i=0;i<data!.length;i+=4) if(Math.abs(data![i+1]-128)>8||Math.abs(data![i+2]-128)>8) tilted++
   assert.ok(tilted>1000)

@@ -133,8 +133,14 @@ function torso(pattern: Pattern) {
     const h = y + (row < 2 ? .018*sin*sin : 0) + (belt ? .012*sin + .004*cos : 0)
     const p = new Vector3(x,h,(rz+fold)*cos-.006)
     const weight: Weights = row === bodyProfile.length-1 ? [['Chest',1]] : y < .90 ? hipWeights(x,h) : chestWeights(y,x)
-    const finish: Finish = belt ? 'leather' : 'outer'
-    return pattern.point(p,weight,finish,.47+.13*cos + sewn*(i === 0 ? .32 : -.25))
+    // The open robe front has two narrow facings under the shoulder cape.
+    // The obi crosses both; the dark centre of the kosode remains exposed.
+    const angular = Math.min(i,sectors-i)
+    const facing = angular>=6 && angular<=9 && y>.998 && y<1.32
+    const backYoke = cos < -.25 && y >= 1.186
+    const finish: Finish = belt ? 'leather' :
+      facing && angular === 6 ? 'binding' : facing || backYoke ? 'mantle' : 'outer'
+    return pattern.point(p,weight,finish,backYoke ? .21 : .47+.13*cos + sewn*(i === 0 ? .32 : -.25))
   }))
   for (let row = 0; row < rings.length-1; row++) for (let i = 0; i < sectors; i++) {
     if (row >= sleeveBottom && row < sleeveTop && slotColumn(i)) continue
@@ -151,26 +157,22 @@ function shoulderCape(pattern: Pattern, yoke: Ring) {
   const bands: [number, number, Finish][] = [
     [.09,-.005,'mantle'], [.52,-.005,'mantle'], [1,-.003,'mantle'],
     [1,0,'binding'], [.989,.001,'binding'], [.971,.001,'mantle'],
-    [.72,.002,'mantle'], [.42,.002,'mantle'], [.13,.001,'mantle'], [0,0,'mantle'],
+    [.77,.002,'mantle'], [.42,.002,'mantle'], [.13,.001,'mantle'], [0,0,'mantle'],
   ]
   let edge = yoke, hem: Ring = []
   for (const [s,offset,finish] of bands) {
     const ring = yoke.map((_,i) => {
       const a = tau*i/sectors, x = Math.sin(a), z = Math.cos(a)
       const front = Math.max(0,z), side = Math.abs(x)
-      const notch = smooth(.92,1,front)
-      const slit = notch**3
-      const shape = s*(1-.26*slit)
+      const opening = front > 0 ? 1-smooth(.03,.49,side) : 0
+      const shape = s*(1-.84*opening)
       const swell = 1-(1-shape)**2.06
-      const radius = .102 + (.204+.068*side**3)*swell
-      const depth = .095 + .116*swell
-      const flute = shape*Math.sin(5*a-.28*shape)*(.011+.005*shape)
-      const scallop = shape*shape*(.010*Math.cos(a*4-.1) + .007*Math.cos(7*a))
-      // Bias the paired front folds off centre, as if one edge overlaps the
-      // other under the scarf, leaving the lower front opening for the sword.
-      const overlap = -.014*notch*shape
-      const y = 1.467 - .030*front**3 - (.218+.006*side*side)*shape**(1.23+.54*side*side) + scallop
-      const p = new Vector3(x*(radius+flute+offset)+overlap,y+offset*.4,z*(depth+flute+offset)-.006)
+      const radius = .102 + (.204+.085*side**3)*swell
+      const depth = .095 + (.116+.007*side**2)*swell
+      const flute = shape*Math.sin(6*a)*(.003+.004*shape)
+      const y = 1.467 - .030*front**3 - (.218+.006*side*side)*shape**(1.23+.54*side*side) +
+        .010*Math.cos(4*a)*shape*shape
+      const p = new Vector3(x*(radius+flute+offset),y+offset*.4,z*(depth+flute+offset)-.006)
       // A shoulder cape rests mainly on the clavicle and peels away from a
       // lifted sleeve. Distribute arm influence continuously around the hem:
       // a steep change between neighboring fronts makes a lifted sleeve tear.
@@ -182,7 +184,9 @@ function shoulderCape(pattern: Pattern, yoke: Ring) {
     })
     pattern.join(edge,ring)
     edge = ring
-    if (s === .989) hem = ring
+    // The free cloak starts under the overlap, above the rolled edge. In
+    // profile the shoulder layer therefore covers the top of the long cloth.
+    if (s === .77) hem = ring
   }
   return { neck:edge, hem }
 }
