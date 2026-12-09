@@ -87,23 +87,27 @@ export function embroideryMap() {
   }
   const hem=h-8
   line(0,hem,w,hem,1.55)
-  line(0,hem-6,w,hem-6,.92)
-  for (let center=0;center<=w;center+=64) {
-    const tall = center%128===0
-    const peak = tall ? 42 : 24
-    for (const side of [-1,1]) {
-      const points=[[1,10],[9,peak-5],[13,peak],[25,13],[30,13]]
+  for (const right of [false,true]) {
+    const x = (u: number) => w*(right ? 1-u : u)
+    const turn = (points: readonly (readonly [number,number])[], radius = 1.18) => {
       for (let i=1;i<points.length;i++) {
-        const [x0,y0]=points[i-1], [x1,y1]=points[i]
-        line(center+side*x0,hem-y0,center+side*x1,hem-y1,tall ? 1.40 : 1.03)
+        const [a,b] = points[i-1], [c,d] = points[i]
+        line(x(a),hem-b,x(c),hem-d,radius)
       }
-      line(center+side*11,hem-14,center+side*13,hem-(peak-13),.95)
-      line(center+side*13,hem-(peak-13),center+side*20,hem-14,.95)
     }
+    // The inner front edge is bound from shoulder to hem. Each of the four
+    // corner motifs points along its cut edge, including the centre-back vent.
+    line(x(.011),12,x(.011),hem,1.55)
+    turn([[.022,11],[.022,71],[.039,34],[.071,11],[.022,11]])
+    turn([[.030,17],[.031,43],[.045,24],[.058,17],[.030,17]],.9)
+    turn([[.070,17],[.083,31],[.096,17],[.070,17]],.9)
+    turn([[.487,10],[.480,64],[.458,33],[.425,10],[.487,10]])
+    turn([[.476,16],[.472,40],[.456,22],[.443,16],[.476,16]],.9)
+    turn([[.419,16],[.408,31],[.397,16],[.419,16]],.9)
   }
   // A signed curl and three currents. The emblem occupies the upper back to the
   // wearer's left, clear of the silk's fall at the centre of the neck.
-  const cx=w*.66, cy=h*.24, scale=1.9
+  const cx=w*.60, cy=h*.14, scale=1.7
   function stitch(ax:number,ay:number,bx:number,by:number,radius:number) {
     line(cx+scale*ax, cy+scale*ay, cx+scale*bx, cy+scale*by, radius*scale)
   }

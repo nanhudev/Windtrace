@@ -295,13 +295,27 @@ test('cloth accepts custom scabbard meshes and excludes stowed weapons at the mo
   caseMesh.geometry.dispose(); blade.geometry.dispose()
 })
 
-test('the five independently skinned gores leave two sleeve vents and react to the leading leg', () => {
+test('a single curved hem spans the five gores while the leading leg moves each side independently', () => {
   const {nodes:n}=makeRig(), fabric=new TravelerFabric(n)
   const cape=n.CapeOuter as SkinnedMesh, scarf=n.ScarfSilk as SkinnedMesh
   assert.equal(scarf.skeleton.bones.filter(b=>b.name.startsWith('RibbonRib')).length,9)
   const uv=cape.geometry.attributes.uv
   assert.equal(uv.getX(Math.floor(cape.userData.gridWidth/2)),.5)
   assert.equal(uv.getY(uv.count-1),1)
+  const width=cape.userData.gridWidth, index=cape.geometry.index!
+  const lastRow=uv.count-width, positions=cape.geometry.attributes.position
+  for (let column=0;column<width-1;column++) {
+    const first=lastRow+column, second=first+1
+    let continuous=false
+    for (let t=0;t<index.count&&!continuous;t+=3) {
+      const vertices=[index.getX(t),index.getX(t+1),index.getX(t+2)]
+      continuous=vertices.includes(first)&&vertices.includes(second)
+    }
+    assert.ok(continuous, 'the hem has an open side at column '+column)
+  }
+  const middle=lastRow+Math.floor(width/2)
+  assert.ok(positions.getY(middle)-positions.getY(middle-3)>.075,'cut a visible centre vent')
+  assert.ok(positions.getX(lastRow+width-3)-positions.getX(lastRow+2)>.60,'the side drape must span both hips')
   const moving=['LeftFront','LeftBack','CenterBack','RightBack','RightFront'].map(name=>n[name+'Rib5'])
   assert.ok(moving.every(b=>b instanceof Bone))
   n.ThighL.rotation.x=-.91
