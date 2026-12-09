@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Bone, Matrix4, Mesh, Object3D, ShaderLib, SkinnedMesh, Triangle, Vector3, type BufferAttribute } from 'three'
+import { Bone, BoxGeometry, Matrix4, Mesh, Object3D, ShaderLib, SkinnedMesh, Triangle, Vector3, type BufferAttribute } from 'three'
 import { behind, faces, freeTriangles } from './traveler-qa-clearance'
 import { buildTraveler } from '../src/actors/traveler-procedural'
 import { TravelerBatch } from '../src/actors/traveler-batch'
+import { sheathSupports } from '../src/actors/cape-clearance'
 import { TravelerFabric } from '../src/actors/fabric'
 import { buildTravelerWeapon, katanaSocketLayout } from '../src/actors/weapon-model'
 import { Rig, loadActors } from '../src/actors/rig'
@@ -279,6 +280,19 @@ test('a diagonal back carry clears the full scabbard during a running stride and
   assert.ok(maxYokeDepth < .17, 'keep the upper yoke compact over the diagonal back carry: '+maxYokeDepth)
   assert.ok(signedBody >= -.00001 && signedSilk >= -.00001, JSON.stringify({signedBody,signedSilk}))
   t.diagnostic(JSON.stringify({backCarrySheath:clearance,maxSeamDistance:distance,maxYokeDepth,signedBody,signedSilk}))
+})
+
+test('cloth accepts custom scabbard meshes and excludes stowed weapons at the mouth', () => {
+  const mount=new Object3D(), mouth=new Object3D(), caseMesh=new Mesh(new BoxGeometry(.05,.6,.09).toNonIndexed())
+  caseMesh.name='Parade weapon sleeve'
+  mouth.name='Mouth'
+  const blade=new Mesh(new BoxGeometry(.06,2,.12))
+  mount.add(caseMesh,mouth); mouth.add(blade)
+  mount.updateMatrixWorld(true)
+  const boxes=sheathSupports(mount)
+  assert.ok(boxes.length>0)
+  assert.ok(boxes.every(box=>box.min.y>-.31 && box.max.y<.31))
+  caseMesh.geometry.dispose(); blade.geometry.dispose()
 })
 
 test('the five independently skinned gores leave two sleeve vents and react to the leading leg', () => {

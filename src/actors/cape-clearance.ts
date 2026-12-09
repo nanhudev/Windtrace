@@ -72,13 +72,18 @@ export function sheathSupports(sheath: Object3D) {
   const inverse = sheath.matrixWorld.clone().invert()
   const points = [new Vector3(), new Vector3(), new Vector3()]
   sheath.traverse(node => {
-    if (!(node instanceof Mesh) || !node.name.startsWith('Saya')) return
+    if (!(node instanceof Mesh)) return
+    // A module owns its scabbard mesh names. The mouth may temporarily
+    // contain the stowed weapon, whose geometry is outside this envelope.
+    for (let mount = node.parent; mount && mount !== sheath; mount = mount.parent)
+      if (mount.name === 'Mouth') return
     const local = new Matrix4().multiplyMatrices(inverse, node.matrixWorld)
     const { position } = node.geometry.attributes
-    const index = node.geometry.index!
-    for (let i = 0; i < index.count; i += 3) {
+    const index = node.geometry.index
+    const count = index?.count ?? position.count
+    for (let i = 0; i+2 < count; i += 3) {
       for (let j = 0; j < 3; j++)
-        points[j].fromBufferAttribute(position, index.getX(i + j)).applyMatrix4(local)
+        points[j].fromBufferAttribute(position, index ? index.getX(i+j) : i+j).applyMatrix4(local)
       const band = Math.floor((points[0].y + points[1].y + points[2].y) / .14)
       let box = bins.get(band)
       if (!box) {
@@ -149,18 +154,6 @@ export function clearSheath(strip: Box3, sheath: Box3[], side: number) {
     const dz = Math.max(strip.min.z-obstacle.max.z,obstacle.min.z-strip.max.z)
     const locality = side < 0 ? proximity(dz,.05) : 1
     shift = Math.max(shift, (separation+.019) * proximity(dy,.09) * locality)
-  }
-  return shift
-}
-
-export function clearBack(strip: Box3, obstacles: Box3[], initial: number) {
-  let shift = initial
-  for (let i = 0; i < obstacles.length; i++) {
-    const obstacle = obstacles[i]
-    const gap = Math.max(strip.min.x - obstacle.max.x, obstacle.min.x - strip.max.x,
-      strip.min.y - obstacle.max.y, obstacle.min.y - strip.max.y)
-    if (gap < .045)
-      shift = Math.max(shift, (strip.max.z - obstacle.min.z + .014) * proximity(gap,.045))
   }
   return shift
 }

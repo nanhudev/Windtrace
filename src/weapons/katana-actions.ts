@@ -85,12 +85,16 @@ export const katanaActions: Record<CombatActionId, ActionClipSpec> = {
     key(0,{},[-.12,1.08,.356],[-1.09,.035,.12],1),
     key(1,{ Chest:[.015,-.018,0], Head:[-.018,.014,0],ClavL:[.015,0,-.025] },chudanGrip,chudanBlade,1),
   ],[],'upper',.06),
-  parry:clip(.22,[
+  parry:{ ...clip(.22,[
     key(0,{},chudanGrip,chudanBlade,1),
     key(.22,{ Chest:[-.038,.06,-.037],ClavR:[0,-.045,.022] },[-.047,1.235,.386],[-1.09,.69,.19],1,'snapOut'),
     key(.56,{ Chest:[.012,.024,-.014] },[-.06,1.199,.384],[-1.3,.49,.34],1,'overshoot'),
     key(1,{},chudanGrip,chudanBlade,1),
   ],[],'upper',.06),
+    // On release, bring both hands around the crossed left lapel before the
+    // hilt settles at the hip. Contact and the follow-up cut keep their edge.
+    hiltRecovery:{ offset:[.045,0,.012], seconds:[[.153,0,0],[.203,1,0],[.286,1,0],[.357,0,0]] },
+  },
   draw:clip(TUNE.carry.alertDraw,[
     key(0,{ Chest:[0,.022,0] },[.16,.985,.22],[-.92,-.45,-.35],0,'smooth',zero,'sheathed'),
     key(.27,{ Chest:[.018,.074,0],Head:[.018,-.022,0] },[.07,1.04,.30],[-1.03,-.34,-.32],0,'anticipate'),

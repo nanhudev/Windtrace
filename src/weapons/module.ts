@@ -107,6 +107,9 @@ export interface ActionClipSpec {
   windows: ActionWindows
   events: readonly ActionEvent[]
   sweep?: BladeSweep
+  /** Hilt displacement in actor metres; knots use seconds since confirmed contact.
+   * This follow-through can outlast the clip's transition back to locomotion. */
+  hiltRecovery?: { offset: Triple; seconds: readonly CurveKnot[] }
 }
 export const rootDistanceAt = (clip: ActionClipSpec, phase: number) => sampleCurve(clip.rootMotionCurve, phase)
 export type LocomotionPoseSet = Record<LocomotionId, ActionClipSpec>

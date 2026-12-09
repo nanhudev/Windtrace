@@ -132,7 +132,11 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     const tack = scarf || row>0 || (col===0 || col===21 || (col>=7 && col<15))
     if (tack && row<rows && col<cols && (scarf || (col!==4 && col!==17))) {
       const a=row*width+col,b=a+1,c=a+width
-      indices.push(a,b,c,b,c+1,c)
+      // Bias-cut corners tuck under the curved shoulder binding while an
+      // arm rises. The two outer flaps remain free to open into the vent.
+      if (!scarf && row===0 && col===7) indices.push(a,b,c+1)
+      else if (!scarf && row===0 && col===14) indices.push(a,b,c)
+      else indices.push(a,b,c,b,c+1,c)
     }
   }
   const geo = new BufferGeometry()
@@ -147,7 +151,7 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   mesh.name = scarf ? 'ScarfSilk' : 'CapeOuter'
   mesh.userData.gridWidth = width
   mesh.userData.sewnRows = 1
-  mesh.userData.sewnFaces = scarf ? cols*2 : 20
+  mesh.userData.sewnFaces = scarf ? cols*2 : 18
   mesh.userData.bodySeam = scarf ? knot : sourceIDs.map((id,i)=>i>=21 ? sourceIDs[i-21] : id)
   mesh.frustumCulled=false
   mesh.castShadow=mesh.receiveShadow=true

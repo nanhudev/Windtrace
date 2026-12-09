@@ -123,7 +123,6 @@ try {
   await waitState(count=>window.__MAP_LAB__.state.activity.disturbed > count,beforeBanner)
   await visit('desert')
 
-  await page.clock.install()
   await enter('snow')
   const pine = (await state()).activity.disturbed
   await page.keyboard.press('f')
@@ -137,6 +136,32 @@ try {
   await hold('w', 1.05)
   const deck = await state()
   assert(deck.grounded && moved(walkway, deck.position) > 2.5 && deck.position.y > walkway.y + .45, 'Cliff walkway should be traversable')
+  await go('wind')
+  await waitState(() => window.__MAP_LAB__.state.traversal.wind > .44 && !window.__MAP_LAB__.state.traversal.sheltered &&
+    Math.abs(window.__MAP_LAB__.state.traversal.pushX) > 3.5)
+  const exposed = await state()
+  const snowFires = exposed.activity.lit
+  await go('shelter')
+  const sheltered = await state()
+  assert(sheltered.traversal.sheltered, 'Wind shadow should register behind a boulder')
+  assert(Math.abs(sheltered.traversal.pushX) < Math.abs(exposed.traversal.pushX) * .4, 'Cover should reduce physical wind force')
+  assert(sheltered.activity.lit > snowFires, 'Approaching the shelter should light its brazier')
+  await capture('snow-brazier-lit')
+  await visit('snow')
+
+  await page.locator('[data-mode=fly]').click()
+  const fly = await state()
+  await hold('e', .41)
+  assert((await state()).camera.y > fly.camera.y + 3, 'Free camera should ascend independently')
+  assert.equal((await state()).position.y, fly.position.y)
+  await page.locator('[data-map=shrine]').click()
+  await waitState(() => window.__MAP_LAB__.state.map === 'shrine' && window.__MAP_LAB__.state.mode === 'fly')
+  await page.locator('[data-mode=walk]').click()
+  await waitState(() => window.__MAP_LAB__.state.mode === 'walk')
+  // Measured waypoint FPS above uses the native frame clock on all three maps.
+  // Install the clock in a fresh document only for this final key sequence.
+  await page.clock.install()
+  await enter('snow')
   await go({ x: -11, y: 59.9, z: -55.0, look: [-11, -70] })
   await page.locator('#world').focus()
   // Only the narrow bridge run needs deterministic input timing. CDP round trips
@@ -162,28 +187,6 @@ try {
     const s = window.__MAP_LAB__.state
     return s.grounded && s.position.z < -59.5 && s.position.y > 59.0
   })
-  await go('wind')
-  await waitState(() => window.__MAP_LAB__.state.traversal.wind > .44 && !window.__MAP_LAB__.state.traversal.sheltered &&
-    Math.abs(window.__MAP_LAB__.state.traversal.pushX) > 3.5)
-  const exposed = await state()
-  const snowFires = exposed.activity.lit
-  await go('shelter')
-  const sheltered = await state()
-  assert(sheltered.traversal.sheltered, 'Wind shadow should register behind a boulder')
-  assert(Math.abs(sheltered.traversal.pushX) < Math.abs(exposed.traversal.pushX) * .4, 'Cover should reduce physical wind force')
-  assert(sheltered.activity.lit > snowFires, 'Approaching the shelter should light its brazier')
-  await capture('snow-brazier-lit')
-  await visit('snow')
-
-  await page.locator('[data-mode=fly]').click()
-  const fly = await state()
-  await hold('e', .41)
-  assert((await state()).camera.y > fly.camera.y + 3, 'Free camera should ascend independently')
-  assert.equal((await state()).position.y, fly.position.y)
-  await page.locator('[data-map=shrine]').click()
-  await waitState(() => window.__MAP_LAB__.state.map === 'shrine' && window.__MAP_LAB__.state.mode === 'fly')
-  await page.locator('[data-mode=walk]').click()
-  await waitState(() => window.__MAP_LAB__.state.mode === 'walk')
   assert.equal(errors.length, 0, errors.join('\n'))
   assert(![...requests].some(url => /\.(?:gl[bt]f?|gltf|png|jpe?g|webp|avif)(?:$|[?#])/i.test(url)), 'A preview requested a model or raster image')
   console.log('Traversal verified', { sandSpeed: speed(slide), exposed: exposed.traversal.pushX, sheltered: sheltered.traversal.pushX })

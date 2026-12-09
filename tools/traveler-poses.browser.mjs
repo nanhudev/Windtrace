@@ -37,6 +37,26 @@ const attack = () => page.mouse.click(480, 320)
 const press = key => page.keyboard.press(key)
 const image = (name, data) => writeFile(dir + '/' + name + '.jpg', Buffer.from(data, 'base64'))
 
+async function practiceParry() {
+  await reset(true)
+  const cue = await page.evaluate(() => {
+    const {g,step} = travelerReview
+    for (let i=0; i<1440; i++) {
+      step(1)
+      if (g.enemies[0]?.flash) return true
+    }
+    return false
+  })
+  assert.ok(cue, 'the practice opponent must telegraph a real strike')
+  await press('q')
+  const hit = await page.evaluate(() => {
+    const {g,step} = travelerReview
+    for (let i=0; i<38 && !g.parries; i++) step(1)
+    return g.parries
+  })
+  assert.equal(hit, 1)
+}
+
 async function capture(name, fieldView) {
   const sample = await state()
   assert.equal(sample.weapon, 'katana')
@@ -228,19 +248,7 @@ try {
   assert.ok(hit, 'an unguarded practice blow must exercise the recoil and its grounded sheath')
   assert.equal((await capture('stagger','side')).pose, 'stagger')
 
-  await reset(true)
-  const cue = await page.evaluate(() => {
-    for (let i = 0; i < 1440; i++) {
-      travelerReview.step(1)
-      if (travelerReview.g.enemies[0]?.flash) return true
-    }
-    return false
-  })
-  assert.ok(cue)
-  await press('q')
-  await page.evaluate(() => {
-    for (let i = 0; i < 38 && travelerReview.g.parries === 0; i++) travelerReview.step(1)
-  })
+  await practiceParry()
   const deflection = await page.evaluate(() => {
     const {g, step} = travelerReview
     for (let i=0; i<90; i++) {
@@ -262,6 +270,28 @@ try {
   })
   assert.ok(riposte, 'a confirmed parry must unlock its follow-up animation')
   await capture('riposte')
+
+  // In a separate real deflection, let the offhand relax across the inner
+  // lapel. The guard and riposte keyframes alone miss this brief crossing.
+  await practiceParry()
+  report.parryRecovery = await page.evaluate(() => {
+    const {g,step} = travelerReview, samples = []
+    for (let i=0; i<100; i++) {
+      step(1)
+      const age = g.hero.motion.deflectionAge
+      if (age < .18) continue
+      if (age > .27) break
+      const {body, scarf, sheath} = inspection.clearance()
+      const {gripWeight,gripGap} = inspection.state()
+      samples.push({age, body, scarf, sheath, gripWeight, gripGap})
+    }
+    return samples
+  })
+  assert.ok(report.parryRecovery.length >= 10, 'sample guard recovery on consecutive simulation ticks')
+  for (const frame of report.parryRecovery) {
+    assert.ok(Math.min(frame.body, frame.scarf, frame.sheath) >= -1e-5, JSON.stringify(frame))
+    if (frame.gripWeight >= .995) assert.ok(frame.gripGap < .012, JSON.stringify(frame))
+  }
   await reset()
   report.blink = await page.evaluate(() => {
     const {g,step} = travelerReview, eyes = g.hero.nodes.Eyes

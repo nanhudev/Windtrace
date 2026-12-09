@@ -92,11 +92,15 @@ export function openTravelerTurntable(review) {
     }
   }
 
-  function turntable(measurePalette = false) {
+  function clearance() {
     hero.traveler.fabric.present()
     hero.batch.sync()
     hero.root.updateMatrixWorld(true)
-    const clearance = inspectTravelerPose(hero)
+    return inspectTravelerPose(hero)
+  }
+
+  function turntable(measurePalette = false) {
+    const gaps = clearance()
     key.target.position.copy(hero.root.position)
     rim.target.position.copy(hero.root.position)
     hero.root.localToWorld(key.position.set(3, 4, 4))
@@ -148,7 +152,7 @@ export function openTravelerTurntable(review) {
       const { calls, triangles } = renderer.info.render
       stats.push({ draws: calls, triangles })
     }
-    return { clearance, stats, image: jpeg(renderer.domElement), glError: renderer.getContext().getError(),
+    return { clearance:gaps, stats, image: jpeg(renderer.domElement), glError: renderer.getContext().getError(),
       palette: measurePalette ? idlePalette(renderer.domElement) : undefined }
   }
 
@@ -168,5 +172,5 @@ export function openTravelerTurntable(review) {
     renderer.dispose()
   }
 
-  return { state, turntable, field, dispose }
+  return { state, clearance, turntable, field, dispose }
 }

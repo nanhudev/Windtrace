@@ -12,13 +12,13 @@ import { TwoHandGripIK } from '../animation/grip-ik'
 import { Scabbard, sheathFocus } from './scabbard'
 import { SwordMotion } from './sword-motion'
 import { ProceduralAnimator } from '../animation/procedural-animator'
-import type { CombatActionId, LocomotionId, WeaponModuleSpec } from '../weapons/module'
+import { sampleCurve, type CombatActionId, type LocomotionId, type WeaponModuleSpec } from '../weapons/module'
 import type { Pose } from './rig'
 
 const v = () => new Vector3()
 const q = () => new Quaternion()
 const grip = v(), pole = v(), rear = v(), direction = v(), right = v()
-const ray = v()
+const ray = v(), offsetPoint = v()
 const forward = new Vector3(0, 0, 1), gripAxis = new Vector3(0,1,0)
 const gripTurn = q(), wristMount = q()
 const aim = q(), rollQ = q(), rootQ = q(), offset = q(), euler = new Euler()
@@ -375,6 +375,11 @@ export class TravelerPose {
     gripTurn.setFromAxisAngle(gripAxis,Math.PI*reverse)
     if (this.rightWeight > .001) {
       grip.copy(this.desiredGrip)
+      const recovery = this.module.combatActions.parry.hiltRecovery
+      if (recovery && !attacking && c.state === 'drawn') {
+        const amount = sampleCurve(recovery.seconds, m.deflectionAge)
+        grip.addScaledVector(offsetPoint.fromArray(recovery.offset), amount)
+      }
       this.gripIK.fitMainTarget(grip, this.desiredAim, coupled)
       root.localToWorld(right.copy(grip))
       root.localToWorld(pole.set(-.82, 1.015, -.06))
