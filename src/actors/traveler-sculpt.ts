@@ -163,7 +163,7 @@ function shoulderCape(pattern: Pattern, yoke: Ring) {
   for (const [s,offset,finish] of bands) {
     const ring = yoke.map((_,i) => {
       const a = tau*i/sectors, x = Math.sin(a), z = Math.cos(a)
-      const front = Math.max(0,z), side = Math.abs(x)
+      const front = Math.max(0,z), back = Math.max(0,-z), side = Math.abs(x)
       const opening = front > 0 ? 1-smooth(.03,.49,side) : 0
       const shape = s*(1-.84*opening)
       const swell = 1-(1-shape)**2.06
@@ -172,21 +172,20 @@ function shoulderCape(pattern: Pattern, yoke: Ring) {
       const flute = shape*Math.sin(6*a)*(.003+.004*shape)
       const y = 1.467 - .030*front**3 - (.218+.006*side*side)*shape**(1.23+.54*side*side) +
         .010*Math.cos(4*a)*shape*shape
-      const p = new Vector3(x*(radius+flute+offset),y+offset*.4,z*(depth+flute+offset)-.006)
+      const gusset = (.044+.057*side**1.8)*shape*shape*smooth(.30,.66,back)
+      const p = new Vector3(x*(radius+flute+offset),y+offset*.4,z*(depth+flute+offset)-.006-gusset)
       // A shoulder cape rests mainly on the clavicle and peels away from a
       // lifted sleeve. Distribute arm influence continuously around the hem:
       // a steep change between neighboring fronts makes a lifted sleeve tear.
       const suffix = x < 0 ? 'R' : 'L'
-      const arm = .71*shape*side**2
+      const arm = .71*shape*side**2*(1-.79*smooth(.30,.66,back))
       const clav = .70*swell*side*(1-arm)
       const w: Weights = [['Chest',1-clav-arm],['Clav'+suffix,clav],['Arm'+suffix,arm]]
       return pattern.point(p,w,finish,.58+.1*z+.05*Math.cos(a*5)*swell)
     })
     pattern.join(edge,ring)
     edge = ring
-    // The free cloak starts under the overlap, above the rolled edge. In
-    // profile the shoulder layer therefore covers the top of the long cloth.
-    if (s === .77) hem = ring
+    if (s === .989) hem = ring
   }
   return { neck:edge, hem }
 }

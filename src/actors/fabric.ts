@@ -15,11 +15,11 @@ const scarfStops = [0,.07,.15,.25,.37,.51,.67,.83,1]
 const rearward = new Vector3(0,0,-1)
 const rowsPerBone = 2
 const fans = ['LeftFront','LeftBack','CenterBack','RightBack','RightFront'] as const
-export const travelerPanels = { cape:[22,13], mantle:[48,10], scarf:[6,17] } as const
+export const travelerPanels = { cape:[10,14], mantle:[48,10], scarf:[6,17] } as const
 type Nodes = Record<string,Object3D>
 type Pattern = {
   mesh: SkinnedMesh; bones: Bone[]; roots: Bone[]; rest: Vector3[]; vertices: number[][]
-  sections: Section[]; stations: number[]; fanCount: number
+  sections: Section[]; stations: number[]; fanCount: number; firstFreeVertex: number
 }
 const drapery = new WeakMap<SkinnedMesh,Pattern>()
 function ease(a:number,b:number,x:number) {
@@ -51,7 +51,7 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     } else {
       // Right arm opening to left arm opening, via centre back. Each seam vertex
       // corresponds to an actual shared point of the shoulder cape.
-      const id = hem[35-j]
+      const id = hem[24+cols/2-j]
       sourceIDs.push(id)
       bindEdge.push(new Vector3().fromBufferAttribute(position,id).applyMatrix4(inverse))
       posedEdge.push(body.getVertexPosition(id,new Vector3()).applyMatrix4(inverse))
@@ -80,11 +80,11 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     const vent = .125*(1-ease(0,.20,outer))*t**8
     const hem = .009*Math.cos(8*theta)-.035*outer**3
     return new Vector3(pin.x*(1-flare)+width*flare,
-      pin.y-.061-.683*t+vent+hem*t**3,pin.z*(1-flare)+depth*flare)
+      pin.y-.053-.691*t+vent+hem*t**3,(pin.z-.030-.018*outer)*(1-flare)+depth*flare)
   }
   for (let fan=0;fan<fanCount;fan++) {
     let previous = new Vector3()
-    const col = scarf ? cols/2 : [2,5,11,17,20][fan]
+    const col = scarf ? cols/2 : [0,2,5,8,10][fan]
     for (let i=0;i<count;i++) {
       const pivot = i ? cut(col,stations[i]) : posedEdge[col]
       const bone = new Bone()
@@ -99,19 +99,27 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   const positions:number[] = [], indices:number[] = [], joints:number[] = [], weights:number[] = []
   const colors:number[] = [], uv:number[] = []
   const bindOffset = bones.length
+  const firstFreeRow = scarf ? 1 : 2
   for (let row=0;row<=rows;row++) for (let col=0;col<=cols;col++) {
-    const stitch = row === 0, fraction = Math.max(0,row-1)/rowsPerBone
+    const stitch = row < firstFreeRow, fraction = Math.max(0,row-firstFreeRow)/rowsPerBone
     const rib = Math.min(count-2,Math.floor(fraction)), f = fraction-rib
     const t = stations[rib]+(stations[rib+1]-stations[rib])*f
-    const p = stitch ? bindEdge[col] : cut(col,t)
+    const p = stitch ? bindEdge[col].clone() : cut(col,t)
+    // A short, skinned return leads out of the shoulder binding before the
+    // loose fabric turns down. It holds the whole seam when the sleeve lifts.
+    if (!scarf && row === 1) {
+      p.y -= .012
+      p.z -= .030+.018*Math.abs(2*col/cols-1)
+    }
     const u = col/cols
-    positions.push(p.x,p.y,p.z); colors.push(...draperyColors(u*2-1,t,scarf)); uv.push(u,t)
+    const v = scarf ? t : stitch ? .027*row : .055+.945*t
+    positions.push(p.x,p.y,p.z); colors.push(...draperyColors(u*2-1,t,scarf)); uv.push(u,v)
     if (stitch && scarf) { joints.push(bindOffset,0,0,0); weights.push(1,0,0,0) }
     else if (stitch) for (let k=0;k<4;k++) {
       joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[col],k))
       weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[col],k))
     } else {
-      const across=(col-5)/6
+      const across=(2*col/cols-1)*11/6+1
       // A pleat is carried by its own chain across most of its width.
       // Only the bias-cut join between neighboring gores blends laterally.
       const blend = scarf ? 0 :
@@ -121,16 +129,9 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
       joints.push(fan*count+rib,fan*count+rib+1,neighbour*count+rib,neighbour*count+rib+1)
       weights.push((1-f)*(1-mix),f*(1-mix),(1-f)*mix,f*mix)
     }
-    // Stay sewn across the upper back. The side gores below the arm openings
-    // are cut from the same sheet, so they continue into the hem in profile.
-    const tack = scarf || row>0 || (col>=10 && col<12)
-    if (tack && row<rows && col<cols) {
+    if (row<rows && col<cols) {
       const a=row*width+col,b=a+1,c=a+width
-      // Bias-cut corners tuck under the curved shoulder binding while an
-      // arm rises. The two outer flaps remain free to open into the vent.
-      if (!scarf && row===0 && col===10) indices.push(a,b,c+1)
-      else if (!scarf && row===0 && col===11) indices.push(a,b,c)
-      else indices.push(a,b,c,b,c+1,c)
+      indices.push(a,b,c,b,c+1,c)
     }
   }
   const geo = new BufferGeometry()
@@ -144,8 +145,7 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   const mesh = new SkinnedMesh(geo,scarf ? travelerScarf : travelerCape)
   mesh.name = scarf ? 'ScarfSilk' : 'CapeOuter'
   mesh.userData.gridWidth = width
-  mesh.userData.sewnRows = 1
-  mesh.userData.sewnFaces = scarf ? cols*2 : 2
+  mesh.userData.sewnFaces = firstFreeRow*cols*2
   mesh.userData.bodySeam = scarf ? knot : sourceIDs
   mesh.frustumCulled=false
   mesh.castShadow=mesh.receiveShadow=true
@@ -154,18 +154,17 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   if (!scarf) body.skeleton.boneInverses.forEach((b,i)=>skeleton.boneInverses[bindOffset+i].copy(b))
   mesh.bind(skeleton,mesh.matrixWorld.clone())
   const local = skinFrames(mesh), sections:Section[] = []
-  const bands = scarf ? [[0,3],[3,6]] :
-    [[0,2],[2,4],[4,6],[6,8],[8,9],[9,10],[10,11],[11,12],[12,13],[13,14],[14,16],[16,18],[18,20],[20,22]]
+  const bands = scarf ? [[0,3],[3,6]] : Array.from({length:cols},(_,col)=>[col,col+1])
   const lanes = bands.length
   const vertices:number[][]=[]
   for (let rib=0;rib<count-1;rib++) for (let lane=0;lane<lanes;lane++) {
     const section:Section = [], ids:number[]=[]
-    for (let row=1+rib*rowsPerBone;row<=1+(rib+1)*rowsPerBone;row++)
+    for (let row=firstFreeRow+rib*rowsPerBone;row<=firstFreeRow+(rib+1)*rowsPerBone;row++)
       for (let col=bands[lane][0];col<=bands[lane][1];col++)
         { const id=row*width+col; includeVertex(mesh,section,id,local); ids.push(id) }
     vertices.push(ids); sections.push(section)
   }
-  drapery.set(mesh,{mesh,bones,roots,rest,sections,stations,fanCount,vertices})
+  drapery.set(mesh,{mesh,bones,roots,rest,sections,stations,fanCount,vertices,firstFreeVertex:firstFreeRow*width})
   return mesh
 }
 
@@ -231,7 +230,7 @@ class ClothChain {
     // or GPU vertex buffer is mutated. Bounds of the actual blended points
     // stay tight even where adjacent independent gores open like a fan.
     const {position,skinIndex,skinWeight}=mesh.geometry.attributes, p=this.posed
-    for (let i=mesh.userData.gridWidth;i<position.count;i++) {
+    for (let i=this.data.firstFreeVertex;i<position.count;i++) {
       const x=position.getX(i), y=position.getY(i), z=position.getZ(i)
       let px=0,py=0,pz=0
       for (let j=0;j<4;j++) {

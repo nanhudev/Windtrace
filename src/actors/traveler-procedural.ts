@@ -78,8 +78,8 @@ export function buildTraveler() {
   for (const bone of neutral) bone.rotation.z = 0
 
   const hipMount = joint(pelvis, 'LeftHipScabbardSocket', [.266,.082,.012])
-  // A +Z weapon parked behind the shoulder points up and away from the hood.
-  const backMount = joint(chest, 'BackWeaponSocket', [-.192,.245,-.278])
+  // A +Z weapon parked behind the shoulder points up and clears the raised cape seam.
+  const backMount = joint(chest, 'BackWeaponSocket', [-.192,.245,-.378])
   backMount.quaternion.setFromUnitVectors(new Vector3(0,0,1),new Vector3(-.51,.81,-.285).normalize())
   joint(byName.HandL, 'LeftHandSocket')
   const rightMount = joint(byName.HandR, 'RightHandSocket')

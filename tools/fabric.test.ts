@@ -152,6 +152,7 @@ test('the skinned strips clear the posed body, real saya geometry and each other
   const saya = ['SayaShell','SayaFittings'].map(name => n[name] as Mesh)
   const local = new Matrix4(), sidePlane = new Matrix4(), hem = new Vector3(), origin = new Vector3()
   const mantleSeam = new Vector3(), scarfSeam = new Vector3()
+  const sewn = cape.userData.bodySeam as number[]
   let maxSeamDistance = 0, maxYokeDepth = 0, freeCapeGap = Infinity, freeSilkGap = Infinity
   let capeGap = Infinity, sayaGap = Infinity, scarfGap = Infinity, displacement = 0, overlaps = 0
   for (let i = 0; i <= 192; i++) {
@@ -175,7 +176,8 @@ test('the skinned strips clear the posed body, real saya geometry and each other
     cloth.update(1/60,speed*9.4,strike,0,0,strike,n.Root.rotation.y,0,0,fall)
     cloth.present()
     scene.updateMatrixWorld(true)
-    cape.getVertexPosition(cape.geometry.attributes.position.count-13,hem)
+    const hemSample = cape.geometry.attributes.position.count - Math.ceil(cape.userData.gridWidth / 2) - 1
+    cape.getVertexPosition(hemSample,hem)
     if (i === 0) origin.copy(hem)
     displacement = Math.max(displacement,hem.distanceTo(origin))
     const intoCape = local.copy(n.Cape.matrixWorld).invert()
@@ -195,6 +197,8 @@ test('the skinned strips clear the posed body, real saya geometry and each other
     const actor = behind(outer.concat(ribbon),skin,true)
     for (let j = 0; j < cape.userData.gridWidth; j++) {
       cape.getVertexPosition(j,mantleSeam).applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
+      body.getVertexPosition(sewn[j],scarfSeam).applyMatrix4(body.matrixWorld).applyMatrix4(intoCape)
+      assert.ok(mantleSeam.distanceTo(scarfSeam)<1e-6,'the complete shoulder seam must stay welded in pose')
       maxSeamDistance = Math.max(maxSeamDistance,seamDistance(mantleSeam,skin))
     }
     const looseCape = freeTriangles(cape,outer)
@@ -295,7 +299,7 @@ test('cloth accepts custom scabbard meshes and excludes stowed weapons at the mo
   caseMesh.geometry.dispose(); blade.geometry.dispose()
 })
 
-test('a single curved hem spans the five gores while the leading leg moves each side independently', () => {
+test('every cape panel joins the shoulder seam and hem while the five gores move independently', () => {
   const {nodes:n}=makeRig(), fabric=new TravelerFabric(n)
   const cape=n.CapeOuter as SkinnedMesh, scarf=n.ScarfSilk as SkinnedMesh
   assert.equal(scarf.skeleton.bones.filter(b=>b.name.startsWith('RibbonRib')).length,9)
@@ -304,14 +308,14 @@ test('a single curved hem spans the five gores while the leading leg moves each 
   assert.equal(uv.getY(uv.count-1),1)
   const width=cape.userData.gridWidth, index=cape.geometry.index!
   const lastRow=uv.count-width, positions=cape.geometry.attributes.position
-  for (let column=0;column<width-1;column++) {
-    const first=lastRow+column, second=first+1
-    let continuous=false
-    for (let t=0;t<index.count&&!continuous;t+=3) {
-      const vertices=[index.getX(t),index.getX(t+1),index.getX(t+2)]
-      continuous=vertices.includes(first)&&vertices.includes(second)
-    }
-    assert.ok(continuous, 'the hem has an open side at column '+column)
+  const faces = new Set<string>()
+  for (let t=0;t<index.count;t+=3) {
+    faces.add([index.getX(t),index.getX(t+1),index.getX(t+2)].sort((a,b)=>a-b).join(','))
+  }
+  for (let row=0;row<lastRow;row+=width) for (let column=0;column<width-1;column++) {
+    const a=row+column, b=a+1, c=a+width, d=c+1
+    assert.ok(faces.has([a,b,c].join(',')) && faces.has([b,c,d].join(',')),
+      `the cape has a missing triangle at row ${row/width}, column ${column}`)
   }
   const middle=lastRow+Math.floor(width/2)
   assert.ok(positions.getY(middle)-positions.getY(middle-3)>.075,'cut a visible centre vent')
@@ -345,7 +349,8 @@ test('angular cloth chains lag a wind step, settle after a stop and agree across
       cloth.present()
       scene.updateMatrixWorld(true)
       dir.copy(n.Cape.matrixWorld).invert().multiply(cape.matrixWorld)
-      cape.getVertexPosition(cape.geometry.attributes.position.count-13,tip).applyMatrix4(dir)
+      const hemSample = cape.geometry.attributes.position.count - Math.ceil(cape.userData.gridWidth / 2) - 1
+      cape.getVertexPosition(hemSample,tip).applyMatrix4(dir)
       if (tick === Math.round(.4*hz)) rest.copy(tip)
       if (time > 1.5 && time < 1.9) maxSteadyStep = Math.max(maxSteadyStep,tip.distanceTo(prior))
       if (tick%(hz/2) === 0) samples.push(tip.clone())
