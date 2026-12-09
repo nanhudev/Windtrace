@@ -1,24 +1,15 @@
-import { AIR_IAI_STAGE, CHARGED_STAGE, IAI_STAGE, clamp, TUNE } from '../core/config'
-import { strokes,strokeTravel } from './strokes'
+import { clamp } from '../core/config'
+import { sampleCurve, sweepAnglesAtTravel, type ActionClipSpec, type SweepAngles } from '../weapons/module'
+import { katanaActions, katanaStages } from '../weapons/katana-actions'
 export { strokeTravel as strikeTravel } from './strokes'
-export type StrikePose = { a: number; elevation: number; roll: number }
 
-export function strikePose(stage: number, u: number, out: StrikePose = { a: 0, elevation: 0, roll: 0 }) {
-  const s = strokes[stage]
-  out.a = s.yaw + s.span * u
-  out.elevation = s.pitch + s.rise * u + s.bow * Math.sin(Math.PI * u)
-  out.roll = s.roll + (stage === 1 || stage === IAI_STAGE ? -1 : 1) *
-    (1.03 * u + .16 * Math.sin(Math.PI * 2 * u))
-  return out
+// Public portrait/replay compatibility for older callers recording just a katana stage.
+const defaultClip=(stage:number)=>katanaActions[katanaStages[stage]]
+export type StrikePose = SweepAngles
+export function strikePose(stage:number,u:number,out:StrikePose={a:0,elevation:0,roll:0}) {
+  return sweepAnglesAtTravel(defaultClip(stage).sweep!,u,out)
 }
-
-export function strikeDuration(stage: number) {
-  if (stage === CHARGED_STAGE) return TUNE.combat.charged.duration
-  if (stage === AIR_IAI_STAGE) return TUNE.combat.airIai.duration
-  return stage === IAI_STAGE
-    ? TUNE.combat.iai.duration
-    : stage === 3 ? TUNE.combat.counter.duration : TUNE.combat.attacks[stage].duration
-}
+export function strikeDuration(stage:number) { return defaultClip(stage).duration }
 
 // Exact underdamped spring step. A fixed target gives the same result at any sample rate.
 export class Spring {
@@ -56,9 +47,11 @@ export class SwordMotion {
   readonly parryLift = new Spring(32, .83)
   lean = new Spring(24, 0.76)
   reach = 0
+  deflectionAge = Infinity
   private lastSpeed = 0
   private lastTravel = 0
   private lastStage = -1
+  private lastClip?: ActionClipSpec
   step(
     stage: number,
     phase: number,
@@ -66,12 +59,16 @@ export class SwordMotion {
     turn: number,
     land: number,
     dt: number,
+    action?: ActionClipSpec,
   ) {
     if (dt <= 0) return
-    const cutting = stage >= 0,
-      side = stage === 1 || stage === IAI_STAGE ? -1 : 1
-    const travel = cutting ? strokeTravel(stage, phase) : 0
-    const lead = cutting ? strokeTravel(stage, phase + .032 / strikeDuration(stage)) : 0
+    this.deflectionAge += dt
+    const cutting = stage >= 0
+    const clip = cutting ? action ?? defaultClip(stage) : undefined
+    this.lastClip = clip
+    const side = Math.sign(clip?.sweep?.span ?? 0)
+    const travel = clip?.sweep ? sampleCurve(clip.sweep.line, phase) : 0
+    const lead = clip?.sweep ? sampleCurve(clip.sweep.line, phase + .032 / clip.duration) : 0
     const weight = cutting
       ? clamp((phase + .04) / .25, 0, 1) * (1 - clamp((phase - .24) / .32, 0, 1))
       : 0
@@ -81,13 +78,13 @@ export class SwordMotion {
       cutting && this.lastStage === stage
         ? clamp((travel - this.lastTravel) / dt, -9, 9) * side
         : 0
-    this.hip.step(twist * (stage === 2 ? 0.55 : 0.42), dt)
+    this.hip.step(twist * (clip?.drive?.hip ?? 0), dt)
     this.shoulder.step(
-      cutting ? side * (2 * travel - 1) * (stage === 2 ? 0.66 : 0.49) : 0,
+      cutting ? side * (2 * travel - 1) * (clip?.drive?.shoulder ?? 0) : 0,
       dt,
     )
     this.compression.step(
-      weight * (stage === 2 ? 1 : 0.7) + clamp(land / 0.16, 0, 1) * 0.42,
+      weight * (clip?.drive?.load ?? 0) + clamp(land / 0.16, 0, 1) * 0.42,
       dt,
     )
     this.cloth.step(clamp(-0.11 * angular - turn * 0.22, -0.85, 0.85), dt)
@@ -103,15 +100,17 @@ export class SwordMotion {
   }
   deflect() {
     // Unweight the tip at contact; the wrist finishes its lateral beat when hitstop releases.
+    this.deflectionAge = 0
     this.parryLift.value = .58
     this.parryLift.velocity = 15
     this.shoulder.velocity -= 2.1
     this.cloth.velocity += 2.8
   }
-  contact(stage: number) {
-    const direction = stage === 1 || stage === IAI_STAGE ? 1 : -1
+  contact(stage: number, action?: ActionClipSpec) {
+    const clip=action ?? (this.lastStage===stage && this.lastClip ? this.lastClip : defaultClip(stage))
+    const direction=-Math.sign(clip.sweep?.span ?? 1)
     this.wrist.velocity = clamp(
-      this.wrist.velocity + direction * (stage >= 2 ? 10.5 : 7.6),
+      this.wrist.velocity + direction * (clip.drive?.wrist ?? 7.6),
       -12,
       12,
     )
@@ -131,5 +130,7 @@ export class SwordMotion {
       spring.reset()
     this.reach = this.lastSpeed = this.lastTravel = 0
     this.lastStage = -1
+    this.lastClip = undefined
+    this.deflectionAge = Infinity
   }
 }

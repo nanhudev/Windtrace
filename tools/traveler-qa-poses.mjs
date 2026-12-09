@@ -8,9 +8,42 @@ const gameCameras = {
   front: [.19, 1.3, 3.22, 1.02],
   rear: [2.62, 1.48, 4.0, 1.02],
   side: [1.54, 1.17, 4.0, .94],
+  portrait: [-.13, 1.73, 1.48, 1.46],
+  rearIdle: [Math.PI-.17, 1.31, 3.36, .98],
 }
 const round = n => Math.round(n * 1000) / 1000
 const jpeg = canvas => canvas.toDataURL('image/jpeg', .95).split(',')[1]
+
+// Compare fixed, neutral studio exposures so the former small gray back flap
+// and the pale diagonal chest panel cannot pass as a wrapped ivory cloak.
+function idlePalette(source) {
+  const sample = document.createElement('canvas')
+  sample.width = source.width; sample.height = source.height
+  const context = sample.getContext('2d')
+  context.drawImage(source, 0, 0)
+  function panel(column) {
+    const pixels = context.getImageData(column*width, 0, width, height).data
+    const background = Array.from(pixels.slice(0,3))
+    let count = 0, ivory = 0, crimson = 0, faceAmber = 0, top = height, bottom = 0
+    const inside = i => Math.max(Math.abs(pixels[i]-background[0]),
+      Math.abs(pixels[i+1]-background[1]), Math.abs(pixels[i+2]-background[2])) > 24
+    for (let i = 0; i < pixels.length; i += 4) if (inside(i)) {
+      const y = Math.floor(i / (4*width))
+      top = Math.min(y,top); bottom = Math.max(y,bottom)
+    }
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (!inside(i)) continue
+      const r = pixels[i], g = pixels[i+1], b = pixels[i+2]
+      const low = Math.min(r,g,b), high = Math.max(r,g,b)
+      count++
+      if (low > 151 && high-low < 38) ivory++
+      if (r > 65 && r > 1.42*g && r > 1.24*b) crimson++
+      if (Math.floor(i/(4*width)) < top + .24*(bottom-top) && r > 150 && r > 1.05*g && g > 1.13*b) faceAmber++
+    }
+    return { foregroundPixels:count, ivoryFraction:ivory/count, crimsonFraction:crimson/count, faceAmberPixels:faceAmber }
+  }
+  return { front:panel(0), back:panel(2) }
+}
 
 export function openTravelerTurntable(review) {
   const { g, film } = review
@@ -18,7 +51,7 @@ export function openTravelerTurntable(review) {
   const scene = new THREE.Scene()
   // Borrow the live rig for these renders, leaving its real parent and world transforms intact.
   scene.children.push(hero.root)
-  scene.background = new THREE.Color(0xb2aaa0)
+  scene.background = new THREE.Color(0x858785)
   const key = new THREE.DirectionalLight(0xffebcd, 2.55)
   const rim = new THREE.DirectionalLight(0xb7dfed, 2.25)
   scene.add(key, rim, key.target, rim.target, new THREE.HemisphereLight(0xe5ebf3, 0x927964, 2.2))
@@ -38,8 +71,20 @@ export function openTravelerTurntable(review) {
   const target = new THREE.Vector3()
 
   function state() {
-    const p = g.physics
+    const p = g.physics, nodes = hero.nodes
+    const sayaHeel = nodes.SayaEnd.getWorldPosition(new THREE.Vector3())
+    const ground = sayaHeel.clone(), normal = new THREE.Vector3()
+    const floor = p.footGround(ground, normal, p.pos.y) ? ground.y : p.height(sayaHeel.x, sayaHeel.z)
+    const sayaAxis = nodes.Mouth.getWorldPosition(new THREE.Vector3()).sub(sayaHeel)
+    const hipAngle = THREE.MathUtils.radToDeg(Math.atan2(sayaAxis.y,Math.hypot(sayaAxis.x,sayaAxis.z)))
+    const palm = nodes.LeftHandSocket.getWorldPosition(new THREE.Vector3())
+    const gripGap = palm.distanceTo(nodes.TsukaRear.getWorldPosition(new THREE.Vector3()))
     return {
+      weapon: hero.weaponModule.id, clip: hero.traveler.animator.actionId,
+      gripWeight: hero.traveler.animator.twoHandGripWeight,
+      heelClearance: sayaHeel.y - floor, hipAngle, gripGap,
+      eyeOpen: nodes.Eyes.scale.y,
+      leadingLeg: nodes.ThighL.quaternion.angleTo(nodes.ThighR.quaternion),
       mode: g.mode, pose: hero.lastPose, carry: hero.carry.state, carryPhase: round(hero.carry.phase),
       swordStage: g.sword.stage, move: g.sword.move, swordPhase: round(g.sword.phase), parries: g.parries, hp: g.hp,
       speed: round(Math.hypot(p.vel.x, p.vel.z)), heading: round(p.facing), grounded: p.grounded,
@@ -47,11 +92,15 @@ export function openTravelerTurntable(review) {
     }
   }
 
-  function turntable() {
+  function clearance() {
     hero.traveler.fabric.present()
     hero.batch.sync()
     hero.root.updateMatrixWorld(true)
-    const clearance = inspectTravelerPose(hero)
+    return inspectTravelerPose(hero)
+  }
+
+  function turntable(measurePalette = false) {
+    const gaps = clearance()
     key.target.position.copy(hero.root.position)
     rim.target.position.copy(hero.root.position)
     hero.root.localToWorld(key.position.set(3, 4, 4))
@@ -103,7 +152,8 @@ export function openTravelerTurntable(review) {
       const { calls, triangles } = renderer.info.render
       stats.push({ draws: calls, triangles })
     }
-    return { clearance, stats, image: jpeg(renderer.domElement), glError: renderer.getContext().getError() }
+    return { clearance:gaps, stats, image: jpeg(renderer.domElement), glError: renderer.getContext().getError(),
+      palette: measurePalette ? idlePalette(renderer.domElement) : undefined }
   }
 
   function field(view) {
@@ -122,5 +172,5 @@ export function openTravelerTurntable(review) {
     renderer.dispose()
   }
 
-  return { state, turntable, field, dispose }
+  return { state, clearance, turntable, field, dispose }
 }

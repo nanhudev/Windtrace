@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Vector3, type Quaternion } from 'three'
 import { TUNE, clamp } from '../core/config'
 
 export const impactProfiles = {
@@ -21,11 +21,20 @@ export class ContactFeedback {
   kind: ImpactKind = 'light'
   age = 1
 
-  clear() { this.age = 1 }
+  private accent = 0
+  private readonly localImpulse = new Vector3()
+  clear() { this.age = 1; this.accent = 0 }
+
+  addImpulse(heading: Quaternion, local: readonly [number, number, number], weight: number) {
+    this.accent = Math.max(this.accent, weight)
+    this.localImpulse.fromArray(local).applyQuaternion(heading)
+    this.direction.addScaledVector(this.localImpulse, weight).normalize()
+  }
 
   begin(kind: ImpactKind, point: Vector3, direction: Vector3) {
     if (this.age < .045 && impactProfiles[kind].rank <= impactProfiles[this.kind].rank) return false
     this.age = 0
+    this.accent = 0
     this.kind = kind
     this.point.copy(point)
     this.direction.copy(direction)
@@ -39,7 +48,7 @@ export class ContactFeedback {
     const specularTime = Math.min(.038, p.stop)
     return p.flash * Math.max(0, 1 - this.age / specularTime) ** 2
   }
-  get shake() { return impactProfiles[this.kind].shake * Math.max(0, 1 - this.age / .18) ** 2 }
+  get shake() { return (impactProfiles[this.kind].shake + this.accent) * Math.max(0, 1 - this.age / .18) ** 2 }
   get rim() {
     const t = clamp(this.age / .26, 0, 1)
     return impactProfiles[this.kind].rim * (1 - t) ** 2

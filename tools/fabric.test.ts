@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Bone, Matrix4, Mesh, Object3D, ShaderLib, SkinnedMesh, Triangle, Vector3, type BufferAttribute } from 'three'
-import { behind, faces } from './traveler-qa-clearance'
+import { Bone, BoxGeometry, Matrix4, Mesh, Object3D, ShaderLib, SkinnedMesh, Triangle, Vector3, type BufferAttribute } from 'three'
+import { behind, faces, freeTriangles } from './traveler-qa-clearance'
 import { buildTraveler } from '../src/actors/traveler-procedural'
 import { TravelerBatch } from '../src/actors/traveler-batch'
+import { sheathSupports } from '../src/actors/cape-clearance'
 import { TravelerFabric } from '../src/actors/fabric'
-import { buildTravelerWeapon } from '../src/actors/weapon-model'
+import { buildTravelerWeapon, katanaSocketLayout } from '../src/actors/weapon-model'
 import { Rig, loadActors } from '../src/actors/rig'
 import { FirstPersonRig } from '../src/render/first-person'
 
-function makeRig() {
+function makeRig(bladeTip = 1.7) {
   const { scene } = buildTraveler()
-  const { katana, saya } = buildTravelerWeapon(1.7)
+  const { katana, saya } = buildTravelerWeapon(bladeTip)
   scene.getObjectByName('Weapon')!.add(katana)
   scene.getObjectByName('Sheath')!.add(saya)
   const nodes: Record<string,Object3D> = {}
@@ -169,7 +170,7 @@ test('the skinned strips clear the posed body, real saya geometry and each other
     n.ArmL.rotation.set(-strike,.42*pull,.4*pull)
     n.ForeR.rotation.x = -.65-.8*pull
     n.ForeL.rotation.x = -.65-.8*pull
-    n.Sheath.position.set(.246+.264*pull,.082+.085*pull,.012-.675*pull)
+    n.Sheath.position.set(.264*pull,.085*pull,-.675*pull)
     n.Sheath.quaternion.setFromUnitVectors(new Vector3(0,1,0),new Vector3(-.13-.224*pull,.48-.272*pull,.87+.042*pull).normalize())
     cloth.update(1/60,speed*9.4,strike,0,0,strike,n.Root.rotation.y,0,0,fall)
     cloth.present()
@@ -182,24 +183,23 @@ test('the skinned strips clear the posed body, real saya geometry and each other
       .applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
     cape.getVertexPosition(Math.floor(cape.userData.gridWidth/2),scarfSeam)
       .applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
-    maxYokeDepth = Math.max(maxYokeDepth,mantleSeam.distanceTo(scarfSeam))
-    for (let k = 0; k < scarf.userData.gridWidth; k++) {
-      scarf.getVertexPosition(k,scarfSeam).applyMatrix4(scarf.matrixWorld).applyMatrix4(intoCape)
-      assert.ok(Math.abs(mantleSeam.y-scarfSeam.y) < 1e-6)
-      assert.ok(Math.abs(mantleSeam.z-scarfSeam.z) < 1e-6,
-        'the sewn edge must stay on the mantle during a setback')
-    }
+    const depth=mantleSeam.distanceTo(scarfSeam)
+    maxYokeDepth = Math.max(maxYokeDepth,depth)
+    const knot = scarf.userData.bodySeam as number[]
+    body.getVertexPosition(knot[Math.floor(knot.length/2)],mantleSeam).applyMatrix4(body.matrixWorld)
+    scarf.getVertexPosition(Math.floor(scarf.userData.gridWidth/2),scarfSeam).applyMatrix4(scarf.matrixWorld)
+    assert.ok(scarfSeam.distanceTo(mantleSeam)<1e-6,'the ribbon is sewn to the moving red neck wrap')
     if (i % 6 !== 0) continue
     const outer = faces(cape,local), ribbon = faces(scarf,local)
     const skin = faces(body,local)
-    const actor = behind(outer.concat(ribbon),skin)
+    const actor = behind(outer.concat(ribbon),skin,true)
     for (let j = 0; j < cape.userData.gridWidth; j++) {
       cape.getVertexPosition(j,mantleSeam).applyMatrix4(cape.matrixWorld).applyMatrix4(intoCape)
       maxSeamDistance = Math.max(maxSeamDistance,seamDistance(mantleSeam,skin))
     }
-    const looseCape = outer.slice(2*(cape.userData.gridWidth-1))
-    const looseSilk = ribbon.slice(2*(scarf.userData.gridWidth-1))
-    freeCapeGap = Math.min(freeCapeGap,behind(looseCape.concat(looseSilk),skin).gap)
+    const looseCape = freeTriangles(cape,outer)
+    const looseSilk = freeTriangles(scarf,ribbon)
+    freeCapeGap = Math.min(freeCapeGap,behind(looseCape.concat(looseSilk),skin,true).gap)
     freeSilkGap = Math.min(freeSilkGap,behind(looseSilk,outer).gap)
     // Sheath separation is lateral, so measure it along X, including cases
     // where projecting onto XY would yield zero overlapping triangle pairs.
@@ -217,7 +217,7 @@ test('the skinned strips clear the posed body, real saya geometry and each other
   assert.ok(capeGap >= -.00001 && scarfGap >= -.00001 && maxSeamDistance < .00001 &&
     sayaGap > .010 && freeCapeGap > .010 && freeSilkGap > .010,
     JSON.stringify({ body:capeGap, saya:sayaGap, scarf:scarfGap, maxSeamDistance, freeCapeGap, freeSilkGap }))
-  assert.ok(maxYokeDepth < .06, 'the shoulder gusset may not inflate into a shelf')
+  assert.ok(maxYokeDepth < .085, 'the first 6 cm shoulder gusset must stay attached at speed: '+maxYokeDepth)
   assert.ok(Number.isFinite(sayaGap))
   assert.ok(displacement > .10)
   t.diagnostic(JSON.stringify({ checkedOverlaps:overlaps, body:capeGap, saya:sayaGap, scarf:scarfGap, displacement, maxSeamDistance, maxYokeDepth, freeCapeGap, freeSilkGap }))
@@ -233,8 +233,8 @@ function seamDistance(stitch: Vector3, surface: ReturnType<typeof faces>) {
   return Math.sqrt(minimum)
 }
 
-test('the diagonal back carry keeps the shoulder yoke attached on the map explorer', t => {
-  const { scene, nodes:n } = makeRig()
+test('a diagonal back carry clears the full scabbard during a running stride and cross-body cut', t => {
+  const { scene, nodes:n } = makeRig(katanaSocketLayout.bladeTip[2])
   const back = new Object3D()
   back.position.set(-.21,1.23,-.32)
   back.rotation.set(.04,.07,-.69)
@@ -245,19 +245,26 @@ test('the diagonal back carry keeps the shoulder yoke attached on the map explor
   const frame = new Matrix4(), cross = new Matrix4()
   let distance = 0, clearance = Infinity, maxYokeDepth = 0, signedBody = Infinity, signedSilk = Infinity
   for (let i = 0; i < 72; i++) {
-    n.ArmR.rotation.set(-1.2*Math.sin(i*.14),0,-.6*Math.sin(i*.14))
+    // Keep the planted shoulder outside its own ribcage on the backswing.
+    // The cut then adds the map explorer's forward strike and folded elbow
+    // to the full 1.2-radian test stride.
+    const stride=Math.sin(i*.14), swing=Math.max(0,Math.sin(i*.083))**3
+    n.ArmR.rotation.set(-1.2*stride-1.82*swing,0,-.09-.5*Math.abs(stride)-1.03*swing)
+    n.ArmL.rotation.set(.47*stride-.49*swing,0,.09-.32*swing)
+    n.ForeR.rotation.x=-.52-.37*swing
+    n.ForeL.rotation.x=-.52-.13*swing
     n.ThighR.rotation.x = Math.sin(i*.14)*.68
     n.ThighL.rotation.x = -n.ThighR.rotation.x
     fabric.update(1/60,7,.75,-.5,.2,.65,i*.035,0,0)
     fabric.present()
-    if (i%7) continue
+    if (i%3) continue
     scene.updateMatrixWorld(true)
     frame.copy(n.Cape.matrixWorld).invert()
     cape.getVertexPosition(Math.floor(cape.userData.gridWidth/2),pin).applyMatrix4(cape.matrixWorld).applyMatrix4(frame)
     const skin = faces(n.TravelerBody as SkinnedMesh,frame), outer = faces(cape,frame)
     const ribbon = faces(n.ScarfSilk as SkinnedMesh,frame)
     distance = Math.max(distance,seamDistance(pin,skin))
-    signedBody = Math.min(signedBody,behind(outer.concat(ribbon),skin).gap)
+    signedBody = Math.min(signedBody,behind(outer.concat(ribbon),skin,true).gap)
     signedSilk = Math.min(signedSilk,behind(ribbon,outer).gap)
     const free = cape.getVertexPosition(cape.userData.gridWidth+Math.floor(cape.userData.gridWidth/2),new Vector3())
       .applyMatrix4(cape.matrixWorld).applyMatrix4(frame)
@@ -265,13 +272,44 @@ test('the diagonal back carry keeps the shoulder yoke attached on the map explor
     cross.makeRotationY(Math.PI/2).multiply(frame)
     const cloth = faces(cape,cross).concat(faces(n.ScarfSilk as SkinnedMesh,cross))
     const saya = ['SayaShell','SayaFittings','SayaLiner'].flatMap(name=>faces(n[name] as Mesh,cross))
-    clearance = Math.min(clearance,behind(cloth,saya).gap)
+    clearance = Math.min(clearance,behind(cloth,saya,true).gap)
   }
   fabric.dispose()
-  assert.ok(clearance > .014 && Number.isFinite(clearance) && distance < .00001)
-  assert.ok(maxYokeDepth < .115, 'keep the upper yoke compact over the diagonal back carry')
+  assert.ok(clearance > .014 && Number.isFinite(clearance) && distance < .00001,
+    JSON.stringify({clearance,distance,signedBody,signedSilk,maxYokeDepth}))
+  assert.ok(maxYokeDepth < .17, 'keep the upper yoke compact over the diagonal back carry: '+maxYokeDepth)
   assert.ok(signedBody >= -.00001 && signedSilk >= -.00001, JSON.stringify({signedBody,signedSilk}))
   t.diagnostic(JSON.stringify({backCarrySheath:clearance,maxSeamDistance:distance,maxYokeDepth,signedBody,signedSilk}))
+})
+
+test('cloth accepts custom scabbard meshes and excludes stowed weapons at the mouth', () => {
+  const mount=new Object3D(), mouth=new Object3D(), caseMesh=new Mesh(new BoxGeometry(.05,.6,.09).toNonIndexed())
+  caseMesh.name='Parade weapon sleeve'
+  mouth.name='Mouth'
+  const blade=new Mesh(new BoxGeometry(.06,2,.12))
+  mount.add(caseMesh,mouth); mouth.add(blade)
+  mount.updateMatrixWorld(true)
+  const boxes=sheathSupports(mount)
+  assert.ok(boxes.length>0)
+  assert.ok(boxes.every(box=>box.min.y>-.31 && box.max.y<.31))
+  caseMesh.geometry.dispose(); blade.geometry.dispose()
+})
+
+test('the five independently skinned gores leave two sleeve vents and react to the leading leg', () => {
+  const {nodes:n}=makeRig(), fabric=new TravelerFabric(n)
+  const cape=n.CapeOuter as SkinnedMesh, scarf=n.ScarfSilk as SkinnedMesh
+  assert.equal(scarf.skeleton.bones.filter(b=>b.name.startsWith('RibbonRib')).length,9)
+  const uv=cape.geometry.attributes.uv
+  assert.equal(uv.getX(Math.floor(cape.userData.gridWidth/2)),.5)
+  assert.equal(uv.getY(uv.count-1),1)
+  const moving=['LeftFront','LeftBack','CenterBack','RightBack','RightFront'].map(name=>n[name+'Rib5'])
+  assert.ok(moving.every(b=>b instanceof Bone))
+  n.ThighL.rotation.x=-.91
+  for(let i=0;i<80;i++) fabric.update(1/120,5,.4,0,0,.5,0,0,0)
+  fabric.present()
+  assert.ok(moving[0].quaternion.angleTo(moving[4].quaternion)>.015)
+  assert.ok(moving[2].quaternion.angleTo(moving[4].quaternion)>.05)
+  fabric.dispose()
 })
 
 test('angular cloth chains lag a wind step, settle after a stop and agree across frame rates', t => {

@@ -51,8 +51,8 @@ export function bodySupports(mesh: SkinnedMesh) {
     // Split the shoulder band finely. A triangle on the front lapel must
     // not extend the support of a differently weighted rear collar triangle.
     const z = (position.getZ(a) + position.getZ(b) + position.getZ(c)) / 3
-    const key = y > 1.22 ? [Math.floor(x/.057),Math.floor(y/.043),Math.floor(z/.082)].join(':') :
-      Math.floor(x/.085)+':'+Math.floor(y/.09)
+    const sleeve = mesh.geometry.attributes.sleeve.getX(a) > .5
+    const key = [sleeve ? 'arm' : 'robe', Math.floor(x/.060),Math.floor(y/.052),Math.floor(z/.064)].join(':')
     let section = bins.get(key)
     if (!section) {
       section = []
@@ -72,13 +72,18 @@ export function sheathSupports(sheath: Object3D) {
   const inverse = sheath.matrixWorld.clone().invert()
   const points = [new Vector3(), new Vector3(), new Vector3()]
   sheath.traverse(node => {
-    if (!(node instanceof Mesh) || !node.name.startsWith('Saya')) return
+    if (!(node instanceof Mesh)) return
+    // A module owns its scabbard mesh names. The mouth may temporarily
+    // contain the stowed weapon, whose geometry is outside this envelope.
+    for (let mount = node.parent; mount && mount !== sheath; mount = mount.parent)
+      if (mount.name === 'Mouth') return
     const local = new Matrix4().multiplyMatrices(inverse, node.matrixWorld)
     const { position } = node.geometry.attributes
-    const index = node.geometry.index!
-    for (let i = 0; i < index.count; i += 3) {
+    const index = node.geometry.index
+    const count = index?.count ?? position.count
+    for (let i = 0; i+2 < count; i += 3) {
       for (let j = 0; j < 3; j++)
-        points[j].fromBufferAttribute(position, index.getX(i + j)).applyMatrix4(local)
+        points[j].fromBufferAttribute(position, index ? index.getX(i+j) : i+j).applyMatrix4(local)
       const band = Math.floor((points[0].y + points[1].y + points[2].y) / .14)
       let box = bins.get(band)
       if (!box) {
@@ -146,19 +151,36 @@ export function clearSheath(strip: Box3, sheath: Box3[], side: number) {
     // entire motion; selecting front/back based on overlap causes popping.
     const dy = Math.max(strip.min.y - obstacle.max.y, obstacle.min.y - strip.max.y)
     const separation = side > 0 ? strip.max.x-obstacle.min.x : obstacle.max.x-strip.min.x
-    shift = Math.max(shift, (separation+.019) * proximity(dy,.09))
+    const dz = Math.max(strip.min.z-obstacle.max.z,obstacle.min.z-strip.max.z)
+    const locality = side < 0 ? proximity(dz,.05) : 1
+    shift = Math.max(shift, (separation+.019) * proximity(dy,.09) * locality)
   }
   return shift
 }
 
-export function clearBack(strip: Box3, obstacles: Box3[], initial: number) {
-  let shift = initial
-  for (let i = 0; i < obstacles.length; i++) {
-    const obstacle = obstacles[i]
-    const gap = Math.max(strip.min.x - obstacle.max.x, obstacle.min.x - strip.max.x,
-      strip.min.y - obstacle.max.y, obstacle.min.y - strip.max.y)
-    if (gap < .045)
-      shift = Math.max(shift, (strip.max.z - obstacle.min.z + .014) * proximity(gap,.045))
+// Project a strip and an obstacle onto its horizontal normal, horizontal
+// tangent and Y. A displacement along the normal separates their supports.
+// Leave a free-standing hand or saya on the outside of a panel that already
+// passes behind it; broadening the bands makes contact engage gradually.
+export function outwardClearance(strip: Box3, normal: Vector3, obstacles: Box3[], backOnly=false) {
+  const nx=normal.x, nz=normal.z, ax=Math.abs(nx), az=Math.abs(nz)
+  const x=(strip.min.x+strip.max.x)*.5, z=(strip.min.z+strip.max.z)*.5
+  const hx=(strip.max.x-strip.min.x)*.5, hz=(strip.max.z-strip.min.z)*.5
+  const tangent=nz*x-nx*z, depth=nx*x+nz*z
+  const span=az*hx+ax*hz, thickness=ax*hx+az*hz
+  let correction=0
+  for (let j=0;j<obstacles.length;j++) {
+    const b=obstacles[j]
+    const dy=Math.max(strip.min.y-b.max.y,b.min.y-strip.max.y)
+    if (dy>=.027) continue
+    const bx=(b.min.x+b.max.x)*.5,bz=(b.min.z+b.max.z)*.5
+    const dx=(b.max.x-b.min.x)*.5,dz=(b.max.z-b.min.z)*.5
+    const cross=Math.abs(nz*bx-nx*bz-tangent)-span-az*dx-ax*dz
+    if (cross>=.027) continue
+    const separation=depth-nx*bx-nz*bz, extent=thickness+ax*dx+az*dz
+    if (!backOnly && -separation-extent >= .015) continue
+    const delta=(extent+.013-separation)*proximity(Math.max(cross,dy),.027)
+    if (delta>correction) correction=delta
   }
-  return shift
+  return correction
 }

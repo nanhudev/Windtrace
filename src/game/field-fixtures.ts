@@ -1,3 +1,4 @@
+import { katanaSeat } from '../weapons/katana-layout'
 import { Vector3 } from 'three'
 import type { Run } from './run'
 import { IAI_STAGE, TUNE } from '../core/config'
@@ -84,7 +85,7 @@ export async function fieldChecks(g: Run) {
   tick(3)
   const mouth = g.hero.nodes.Mouth,
     weapon = g.hero.nodes.Weapon,
-    guard = new Vector3(0, 0, 0.129)
+    guard = new Vector3(0, 0, katanaSeat)
   const fit = weapon
     .localToWorld(guard.clone())
     .distanceTo(mouth.getWorldPosition(new Vector3()))
@@ -104,7 +105,7 @@ export async function fieldChecks(g: Run) {
     first.state === 'drawing' &&
       first.stage === IAI_STAGE &&
       g.hero.carry.state === 'drawn' &&
-      weapon.parent === g.hero.nodes.HandR,
+      weapon.parent === g.hero.nodes.RightHandSocket,
     first,
   )
   tick(44)

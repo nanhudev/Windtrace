@@ -1,4 +1,5 @@
-import { rootDistance } from '../actors/strokes'
+import { rootDistanceAt, withinWindow, type WeaponModuleSpec } from '../weapons/module'
+import { getWeaponModule } from '../weapons/registry'
 import { Line3, Triangle, Vector3 } from 'three'
 import { AIR_IAI_STAGE, IAI_STAGE, TUNE, CHARGED_STAGE, clamp } from '../core/config'
 
@@ -100,6 +101,8 @@ type SwordIntent = {
   primaryHeld?: boolean
 }
 export class Sword {
+  private executing = false
+  constructor(readonly module: WeaponModuleSpec = getWeaponModule('katana')) {}
   stage = -1
   time = 0
   buffer = 0
@@ -126,11 +129,12 @@ export class Sword {
   get move() { return this.stage }
   get iai() { return this.stage === IAI_STAGE || this.stage === AIR_IAI_STAGE }
   get guardPhase() {
-    return clamp((this.guardAge + TUNE.step) / TUNE.combat.guardRaise, 0, 1)
+    return clamp((this.guardAge + TUNE.step) / this.module.combatActions.guard.duration, 0, 1)
   }
   reset() {
     Object.assign(this, {
       stage: -1,
+      executing: false,
       drive: 0,
       time: 0,
       buffer: 0,
@@ -154,24 +158,13 @@ export class Sword {
     })
     this.seen.clear()
   }
-  get spec() {
-    if (this.stage === CHARGED_STAGE) return TUNE.combat.charged
-    if (this.stage === AIR_IAI_STAGE) return TUNE.combat.airIai
-    if (this.iai) return TUNE.combat.iai
-    return this.stage === 3
-      ? TUNE.combat.counter
-      : TUNE.combat.attacks[Math.max(0, this.stage) as 0 | 1 | 2]
+  get actionId() {
+    return this.executing && this.stage === 3 ? 'execution' : this.module.stageActions[Math.max(0, this.stage)]
   }
-  get phase() {
-    return this.stage >= 0 ? this.time / this.spec.duration : 0
-  }
-  get active() {
-    return (
-      this.stage >= 0 &&
-      this.phase >= this.spec.open &&
-      this.phase <= this.spec.close
-    )
-  }
+  get spec() { return this.module.combatActions[this.actionId] }
+  get phase() { return this.stage < 0 ? 0 : this.time / this.spec.duration }
+  get active() { return this.stage >= 0 && withinWindow(this.spec.windows.activeHit, this.phase) }
+  get trailActive() { return this.stage >= 0 && withinWindow(this.spec.windows.trailActive, this.phase) }
   get canCounter() {
     return this.stage < 0 && this.counterLeft > 0 && this.stun === 0
   }
@@ -179,17 +172,21 @@ export class Sword {
     return this.guardBuffer > 0
   }
   get canDefend() {
-    const spec = this.spec
-    return this.stage < 0 || ('guardCancel' in spec &&
-      this.phase >= (this.seen.size ? spec.hitCancel : spec.guardCancel))
+    if (this.stage < 0) return true
+    const windows = this.spec.windows
+    const window = this.seen.size && windows.dodgeParryCancelOnHit !== undefined
+      ? windows.dodgeParryCancelOnHit : windows.dodgeParryCancel
+    return withinWindow(window, Math.min(1, this.phase))
   }
   get canFinish() {
-    return this.stun === 0 && (this.stage < 0 || this.canDefend && (this.seen.size > 0 || this.phase >= this.spec.close))
+    return this.stun === 0 && (this.stage < 0 || this.canDefend &&
+      (this.seen.size > 0 || this.phase >= (this.spec.windows.activeHit?.[1] ?? 1)))
   }
   get canStep() {
     return this.canDefend && this.stun <= TUNE.combat.stagger - TUNE.dodge.hitstunLock + 1e-9
   }
-  cut(s: number) {
+  cut(s: number, execution = false) {
+    this.executing = execution
     this.stage = s
     this.time = 0
     this.buffer = 0
@@ -224,7 +221,6 @@ export class Sword {
     this.comboGrace = Math.max(0, this.comboGrace - real)
     if (strike) this.buffer = TUNE.combat.inputBuffer
     if (guard) this.guardBuffer = TUNE.combat.inputBuffer
-    const spec = this.spec
     if (!intent.stepping && this.stun <= 0 && this.canDefend && this.guardBuffer > 0) {
       this.stage = -1
       this.lastStage = -1
@@ -243,18 +239,20 @@ export class Sword {
       (!!intent.holdGuard || this.guardPoseLeft > 0 || this.guardLeft > 0 || this.guardDelay > 0)
     this.guardAge = this.guarding ? this.guardAge + actorDt : 0
     if (this.stage >= 0) {
+      const spec = this.spec
       const from = this.phase
       this.time += actorDt
       if (actorDt > 0)
-        this.drive = (rootDistance(this.move, this.phase) - rootDistance(this.move, from)) / actorDt
+        this.drive = (rootDistanceAt(spec, this.phase) - rootDistanceAt(spec, from)) / actorDt
       const p = this.phase
       if (!intent.stepping && intent.finisher && this.stage !== 3 &&
           this.buffer > 0 && this.canFinish) {
         this.counterLeft = 0
-        this.cut(3)
+        this.cut(3, !!intent.finisher)
       } else if (
         (this.stage < 2 || this.iai) &&
-        'chain' in spec && p >= (this.seen.size ? spec.chain : spec.close) &&
+        withinWindow(this.seen.size && spec.windows.comboCancelOnHit !== undefined
+          ? spec.windows.comboCancelOnHit : spec.windows.comboCancel, Math.min(1, p)) &&
         this.buffer > 0
       )
         this.cut(this.iai ? this.iaiFollowup : this.stage + 1)
@@ -273,7 +271,7 @@ export class Sword {
     ) {
       if (this.canCounter || intent.finisher) {
         this.counterLeft = 0
-        this.cut(3)
+        this.cut(3, !!intent.finisher)
       } else {
         const next = this.comboGrace > 0 && this.lastStage >= 0 && this.lastStage < 2
           ? this.lastStage + 1 : 0

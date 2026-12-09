@@ -64,13 +64,21 @@ export function behind(cloth: Face[], foreground: Face[], eitherSide = false) {
           max = Math.max(max,depth)
           overlaps++
         }
-        gap = Math.min(gap,eitherSide ? Math.max(min,-max,0) : min)
+        gap = Math.min(gap,eitherSide ? Math.max(min,-max) : min)
       }
     }
   }
   return { gap, overlaps }
 }
 
+// A split mantle has two working arm/weapon vents. Front and back can
+// legitimately project onto the same body triangle. Test the sign change
+// across each clipped polygon, which detects a real 3-D crossing regardless
+// of which side of the torso the panel was tailored for.
+export function freeTriangles(panel:SkinnedMesh, triangles:Face[]) {
+  const width=panel.userData.gridWidth-1, gaps=panel.userData.seamColumns?.length ?? 0
+  return triangles.slice(panel.userData.sewnFaces ?? (panel.userData.sewnRows ?? 0)*(width-gaps)*2)
+}
 // Test instrumentation only. Evaluate skin vertices in the animated cape's
 // coordinate frame, then intersect the projected triangles, including edges.
 export function inspectTravelerPose(hero: { nodes: Record<string, Object3D> }) {
@@ -88,13 +96,12 @@ export function inspectTravelerPose(hero: { nodes: Record<string, Object3D> }) {
   const robeSide = faces(n.CapeOuter as Mesh, lateral).concat(faces(n.ScarfSilk as Mesh, lateral))
   const saya = ['SayaShell', 'SayaFittings', 'SayaLiner'].flatMap(name => faces(n[name] as Mesh, lateral))
   const layers = outer.concat(ribbon)
-  const actorGap = behind(layers, body)
+  const actorGap = behind(layers, body, true)
   const sayaGap = behind(robeSide, saya)
   const seamGap = behind(ribbon, outer)
-  const free = (panel: SkinnedMesh, triangles: Face[]) =>
-    triangles.slice((panel.userData.sewnRows ?? 0) * (panel.userData.gridWidth - 1) * 2)
+  const free = freeTriangles
   const freeRibbon = free(scarf, ribbon)
-  const freeBody = behind(free(cape, outer).concat(freeRibbon), body)
+  const freeBody = behind(free(cape, outer).concat(freeRibbon), body, true)
   const freeScarf = behind(freeRibbon, outer)
   const finite = [body, layers, saya].every(group => group.every(triangle =>
     triangle.points.every(p => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))))

@@ -1,3 +1,4 @@
+import { scharrNormals } from './traveler-weave'
 import {
   DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBAFormat, SRGBColorSpace,
 } from 'three'
@@ -24,7 +25,7 @@ function texture(bytes: Uint8Array, color = false) {
 export function steelMaps() {
   const color = new Uint8Array(width * height * 4)
   const orm = new Uint8Array(color.length)
-  const normal = new Uint8Array(color.length)
+  const relief = new Float32Array(width * height)
   for (let y = 0; y < height; y++) {
     const v = y / (height - 1)
     const temper = .754 + .021 * Math.sin(v * 18.5) + .007 * Math.sin(37 * v + .4)
@@ -40,9 +41,9 @@ export function steelMaps() {
       const silver = 190 + 11 * polished + 1.2 * grain
       const i = 4 * (y * width + x)
       color.set([silver, silver + 3, silver + 5, 255], i)
-      orm.set([255, Math.round(255 * roughness), 247, 255], i)
-      normal.set([128 + Math.round(3 * grain), 128, 255, 255], i)
+      orm.set([Math.round(252 - 5*(1-polished) - 3*(1+grain)), Math.round(255 * roughness), 247, 255], i)
+      relief[y * width + x] = .45 + .050*grain + .012*hamon + .008*kissaki
     }
   }
-  return { base: texture(color, true), orm: texture(orm), normal: texture(normal) }
+  return { base: texture(color, true), orm: texture(orm), normal: texture(scharrNormals(relief, width, height, 1.25, false)) }
 }

@@ -1,7 +1,19 @@
+import type { WeaponModuleSpec } from '../weapons/module'
 import { TUNE } from '../core/config'
 export type CarryState = 'sheathed' | 'drawing' | 'drawn' | 'sheathing'
 export type Draw = 'attack' | 'guard' | 'manual' | 'alert'
 export class Carry {
+  private readonly drawDurations: Record<Draw, number>
+  private readonly sheathDuration: number
+  constructor(module?: WeaponModuleSpec) {
+    const draw=module?.combatActions.draw.duration ?? TUNE.carry.alertDraw
+    this.drawDurations = {
+      manual: draw, alert: draw,
+      attack: module ? module.quickDraw?.attack ?? draw : TUNE.carry.attackDraw,
+      guard: module ? module.quickDraw?.guard ?? draw : TUNE.carry.guardDraw,
+    }
+    this.sheathDuration=module?.combatActions.sheath.duration ?? TUNE.carry.sheath
+  }
   state: CarryState = 'sheathed'
   reason: Draw = 'manual'
   duration = 1
@@ -11,6 +23,7 @@ export class Carry {
   quiet = 0
   autoSheathAfter: number | null = TUNE.carry.idle
   private recentKill = false
+  private manualSheath = false
   get immediate() {
     return this.reason === 'attack' || this.reason === 'guard'
   }
@@ -26,7 +39,7 @@ export class Carry {
     this.reason = 'manual'
     this.age = this.quiet = 0
     this.duration = 1
-    this.flourish = this.recentKill = false
+    this.flourish = this.recentKill = this.manualSheath = false
     this.serial++
   }
   hurt() {
@@ -42,30 +55,30 @@ export class Carry {
       return false
     this.state = 'drawing'
     this.reason = why
-    this.duration = why === 'attack' ? TUNE.carry.attackDraw :
-      why === 'guard' ? TUNE.carry.guardDraw : TUNE.carry.alertDraw
+    this.duration = this.drawDurations[why]
     this.quiet = this.age = 0
     this.serial++
     return true
   }
-  sheath(_manual: boolean, flourish = this.recentKill) {
+  sheath(manual: boolean, flourish = this.recentKill) {
     if (this.state === 'sheathed' || this.state === 'sheathing') return false
     this.state = 'sheathing'
+    this.manualSheath = manual
     this.flourish = flourish
     this.recentKill = false
-    this.duration = TUNE.carry.sheath
+    this.duration = this.sheathDuration
     this.age = this.quiet = 0
     this.serial++
     return true
   }
   // Only player intent enters this path. Enemy sentries request their own draw from AI.
-  intent(dt: number, engaged: boolean, attack: boolean, guard: boolean, toggle: boolean, busy: boolean, moving = false) {
+  intent(dt: number, engaged: boolean, attack: boolean, guard: boolean, toggle: boolean, busy: boolean, moving = false, airborne = false) {
     if (attack || guard) {
       this.quiet = 0
       this.draw(guard ? 'guard' : 'attack')
       return
     }
-    if (moving && this.state === 'sheathing') {
+    if ((airborne || moving && !this.manualSheath) && this.state === 'sheathing') {
       this.draw('manual')
       return
     }

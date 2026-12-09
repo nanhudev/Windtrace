@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { BladeTrailStyle } from '../weapons/module'
 
 const lifetimes = [.108, .119, .158, .137, .155, .129, .142] as const
 const capacity = 768
@@ -25,18 +26,21 @@ attribute float style;
 uniform float tipTravel[32];
 varying float behind;
 varying vec4 blade;
-varying float strokeStyle;
+varying float strokeStyle, playerWeapon;
 void main() {
   blade = trace;
-  strokeStyle = mod(style, 16.0);
-  behind = max(0.0, tipTravel[int(floor(style/16.0))] - trace.w);
+  playerWeapon = step(512.0, style);
+  float slotStyle = mod(style, 512.0);
+  strokeStyle = mod(slotStyle, 16.0);
+  behind = max(0.0, tipTravel[int(floor(slotStyle/16.0))] - trace.w);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`
 const fragment = `
-uniform float now, strength;
+uniform float now, strength, playerWidth, playerDecay;
+uniform vec3 playerEdge, playerSmoke, playerHot;
 varying float behind;
 varying vec4 blade;
-varying float strokeStyle;
+varying float strokeStyle, playerWeapon;
 float filament(float offset, float width) {
   float aa = max(.001, fwidth(offset) * .55);
   return (1.0 - smoothstep(max(0.0, width-aa), width+aa, abs(offset))) * min(1.0, width/aa);
@@ -48,7 +52,7 @@ void main() {
   float stage = mod(strokeStyle, 8.0);
   float weight = 1.0 - step(.45, min(abs(stage-2.0), abs(stage-4.0)));
   float edge = .986 - .038 * age * age;
-  float depth = edge-r;
+  float depth = (edge-r) / mix(1.0, playerWidth, playerWeapon);
   // Distances are blade-relative. The wet edge stays true to the measured tip.
   // Fine dry gaps drift along the stroke instead of stepping across a noise grid.
   // A very fast cut can travel several metres before an old sample ages a single frame.
@@ -62,12 +66,13 @@ void main() {
   float inner = .135 + .046*weight + .017*sin(travel*11.0);
   float ink = smoothstep(.012,.044,depth) * (1.0-smoothstep(.048,inner,depth));
   float dry = .4 + .6*smoothstep(-.6,.7,sin(depth*365.0 + 1.3*sin(travel*11.0)));
-  float fade = smoothstep(0.0,.13,travel) * exp(-3.2*age) * (1.0-smoothstep(.65,1.0,age));
+  float fade = smoothstep(0.0,.13,travel) * exp(-mix(3.2, playerDecay, playerWeapon)*age) * (1.0-smoothstep(.65,1.0,age));
   float edgeInk = wet + (1.0-wet) * reserve * gaps * .24;
   float airInk = reserve * (.40+.60*wet);
   float heat = step(8.0,strokeStyle) * (1.0-smoothstep(.10,.62,age));
-  vec3 smoke = vec3(.15,.18,.19);
+  vec3 smoke = mix(vec3(.15,.18,.19),playerSmoke,playerWeapon);
   vec3 silver = mix(vec3(.74,.79,.80), vec3(.90,.86,.79), heat);
+  silver = mix(silver, mix(playerEdge,playerHot,heat), playerWeapon);
   vec3 color = mix(smoke,silver,max(rim,thread*.49));
   color = mix(color,vec3(.73,.62,.45), heat*filament(depth-.021,.003)*.64);
   float alpha = max(rim*(.62+.04*weight)*edgeInk,
@@ -94,6 +99,8 @@ export class BladeTrails {
   private count = 0
   private time = 0
   private expires = 0
+  private weaponStyle?: BladeTrailStyle
+  private longestWeaponTrail = 0
   constructor() {
     this.geo.setAttribute(
       'position',
@@ -111,7 +118,11 @@ export class BladeTrails {
     this.material = new T.ShaderMaterial({
       vertexShader: vertex,
       fragmentShader: fragment,
-      uniforms: { now: { value: 0 }, strength: { value: 1 }, tipTravel: { value: this.tipTravel } },
+      uniforms: {
+        now: { value: 0 }, strength: { value: 1 }, tipTravel: { value: this.tipTravel },
+        playerWidth: { value: 1 }, playerDecay: { value: 3.2 }, playerEdge: { value: new T.Color(.74,.79,.80) },
+        playerSmoke: { value: new T.Color(.15,.18,.19) }, playerHot: { value: new T.Color(.90,.86,.79) },
+      },
       transparent: true,
       depthWrite: false,
       side: T.DoubleSide,
@@ -122,9 +133,19 @@ export class BladeTrails {
     this.mesh.visible = false
     this.mesh.renderOrder = 3
   }
+  setWeaponStyle(style: BladeTrailStyle) {
+    this.weaponStyle = style
+    this.longestWeaponTrail = Math.max(...style.lifetimes)
+    const u = this.material.uniforms
+    u.playerEdge.value.setHex(style.edgeColor)
+    u.playerHot.value.setHex(style.hotColor)
+    u.playerSmoke.value.setHex(style.smokeColor)
+    u.playerWidth.value = style.width
+    u.playerDecay.value = style.decay
+  }
   // Draw the newest socket immediately. On the next tick its real next neighbour replaces
   // the extrapolated tangent on the previous segment; both endpoints remain exact.
-  private strip(a:Sample|undefined,b:Sample,c:Sample,d:Sample|undefined,start:number,spans:number,stage:number,style:number){
+  private strip(a:Sample|undefined,b:Sample,c:Sample,d:Sample|undefined,start:number,spans:number,lifetime:number,style:number){
     segment(rootCurve, 'root', a, b, c, d, preRoot, postRoot)
     segment(tipCurve, 'tip', a, b, c, d, preTip, postTip)
     rowRoot[0].copy(b.root);rowTip[0].copy(b.tip)
@@ -136,7 +157,7 @@ export class BladeTrails {
         ;(radial[k]===1?rowTip:rowRoot)[head].toArray(this.positions,3*i)
         this.traces[4*i]=radial[k]
         this.traces[4*i+1]=b.time+(c.time-b.time)*t
-        this.traces[4*i+2]=lifetimes[stage]
+        this.traces[4*i+2]=lifetime
         this.traces[4*i+3]=b.length+(c.length-b.length)*t
         this.styles[i]=style
       }
@@ -173,20 +194,22 @@ export class BladeTrails {
     c.time = this.time
     c.length = b.length + distance
     this.tipTravel[head.slot] = c.length
-    const style = head.slot * 16 + stage + (burn ? 8 : 0)
+    const custom = id >= 0 ? this.weaponStyle : undefined
+    const lifetime = custom?.lifetimes[stage] ?? lifetimes[stage] ?? lifetimes[0]
+    const style = head.slot * 16 + stage + (burn ? 8 : 0) + (custom ? 512 : 0)
     if (a && this.cursor - head.start < capacity - head.spans)
-      this.strip(h[count - 3], a, b, c, head.start, head.spans, stage, style)
+      this.strip(h[count - 3], a, b, c, head.start, head.spans, lifetime, style)
     head.start = this.cursor
     const turn = a ? before.subVectors(b.tip, a.tip).angleTo(after.subVectors(tip, b.tip)) : 0
     head.spans = Math.min(18, Math.max(4, Math.ceil(distance / .052), Math.ceil(turn / .095)))
-    this.strip(a, b, c, undefined, head.start, head.spans, stage, style)
+    this.strip(a, b, c, undefined, head.start, head.spans, lifetime, style)
     this.cursor += head.spans
     this.count = Math.min(capacity, this.count + head.spans)
     if (count === 3) {
       const oldest = h[0]
       h[0] = h[1]; h[1] = h[2]; h[2] = c; h[3] = oldest
     } else head.used++
-    this.expires=Math.max(this.expires,this.time+lifetimes[stage])
+    this.expires=Math.max(this.expires,this.time+lifetime)
     this.geo.setDrawRange(0,this.count*6)
     this.geo.attributes.position.needsUpdate=this.geo.attributes.trace.needsUpdate=this.geo.attributes.style.needsUpdate=true
     this.mesh.visible=true
@@ -196,7 +219,7 @@ export class BladeTrails {
     this.time += dt
     this.material.uniforms.now.value = this.time
     for (const head of this.heads)
-      if (head.used && this.time - head.samples[head.used - 1].time > .21) head.used = 0
+      if (head.used && this.time - head.samples[head.used - 1].time > Math.max(.21, head.id >= 0 ? this.longestWeaponTrail : 0)) head.used = 0
     if (this.time >= this.expires && this.count) {
       this.cursor = this.count = 0
       this.mesh.visible = false
@@ -204,6 +227,11 @@ export class BladeTrails {
     }
   }
   setReduced(reduced: boolean) { this.material.uniforms.strength.value = reduced ? .62 : 1 }
+  dispose() {
+    this.mesh.removeFromParent()
+    this.material.dispose()
+    this.geo.dispose()
+  }
   clear() {
     for (const head of this.heads) head.used = 0
     this.time = this.expires = this.cursor = this.count = 0
