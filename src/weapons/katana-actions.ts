@@ -93,7 +93,7 @@ export const katanaActions: Record<CombatActionId, ActionClipSpec> = {
   ],[],'upper',.06),
     // On release, bring both hands around the crossed left lapel before the
     // hilt settles at the hip. Contact and the follow-up cut keep their edge.
-    hiltRecovery:{ offset:[.045,0,.012], seconds:[[.153,0,0],[.203,1,0],[.286,1,0],[.357,0,0]] },
+    hiltRecovery:{ offset:[.055,0,.005], seconds:[[.153,0,0],[.203,1,0],[.210,1,0],[.273,0,0]] },
   },
   draw:clip(TUNE.carry.alertDraw,[
     key(0,{ Chest:[0,.022,0] },[.16,.985,.22],[-.92,-.45,-.35],0,'smooth',zero,'sheathed'),

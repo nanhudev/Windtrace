@@ -279,15 +279,13 @@ try {
     for (let i=0; i<100; i++) {
       step(1)
       const age = g.hero.motion.deflectionAge
-      if (age < .18) continue
-      if (age > .27) break
       const {body, scarf, sheath} = inspection.clearance()
       const {gripWeight,gripGap} = inspection.state()
       samples.push({age, body, scarf, sheath, gripWeight, gripGap})
     }
     return samples
   })
-  assert.ok(report.parryRecovery.length >= 10, 'sample guard recovery on consecutive simulation ticks')
+  assert.equal(report.parryRecovery.length, 100, 'sample every simulation tick through contact, release and idle')
   for (const frame of report.parryRecovery) {
     assert.ok(Math.min(frame.body, frame.scarf, frame.sheath) >= -1e-5, JSON.stringify(frame))
     if (frame.gripWeight >= .995) assert.ok(frame.gripGap < .012, JSON.stringify(frame))
