@@ -4,6 +4,8 @@ import { Physics } from '../core/physics'
 import { AIR_IAI_STAGE, CHARGED_STAGE, TUNE, clamp, deltaAngle, damp } from '../core/config'
 import { Input } from '../core/input'
 import { Rig } from '../actors/rig'
+import { getWeaponModule } from '../weapons/registry'
+import type { ActionEvent, CombatActionId, LocomotionId, WeaponModuleSpec } from '../weapons/module'
 import { sheathFocus } from '../actors/scabbard'
 import { Enemy, foes, type EnemyKind } from '../actors/enemy'
 import { spawnSite } from '../world/chapter'
@@ -62,8 +64,8 @@ export class Run {
   get mode() {
     return this.flow.state.mode
   }
-  hero = new Rig('traveler')
-  sword = new Sword()
+  readonly hero: Rig
+  readonly sword: Sword
   readonly defense = new DuelDefense()
   readonly lock = new TargetLock()
   readonly trial = new SwordTrial()
@@ -74,12 +76,9 @@ export class Run {
   readonly contactFeedback = new ContactFeedback()
 
   private assistLeft = 0
-  private soundedSwing = -1
   private readonly steelTip = new Vector3()
   private readonly steelDirection = new Vector3()
-  private readonly heroSweep: Sweep = {
-    a0: this.hero.prevBase, b0: this.hero.prevTip, a1: this.hero.base, b1: this.hero.tip,
-  }
+  private readonly heroSweep: Sweep
   dodgeSlow = 0
   timingText = ''
 
@@ -182,6 +181,7 @@ export class Run {
   debug = false
   events: { t: number; name: string; id?: number }[] = []
   onEvent = (_name: string) => {}
+  onWeaponEvent?: (action: CombatActionId | LocomotionId, event: ActionEvent) => void
   onClash?: (at: Readonly<Vector3>) => void
   practice = false
   deathTime = 0
@@ -215,7 +215,12 @@ export class Run {
     public effects: Effects,
     public sound: Sound,
     readonly map?: WorldMapModule,
+    weaponModule: WeaponModuleSpec = getWeaponModule('katana'),
   ) {
+    this.hero = new Rig('traveler', weaponModule)
+    this.sword = new Sword(weaponModule)
+    this.heroSweep = { a0: this.hero.prevBase, b0: this.hero.prevTip, a1: this.hero.base, b1: this.hero.tip }
+    this.effects.trails.setWeaponStyle(weaponModule.ribbonStyle)
     this.fragments = new Fragments(scene, physics)
     this.hero.traveler?.setFootGround(physics)
     this.flow.subscribe((state, previous) => {
@@ -227,6 +232,10 @@ export class Run {
     if (this.hero.scabbard)
       this.hero.scabbard.onBeat = (beat) => {
         if (this.mode !== 'play') return
+        const action = beat === 'draw' ? 'draw' : 'sheath'
+        const kind = beat === 'slide' ? 'scrape' : beat
+        for (const marker of this.hero.weaponModule.combatActions[action].events)
+          if (marker.kind === kind) this.onWeaponEvent?.(action, marker)
         this.sound.metal(beat)
         if (beat === 'flick') {
           this.hero.nodes.BladeTip.getWorldPosition(this.steelTip)
@@ -261,7 +270,6 @@ export class Run {
     this.hero.carry.reset()
     this.hero.resetAction()
     this.sword.reset()
-    this.soundedSwing = -1
     this.input.clear()
     this.target = this.riposteTarget = this.finisherStrike = this.trialEnemy = null
     this.lock.clear()
@@ -696,6 +704,21 @@ export class Run {
     this.sound.contact(kind, this.enemyPan(enemy))
   }
 
+  private dispatchWeaponEvents(grounded: boolean) {
+    const animator = this.hero.traveler!.animator
+    for (let i=0; i<animator.events.length; i++) {
+      const event=animator.events[i]
+      if (event.kind === 'swish') this.sound.swing(Math.max(0, this.sword.stage))
+      else if (event.kind === 'footfall' && grounded && (event.magnitude ?? 1) > 0) {
+        this.effects.dust(this.physics.pos, 2, event.magnitude ?? .35)
+      } else if (event.kind === 'draw' || event.kind === 'flick' || event.kind === 'scrape' || event.kind === 'seat') {
+        if (this.hero.scabbard) continue // The constrained prop reports these at physical contact.
+        this.sound.metal(event.kind === 'scrape' ? 'slide' : event.kind)
+      }
+      this.onWeaponEvent?.(animator.eventActions[i], event)
+    }
+  }
+
   private crossesSteel(enemy: Enemy) {
     return !enemy.radial && enemy.kind !== 'beast' && !enemy.rangedBeat
   }
@@ -729,17 +752,50 @@ export class Run {
     if (!this.practice) this.onCheckpointChange()
   }
 
+  private sampleWeaponSweep(sweep: Sweep, trailId: number, followup: boolean) {
+    const s = this.sword
+    const { a0, b0, a1, b1 } = sweep
+    if (s.trailActive) this.effects.bladeTrace(a1, b1, b0, trailId, s.move, followup || s.iai)
+    if (!s.active) return
+    const minX = Math.min(a0.x,b0.x,a1.x,b1.x)-.09, maxX = Math.max(a0.x,b0.x,a1.x,b1.x)+.09
+    const minZ = Math.min(a0.z,b0.z,a1.z,b1.z)-.09, maxZ = Math.max(a0.z,b0.z,a1.z,b1.z)+.09
+    for (const e of this.enemies) {
+      if (e.state === 'dead' || s.seen.has(e.id)) continue
+      const r = e.spec.r
+      if (e !== this.riposteTarget && (e.pos.x < minX-r || e.pos.x > maxX+r ||
+          e.pos.z < minZ-r || e.pos.z > maxZ+r)) continue
+      const locked = followup && e === this.riposteTarget
+      if (locked && !this.clearPath(e)) continue
+      if (!swordContact(a0, b0, a1, b1, e.pos, e.spec.r, e.spec.h, .09, contact)) {
+        if (!locked || s.phase < .43) continue
+        contact.copy(e.pos)
+        contact.y += clamp(a1.y - e.pos.y, .2, e.spec.h - .16)
+        if (contact.distanceTo(a1) > a1.distanceTo(b1) + e.spec.r + .07) continue
+        aimRay.subVectors(a1, contact).normalize()
+        contact.addScaledVector(aimRay, e.spec.r * .6)
+      }
+      let cut: ContactPlane | undefined
+      if (s.stage === 3) {
+        e.rig.root.position.copy(e.pos)
+        cut = findCut(e.rig.root, sweep, contact) ?? undefined
+      }
+      s.seen.add(e.id)
+      this.bladeHit(e, sweep, cut)
+    }
+  }
+
   private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
     const s = this.sword, spec = s.spec
     const riposte = s.stage === 3
     const point = cut?.point ?? contact
     const finishing = this.finisherStrike === e && e.canFinish
     if (finishing) e.consumeFinish()
-    const damage = finishing ? Math.max(e.spec.hp * .37, spec.damage * 1.65)
-      : spec.damage * (e.armored ? .62 : 1)
+    const strength = spec.damage ?? 0
+    const damage = finishing ? Math.max(e.spec.hp * .37, strength * 1.65)
+      : strength * (e.armored ? .62 : 1)
     const charged = s.stage === CHARGED_STAGE
     const heavy = riposte || s.stage === 2 || charged
-    this.hero.motion.contact(s.stage)
+    this.hero.motion.contact(s.stage, s.spec)
     impactDir.subVectors(sweep.b1, sweep.b0).normalize()
     this.hitDirection.copy(impactDir)
     const execution = finishing && e !== this.trialEnemy && Math.round(damage) >= e.hp
@@ -750,6 +806,14 @@ export class Run {
     if (!broke || finishing) {
       const kind = finishing ? 'execute' : s.iai ? 'iai' : heavy ? 'heavy' : e.hp <= 0 ? 'kill' : 'light'
       this.playContact(kind, point, this.hitDirection, e)
+    }
+    for (const marker of spec.events) {
+      if (marker.on !== 'contact' || marker.t > s.phase) continue
+      if (marker.kind === 'hitstop') this.stop = Math.max(this.stop, marker.magnitude ?? 0)
+      if (marker.kind === 'cameraImpulse' && marker.direction) {
+        this.contactFeedback.addImpulse(this.hero.root.quaternion, marker.direction, marker.magnitude ?? 0)
+      }
+      this.onWeaponEvent?.(s.actionId, marker)
     }
     if (riposte) {
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
@@ -1189,7 +1253,8 @@ export class Run {
       !dodging && (pressedGuard || s.guarding),
       !!i.sheath,
       s.stage >= 0 || s.guarding || s.stun > 0 || dodging || pressedStep,
-      moving || i.jump > 0,
+      moving,
+      i.jump > 0 || !p.grounded,
     )
     i.sheath = 0
     i.guard = i.dodge = 0
@@ -1204,12 +1269,6 @@ export class Run {
       if (s.stage === 3) this.counters++
     }
     if (!frozen) {
-      // Let the wind speak as the blade accelerates, once per cut even through hitstop.
-      if (s.stage >= 0 && this.soundedSwing !== s.seq &&
-          s.time >= Math.max(0, s.spec.open * s.spec.duration - .035)) {
-        this.soundedSwing = s.seq
-        this.sound.swing(s.stage)
-      }
       const cameraFacing = i.yaw + Math.PI
       let turn = s.stage >= 0 ? 8 : TUNE.move.turn
       let moveX = dodging ? this.dodgeDirection.x : mx
@@ -1301,7 +1360,9 @@ export class Run {
         Math.max(0, s.move),
         (deltaAngle(this.lastFace, p.facing) / Math.max(0.002, actor)) * 0.08,
         p.land,
+        s.stage >= 0 ? s.actionId : undefined, s.seq,
       )
+      this.dispatchWeaponEvents(p.grounded)
       this.lastFace = p.facing
       const foot = this.hero.traveler?.footContacts[0]
       if (p.grounded && foot) {
@@ -1310,47 +1371,16 @@ export class Run {
         if (++this.stepCount % 3 === 0) this.sound.cloak()
       }
     }
-    const { base, prevBase, tip, prevTip } = this.hero
     if (this.map?.slash && s.active && !frozen && this.hero.exposed && this.mapCut !== s.seq) {
       this.mapCut = s.seq
       this.mapCutDirection.set(Math.sin(p.facing), 0, Math.cos(p.facing))
       this.map.slash({ origin: p.pos, forward: this.mapCutDirection })
     }
-    if (
-      !frozen &&
-      this.hero.exposed &&
-      s.stage >= 0 &&
-      s.phase >= s.spec.open &&
-      s.phase <= s.spec.close + 0.1
-    ) {
-      this.effects.bladeTrace(base, tip, prevTip, s.seq, s.move, followup || s.iai)
-    }
-    if (s.active && !frozen && this.hero.exposed) {
-      const sweep = this.heroSweep
-      for (const e of this.enemies) {
-        if (e.state === 'dead' || s.seen.has(e.id) || e.pos.distanceToSquared(p.pos) > 16) continue
-        const locked = followup && e === this.riposteTarget
-        if (locked && !this.clearPath(e)) continue
-        const physical = swordContact(
-          prevBase, prevTip, base, tip, e.pos, e.spec.r, e.spec.h, 0.09, contact,
-        )
-        if (!physical) {
-          if (!locked || s.phase < .43) continue
-          contact.copy(e.pos)
-          contact.y += clamp(base.y - e.pos.y, 0.2, e.spec.h - 0.16)
-          if (contact.distanceTo(base) > base.distanceTo(tip) + e.spec.r + 0.07) continue
-          // Give the locked strike the same reach as the weapon and target capsule.
-          aimRay.subVectors(base, contact).normalize()
-          contact.addScaledVector(aimRay, e.spec.r * 0.6)
-        }
-        let cut: ContactPlane | undefined
-        if (s.stage === 3) {
-          e.rig.root.position.copy(e.pos)
-          cut = findCut(e.rig.root, sweep, contact) ?? undefined
-        }
-        s.seen.add(e.id)
-        this.bladeHit(e, sweep, cut)
-      }
+    if (!frozen && this.hero.exposed && (s.active || s.trailActive)) {
+      const hand = s.spec.trailHand ?? 'main'
+      if (hand !== 'offhand') this.sampleWeaponSweep(this.heroSweep, s.seq * 2, followup)
+      if (hand !== 'main' && this.hero.offhandSweep)
+        this.sampleWeaponSweep(this.hero.offhandSweep, s.seq * 2 + 1, followup)
     }
     if (oldStage === 3 && s.stage !== oldStage)
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)

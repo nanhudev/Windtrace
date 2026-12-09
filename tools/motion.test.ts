@@ -1,3 +1,4 @@
+import { katanaSocketLayout, katanaSeat } from '../src/weapons/katana-layout'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildTraveler } from '../src/actors/traveler-procedural'
@@ -164,9 +165,9 @@ test('procedural traveler blade and collar clear the fitted bore along the full 
   const apothem = Math.cos(Math.PI / sides)
   assert.ok(!node('Weapon').getObjectByProperty('isMesh',true))
   assert.ok(!node('Sheath').getObjectByProperty('isMesh',true))
-  assert.deepEqual(node('BladeBase').position.toArray(), [0, 0, 0.16])
-  assert.deepEqual(tip, [0.064, 0, 1.7])
-  assert.deepEqual(node('Mouth').position.toArray(), [0, 0.104, 0])
+  assert.deepEqual(node('BladeBase').position.toArray(), [0, 0, .164])
+  assert.deepEqual(tip, [.048, 0, 1.10])
+  assert.deepEqual(node('Mouth').position.toArray(), [0, .078, 0])
   const steel = [
     ...partVertices(weapon.katana, 'ChippedSteel'),
     ...partVertices(weapon.katana, 'CollarAndPommel').filter(p => p.z > 0),
@@ -175,7 +176,7 @@ test('procedural traveler blade and collar clear the fitted bore along the full 
   let tightest = 0
   for (const v of steel) {
     for (let step = 0; step <= 120; step++) {
-      const y = 0.104 + 0.129 - v.z + ((tip[2] - 0.129 + 0.065) * step) / 120
+      const y = katanaSocketLayout.scabbardMouth[1] + katanaSeat - v.z + ((tip[2] - katanaSeat + 0.065) * step) / 120
       if (y > rings.at(-1)!.y + 1e-7) continue
       assert.ok(y > rings[0].y)
       const j = rings.findIndex(p => p.y + 1e-7 >= y)

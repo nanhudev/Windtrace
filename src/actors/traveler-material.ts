@@ -1,96 +1,137 @@
 import {
-  Color, DataTexture, DoubleSide, MeshPhysicalMaterial, NearestFilter, RGBAFormat, SRGBColorSpace,
+  Color, DataTexture, DoubleSide, MeshPhysicalMaterial, NearestFilter, LinearFilter, LinearMipmapLinearFilter, RGBAFormat, ShaderChunk,
+  SRGBColorSpace, Vector2,
 } from 'three'
+import { embroideryMap, fiberMaps, scharrNormals } from './traveler-weave'
 
-// Dyes are specified in sRGB and interpolated in linear light. Garment colors
-// live on the tailoring vertices, so a seam follows its panel through skinning.
 const dyes = {
-  outer:   [new Color(0x203239), new Color(0x37515a)],
-  lining:  [new Color(0x8b9a9b), new Color(0xc5cbc5)],
-  binding: [new Color(0x677774), new Color(0x99a39b)],
-  leather: [new Color(0x242a2c), new Color(0x414644)],
-  shadow:  [new Color(0x080f15), new Color(0x17242a)],
-  silk:    [new Color(0x632f36), new Color(0x8d4243)],
+  outer: [new Color(0x27393e), new Color(0x475b5d)],
+  mantle: [new Color(0xd8d7cd), new Color(0xf2f0e4)],
+  lining: [new Color(0x778784), new Color(0xa3aaa4)],
+  binding: [new Color(0x826835), new Color(0xb69d65)],
+  leather: [new Color(0x382a24), new Color(0x705443)],
+  trousers: [new Color(0x272c30), new Color(0x444d50)],
+  shadow: [new Color(0x070e12), new Color(0x141d20)],
+  silk: [new Color(0x7a2e35), new Color(0xbb4b49)],
 } as const
 
 export type MasterFinish = keyof typeof dyes
-
+export function finishValue(finish: MasterFinish) {
+  // Smooth masks for body materials: +1 worn hide, -1 face cavity, +2 neck linen.
+  return finish === 'leather' ? 1 : finish === 'shadow' ? -1 : finish === 'silk' ? 2 : 0
+}
 export function masterColors(finish: MasterFinish, shade = .5): [number, number, number] {
-  const [low, high] = dyes[finish]
-  const t = Math.max(0, Math.min(1, shade))
-  return [low.r + (high.r - low.r) * t, low.g + (high.g - low.g) * t, low.b + (high.b - low.b) * t]
+  const [low, high] = dyes[finish], t = Math.max(0, Math.min(1, shade))
+  return [low.r + (high.r-low.r)*t, low.g + (high.g-low.g)*t, low.b + (high.b-low.b)*t]
 }
-
 export function draperyColors(across: number, down: number, scarf: boolean) {
-  // A broad bias in the fabric's dye leaves all smaller folds to actual light.
-  const bias = .42 + .14 * across - .10 * down
-  return masterColors(scarf ? 'silk' : 'outer', bias)
+  return masterColors(scarf ? 'silk' : 'mantle', .53+.10*Math.cos(across*Math.PI)-.08*down)
 }
 
-export const travelerCloth = new MeshPhysicalMaterial({
-  name: 'Traveler tailored robe', vertexColors: true, roughness: .84,
-  sheen: .28, sheenColor: 0x9cafb1, sheenRoughness: .79, specularIntensity: .27,
-})
-
-// clothFinish varies continuously at the glove/cuff and boot/pant transitions.
-// Positive values polish the leather; negative values absorb light in the hood.
-function finishVarying(shader: Parameters<MeshPhysicalMaterial['onBeforeCompile']>[0], attribute: string) {
-  shader.vertexShader = `attribute float ${attribute};\nvarying float vClothFinish;\n` + shader.vertexShader
-  shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>',
-    `#include <color_vertex>\nvClothFinish = ${attribute};`)
-  shader.fragmentShader = 'varying float vClothFinish;\n' + shader.fragmentShader
+const wool = fiberMaps('wool'), linen = fiberMaps('linen'), leather = fiberMaps('leather')
+const embroidery = embroideryMap()
+const eyeState = { value: new Vector2(1, 0) }
+export function setTravelerEyes(openness: number, focus: number) {
+  eyeState.value.set(Math.min(1, Math.max(0, openness)), Math.min(1, Math.max(0, focus)))
 }
 
-travelerCloth.onBeforeCompile = shader => {
-  finishVarying(shader, 'clothFinish')
-  shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
-    #include <roughnessmap_fragment>
-    float leather = max(vClothFinish, 0.0);
-    float recess = max(-vClothFinish, 0.0);
-    roughnessFactor = mix(mix(roughnessFactor, .68, leather), .98, recess);`)
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
-    #include <lights_physical_fragment>
-    #ifdef USE_SHEEN
-      material.sheenColor *= (1.0 - leather * .93) * (1.0 - recess);
-    #endif
-    float reflectance = 1.0 - recess * .96;
-    material.specularColor *= reflectance;
-    material.specularColorBlended *= reflectance;
-    material.specularF90 *= reflectance;`)
+function garment(name: string, cape: boolean) {
+  const material = new MeshPhysicalMaterial({
+    name, vertexColors: true, normalMap: wool.normal, roughnessMap: wool.orm, aoMap: wool.orm,
+    roughness: 1, aoMapIntensity: .65, sheen: cape ? .34 : .28, sheenRoughness: .79,
+    sheenColor: 0xbbc5ba, specularIntensity: .28,
+    ...(cape ? { side: DoubleSide } : {}),
+  })
+  material.normalScale.setScalar(.38)
+  // vertex uv is the continuous, unwrapped field used to build Three's tangent frame.
+  // Artwork UVs stay in full-panel space while the weave repeats inside that space.
+  material.onBeforeCompile = shader => {
+    const attr = cape ? 'silk' : 'clothFinish'
+    shader.vertexShader = `attribute float ${attr}; varying float vFinish;\n` +
+      (cape ? '' : 'attribute vec3 faceCoord; varying vec3 vFaceCoord;\n') + shader.vertexShader
+    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>',
+      `#include <color_vertex>\nvFinish = ${attr};` + (cape ? '' : ' vFaceCoord = faceCoord;'))
+    shader.uniforms.linenNormal = { value: linen.normal }
+    shader.uniforms.linenOrm = { value: linen.orm }
+    if (cape) shader.uniforms.sewing = { value: embroidery }
+    else {
+      shader.uniforms.hideNormal = { value: leather.normal }
+      shader.uniforms.hideOrm = { value: leather.orm }
+      shader.uniforms.eyeState = eyeState
+    }
+    shader.fragmentShader = `varying float vFinish; uniform sampler2D linenNormal, linenOrm;\n` +
+      (cape ? 'uniform sampler2D sewing;\n' :
+        'uniform sampler2D hideNormal, hideOrm; varying vec3 vFaceCoord; uniform vec2 eyeState;\n') + shader.fragmentShader
+    // Colors stay legible at gameplay distance. All small changes in brightness
+    // come from the weave normal, its physical finish, and low-contrast occlusion.
+    const surface = cape ? `
+      float silk = clamp(vFinish, 0., 1.);
+      vec2 fiberUv = vRoughnessMapUv * mix(vec2(18., 12.6), vec2(1.65, 11.8), silk);
+      vec4 stitch = texture2D(sewing, vRoughnessMapUv);
+      float gilt = stitch.r * (1.-silk);
+      vec3 thread = mix(vec3(.145,.085,.032), vec3(.30,.21,.080), stitch.a);
+      diffuseColor.rgb *= gl_FrontFacing ? vec3(1.) : mix(vec3(.79,.83,.84),vec3(1.),silk);
+      diffuseColor.rgb = mix(diffuseColor.rgb, thread, gilt);
+      roughnessFactor = mix(fiberOrm.g, .47, gilt);
+    ` : `
+      float silk = smoothstep(1.25,1.85,vFinish);
+      float hide = smoothstep(.18,.83,vFinish)*(1.-silk);
+      float cavity = clamp(-vFinish,0.,1.);
+      vec2 fiberUv = vRoughnessMapUv * 3.25;
+      roughnessFactor = mix(fiberOrm.g,.98,cavity);
+    `
+    const pick = (base: string, other: string, tex: string) => {
+      const blended = `mix(texture2D(${base}, fiberUv),texture2D(${other}, fiberUv),silk)`
+      return cape ? blended : `mix(${blended},texture2D(${tex},fiberUv),hide)`
+    }
+    const orm = `vec4 fiberOrm = ${pick('roughnessMap','linenOrm','hideOrm')};\n`
+    shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+      'float roughnessFactor = roughness;\n' + surface.replace('roughnessFactor = ', orm + 'roughnessFactor = '))
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_maps>',
+      ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', pick('normalMap','linenNormal','hideNormal'))
+        .replace('mapN.xy *= normalScale;', `mapN.xy *= normalScale;\n` + (cape
+          ? `mapN.xy += (stitch.gb*2.-1.)*gilt*.76;`
+          : `mapN.xy *= 1.-cavity;`)))
+    shader.fragmentShader = shader.fragmentShader.replace('#include <aomap_fragment>',
+      ShaderChunk.aomap_fragment.replace('texture2D( aoMap, vAoMapUv ).r', 'fiberOrm.r'))
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+      #ifdef USE_SHEEN
+        material.sheenColor = mix(material.sheenColor, vec3(.23,.090,.068), silk);
+        material.sheenRoughness = mix(material.sheenRoughness, .56, silk);
+        ${cape ? '' : 'material.sheenColor *= (1.-hide*.91)*(1.-cavity);'}
+      #endif
+      ${cape ? 'material.specularColor = mix(material.specularColor,vec3(.32,.24,.13),gilt*.34);' : `
+        float reflectance = 1.-cavity*.96;
+        material.specularColor *= reflectance; material.specularColorBlended *= reflectance; material.specularF90 *= reflectance;`}
+    `)
+    // A faint cloth-only sky bounce is also present on maps with a darker hemi.
+    // The aperture stays light-absorbing; only its two inset irises emit light.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float skyFacing = clamp(.55+.45*transformNormalByInverseViewMatrix(normal,viewMatrix).y,0.,1.);
+      outgoingLight += diffuseColor.rgb * vec3(.020,.027,.035)*skyFacing ${cape ? '' : '*(1.-cavity)'};
+      #include <opaque_fragment>`)
+    if (!cape) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      vec2 eye = vec2(abs(vFaceCoord.x)-.041,vFaceCoord.y);
+      float openEye = eyeState.x;
+      float height = max(.00025,.0049*openEye);
+      vec2 almond = vec2(eye.x/.013, (eye.y-.12*eye.x)/height);
+      float d = length(vec2(almond.x, almond.y*(1.+.40*abs(almond.x))));
+      float aa = max(.035,.6*fwidth(d));
+      float iris = 1.-smoothstep(1.-aa,1.+aa,d);
+      float halo = exp(-1.8*d)*.16;
+      vec3 amber = mix(vec3(.62,.265,.065),vec3(1.13,.72,.27),exp(-1.4*dot(almond,almond)));
+      float visibility = smoothstep(.86,.99,vFaceCoord.z)*smoothstep(.04,.22,openEye);
+      totalEmissiveRadiance += visibility*(iris*amber+halo*vec3(1.,.39,.08))
+        *mix(vec3(1.),vec3(1.52,1.62,1.70),eyeState.y);`)
+  }
+  material.customProgramCacheKey = () => cape ? 'travel-fan-weave-1' : 'travel-robe-weave-1'
+  return material
 }
-
-// Both fabrics share a GPU draw. The reverse of the mantle reveals a cool stone
-// facing when the train turns. The ribbon stays oxblood on both sides.
-export const travelerCape = new MeshPhysicalMaterial({
-  name: 'Traveler mantle and ribbon', vertexColors: true, side: DoubleSide, roughness: .85,
-  sheen: .37, sheenColor: 0xa4b5b6, sheenRoughness: .79, specularIntensity: .29,
-})
+export const travelerCloth = garment('Traveler tailored robe', false)
+export const travelerCape = garment('Traveler mantle and ribbon', true)
 export const travelerScarf = travelerCape
-const reverseDye = new Color(0x859593)
-const silkLuster = new Color(0xb67c73).multiplyScalar(.52)
-travelerCape.onBeforeCompile = shader => {
-  finishVarying(shader, 'silk')
-  shader.uniforms.mantleReverse = { value: reverseDye }
-  shader.uniforms.silkLuster = { value: silkLuster }
-  shader.fragmentShader = 'uniform vec3 mantleReverse; uniform vec3 silkLuster;\n' + shader.fragmentShader
-  shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `
-    #include <color_fragment>
-    float silk = vClothFinish;
-    float reverse = gl_FrontFacing ? 0.0 : 1.0 - silk;
-    diffuseColor.rgb = mix(diffuseColor.rgb, mantleReverse, reverse);`)
-  shader.fragmentShader = shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
-    #include <roughnessmap_fragment>
-    roughnessFactor = mix(roughnessFactor, .54, silk);`)
-  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
-    #include <lights_physical_fragment>
-    #ifdef USE_SHEEN
-      material.sheenColor = mix(material.sheenColor, silkLuster, silk);
-      material.sheenRoughness = mix(material.sheenRoughness, .50, silk);
-    #endif`)
-}
-
-// The sword, grip and lacquered sheath have their own modeled profiles. Each
-// finish only needs one albedo and one roughness/metalness swatch in the batch.
+// Nearest-filtered swatches preserve the metal/dielectric split even at a one-pixel silhouette.
+// The separate pore atlas supplies the local variation in lacquer, wrap and aged fittings.
 const finishes = {
   iron: [0x434449, .43, .88],
   bronze: [0x827059, .35, .89],
@@ -103,6 +144,37 @@ const names = Object.keys(finishes) as TravelerFinish[]
 
 export function tailorUV(name: TravelerFinish, u: number, v: number) {
   return [(names.indexOf(name) + .25 + .5 * u) / names.length, v] as const
+}
+
+function fittingPores() {
+  const tile = 64, width = tile * names.length
+  const normals = new Uint8Array(width * tile * 4), orm = new Uint8Array(normals.length)
+  for (const [i,name] of names.entries()) {
+    const surface = new Float32Array(tile * tile)
+    for (let y=0;y<tile;y++) for (let x=0;x<tile;x++) {
+      const u=x/tile, v=y/tile, tau = Math.PI*2
+      let relief: number
+      switch (name) {
+        case 'braid': relief = .52+.26*Math.cos(tau*(6*u+5*v))+.16*Math.cos(tau*(6*u-5*v)); break
+        case 'lacquer': relief = .58+.09*Math.sin(tau*(11*u+v)+.46*Math.sin(tau*v))+.05*Math.sin(tau*(3*u+2*v)); break
+        case 'lining': relief = .59+.12*Math.cos(tau*(5*u+2*v)); break
+        default: relief = .61+.19*Math.sin(tau*(13*u+v))+.09*Math.cos(tau*(u+7*v)); break
+      }
+      surface[y*tile+x] = relief
+      const k = ((y*width)+i*tile+x)*4
+      orm[k]=Math.round(255*(.89+.11*relief)); orm[k+1]=Math.round(255*relief)
+      orm[k+2]=0; orm[k+3]=255
+    }
+    const detail=scharrNormals(surface,tile,tile,.94)
+    for(let y=0;y<tile;y++) normals.set(detail.subarray(y*tile*4,(y+1)*tile*4),(y*width+i*tile)*4)
+  }
+  function map(data: Uint8Array) {
+    const texture=new DataTexture(data,width,tile,RGBAFormat)
+    texture.minFilter=LinearMipmapLinearFilter; texture.magFilter=LinearFilter
+    texture.generateMipmaps=true; texture.needsUpdate=true
+    return texture
+  }
+  return { normal:map(normals), orm:map(orm) }
 }
 
 let weaponSurface: MeshPhysicalMaterial | undefined
@@ -120,11 +192,16 @@ export function travelerSurface() {
     tex.needsUpdate = true
     return tex
   }
-  const map = swatches(colors), orm = swatches(surface)
+  const map = swatches(colors), orm = swatches(surface), pores=fittingPores()
   map.colorSpace = SRGBColorSpace
   weaponSurface = new MeshPhysicalMaterial({
     name: 'Traveler sword fittings', map, roughnessMap: orm, metalnessMap: orm,
+    normalMap: pores.normal, aoMap: pores.orm, normalScale: new Vector2(.51,.51),
     roughness: 1, metalness: 1, side: DoubleSide,
   })
+  weaponSurface.onBeforeCompile = shader => {
+    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      roughnessFactor += (texture2D(aoMap,vAoMapUv).g-.54)*.095;`)
+  }
   return weaponSurface
 }

@@ -1,10 +1,12 @@
 import * as T from 'three'
 import { Carry } from './carry'
 import { Scabbard } from './scabbard'
-import { buildTravelerWeapon } from './weapon-model'
+import { getWeaponModule } from '../weapons/registry'
+import type { CombatActionId, WeaponModuleSpec } from '../weapons/module'
+import type { Sweep } from '../game/cut-geometry'
 import { ActorBatch } from '../render/actor-batch'
 import { TravelerBatch } from './traveler-batch'
-import { buildTraveler, travelerBladeTip } from './traveler-procedural' 
+import { buildTraveler } from './traveler-procedural'
 import { daylight } from '../render/daylight'
 import { clamp } from '../core/config'
 import { Spring, SwordMotion, strikePose, strikeTravel } from './sword-motion'
@@ -25,12 +27,19 @@ export type Pose =
   | 'stagger'
   | 'broken'
   | 'dead'
-let katana: T.Object3D
-let saya: T.Object3D
+type WeaponVisuals = ReturnType<WeaponModuleSpec['buildVisuals']>
+const visuals = new WeakMap<WeaponModuleSpec, WeaponVisuals>()
+function template(module: WeaponModuleSpec) {
+  let result = visuals.get(module)
+  if (!result) {
+    result = module.buildVisuals()
+    visuals.set(module, result)
+  }
+  return result
+}
+
 export async function loadActors() {
-  const weapon=buildTravelerWeapon(travelerBladeTip[2])
-  katana=weapon.katana
-  saya=weapon.saya
+  template(getWeaponModule('katana'))
 }
 const V = () => new T.Vector3()
 const still = V()
@@ -40,11 +49,13 @@ export function bladePose(stage: number, phase: number) {
 }
 export class Rig {
   root = new T.Group()
-  carry = new Carry()
+  carry: Carry
   scabbard?: Scabbard
   private ownedMaterials = new Set<T.Material>()
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
   get exposed() {
+    if (this.kind === 'traveler' && !this.scabbard)
+      return this.nodes.Weapon.parent === this.nodes.RightHandSocket
     return (
       !this.scabbard ||
       this.carry.state === 'drawn' ||
@@ -101,15 +112,40 @@ export class Rig {
   }
   private initialized = false
   lastPose: Pose = 'idle'
-  constructor(public kind: Kind) {
+  readonly offhandSweep?: Sweep
+  private updateEyes?: (clock: number, focus: number, parry: number) => void
+  constructor(public kind: Kind, readonly weaponModule = getWeaponModule('katana')) {
+    this.carry=new Carry(kind==='traveler' ? weaponModule : undefined)
     const avatar=kind==='traveler'?buildTraveler():undefined
     const clips=avatar?.animations ?? [new T.AnimationClip('Idle', 1, []), new T.AnimationClip('Run', 1, [])]
     const materials = new Map<T.Material, T.Material>()
     this.model=avatar?avatar.scene:buildEnemy(kind as Exclude<Kind,'traveler'>)
     this.root.add(this.model)
-    if (kind === 'traveler') {
-      this.model.getObjectByName('Weapon')!.add(katana.clone(true))
-      this.model.getObjectByName('Sheath')!.add(saya.clone(true))
+    const kit = avatar ? template(weaponModule) : undefined
+    if (avatar && kit) {
+      const node = (name: string) => this.model.getObjectByName(name)!
+      node('Weapon').add(kit.weaponMesh.clone(true))
+      node('BladeBase').position.copy(kit.sockets.bladeBase)
+      node('BladeTip').position.copy(kit.sockets.bladeTip)
+      node('TsukaRear').position.copy(kit.sockets.offhandGripAnchor)
+      if (kit.scabbardMesh) node('Sheath').add(kit.scabbardMesh.clone(true))
+      if (kit.sockets.scabbardMouth) node('Mouth').position.copy(kit.sockets.scabbardMouth)
+      if (kit.offhandMesh) {
+        const offhand = new T.Group()
+        offhand.name = 'OffhandWeapon'
+        offhand.add(kit.offhandMesh.clone(true))
+        if (kit.sockets.offhandBlade) {
+          const base = new T.Object3D(), tip = new T.Object3D()
+          base.name = 'OffhandBladeBase'
+          tip.name = 'OffhandBladeTip'
+          base.position.copy(kit.sockets.offhandBlade.base)
+          tip.position.copy(kit.sockets.offhandBlade.tip)
+          offhand.add(base, tip)
+          this.offhandSweep = { a0: V(), a1: V(), b0: V(), b1: V() }
+        }
+        node('LeftHandSocket').add(offhand)
+      }
+      this.updateEyes = avatar.updateEyes
     }
     this.model.traverse((o) => {
       this.nodes[o.name] = o
@@ -137,11 +173,12 @@ export class Rig {
         o.receiveShadow = true
       }
     })
-    if (this.nodes.Sheath && this.nodes.Weapon)
+    if (this.nodes.Sheath && this.nodes.Weapon && (!avatar || kit?.scabbardMesh))
       this.scabbard = new Scabbard(
         this.root,
         this.nodes,
         this.nodes.BladeTip.position.z,
+        avatar ? { draw: weaponModule.combatActions.draw.events, sheath: weaponModule.combatActions.sheath.events } : undefined,
       )
     for (const name of [
       'ArmR',
@@ -182,10 +219,10 @@ export class Rig {
               : 1.04,
     )
     if (kind === 'traveler') {
-      this.traveler = new TravelerPose(this.root, this.nodes, this.mixer, this.idle, this.run, clips, this.carry, this.scabbard!, this.motion)
+      this.traveler = new TravelerPose(this.root, this.nodes, this.mixer, this.idle, this.run, clips, this.carry, this.scabbard, this.motion, weaponModule)
       this.poseHistory = new PoseHistory([
         ...this.neutralArms.map(joint => joint.bone),
-        ...['Spine', 'ClavR', 'ClavL', 'FootR', 'FootL', 'Weapon', 'Sheath'].map(name => this.nodes[name]),
+        ...['Spine', 'Neck', 'ClavR', 'ClavL', 'FootR', 'FootL', 'Weapon', 'Sheath'].map(name => this.nodes[name]),
       ])
     } else {
       this.enemyMotion = new EnemyMotion(kind, this.root, this.model, this.nodes)
@@ -207,6 +244,7 @@ export class Rig {
     stage = 0,
     turn = 0,
     land = 0,
+    action?: CombatActionId, sequence = 0,
   ) {
     this.clock += dt
     this.lastPose = pose
@@ -224,8 +262,9 @@ export class Rig {
     this.carry.advance(dt)
     this.traveler!.update(
       dt, speed, grounded, vertical, pose, phase, stage, turn, land,
-      this.impactPitch.step(0, dt), this.impactRoll.step(0, dt),
+      this.impactPitch.step(0, dt), this.impactRoll.step(0, dt), action, sequence,
     )
+    this.updateEyes?.(this.clock, pose === 'guard' || pose === 'cut' ? 1 : 0, clamp(this.motion.parryLift.value, 0, 1))
     this.sampleBlade()
   }
   trackGuard(base?: T.Vector3, tip?: T.Vector3) {
@@ -263,6 +302,13 @@ export class Rig {
     if (advance) {
       this.prevBase.copy(this.base)
       this.prevTip.copy(this.tip)
+    }
+    const secondary = this.offhandSweep
+    if (secondary) {
+      if (advance) { secondary.a0.copy(secondary.a1); secondary.b0.copy(secondary.b1) }
+      this.nodes.OffhandBladeBase.getWorldPosition(secondary.a1)
+      this.nodes.OffhandBladeTip.getWorldPosition(secondary.b1)
+      if (!this.initialized) { secondary.a0.copy(secondary.a1); secondary.b0.copy(secondary.b1) }
     }
     this.nodes[base].getWorldPosition(this.base)
     this.nodes[tip].getWorldPosition(this.tip)

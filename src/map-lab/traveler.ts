@@ -1,147 +1,59 @@
-import * as T from 'three'
-import { TravelerBatch } from '../actors/traveler-batch'
-import { travelerCloth, travelerCape, travelerScarf, travelerSurface } from '../actors/traveler-material'
-import { TravelerFabric } from '../actors/fabric'
-import { buildTraveler, travelerBladeTip } from '../actors/traveler-procedural'
-import { buildTravelerWeapon } from '../actors/weapon-model'
-import { clamp } from '../maps/shared/terrain'
+import { Group, Vector3, type Scene } from 'three'
+import { Rig } from '../actors/rig'
+import { withinWindow } from '../weapons/module'
+import { BladeTrails } from '../render/blade-trails'
+import { deltaAngle } from '../core/config'
 import type { Explorer } from './motion'
 
+// The map viewer supplies its own traversal and contact height, then poses the same
+// avatar, sockets and blade trail as a combat encounter.
 export class Traveler {
-  readonly root = new T.Group()
-  private readonly body = buildTraveler().scene
-  private readonly hips = ['ThighR','ThighL'].map(name=>this.bone(name))
-  private readonly knees = ['ShinR','ShinL'].map(name=>this.bone(name))
-  private readonly shoulders = ['ArmR','ArmL'].map(name=>this.bone(name))
-  private readonly forearms = ['ForeR','ForeL'].map(name=>this.bone(name))
-  private readonly hand = this.bone('HandR')
-  private readonly back = new T.Group()
-  private readonly fabric: TravelerFabric
-  private readonly packet:TravelerBatch
-  private readonly katana:T.Group
-  private readonly blade:T.Object3D
-  private readonly arc:T.Mesh<T.BufferGeometry,T.ShaderMaterial>
-  private phase=0
+  readonly root = new Group()
+  private readonly actor = new Rig('traveler')
+  private readonly trails = new BladeTrails()
+  private readonly position = new Vector3()
+  private previousAttack = 1
+  private sequence = 0
+  private heading = 0
+  footstep = false
 
-  constructor(scene:T.Scene) {
-    const {katana,saya}=buildTravelerWeapon(travelerBladeTip[2])
-    this.katana=katana
-    this.blade=katana.getObjectByName('ChippedSteel')!
-    this.back.position.set(-.21,1.23,-.32)
-    this.back.rotation.set(.04,.07,-.69)
-    this.back.add(saya)
-    this.body.add(this.back)
-    this.root.add(this.body)
+  constructor(scene: Scene) {
+    this.root.add(this.actor.root, this.trails.mesh)
     scene.add(this.root)
-    this.sword(false)
-    const nodes: Record<string,T.Object3D> = {}
-    this.body.traverse(node => { nodes[node.name] = node })
-    this.fabric = new TravelerFabric(nodes, this.back)
-    this.fabric.present()
-    this.packet=new TravelerBatch(this.root,this.body)
-    this.packet.sync()
-    const line = new T.RingGeometry(1.28, 3.56, 35, 2, .18, Math.PI * 1.15)
-    line.rotateX(-Math.PI / 2)
-    this.arc = new T.Mesh(line, new T.ShaderMaterial({
-      uniforms: { uProgress: { value: 0 } }, transparent: true, depthWrite: false, side: T.DoubleSide,
-      blending: T.AdditiveBlending,
-      vertexShader: `
-        varying vec3 pl;
-        void main() { pl = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }
-      `,
-      fragmentShader: `
-        uniform float uProgress;
-        varying vec3 pl;
-        void main() {
-          float r = length(pl.xz);
-          float a = atan(-pl.z, pl.x);
-          if (a < 0.) a += 6.28318;
-          float ripple = sin(a * 2.3 + r * 4.4) * .10;
-          float head = .23 + uProgress * 5.4;
-          float span = smoothstep(head - 2.9, head - .95, a) * (1. - smoothstep(head - .31, head, a));
-          float edge = exp(-abs(r - (3.25 + ripple)) * 19.);
-          float ribbon = exp(-abs(r - (3.11 + ripple)) * 4.3) * .48;
-          gl_FragColor = vec4(.47 + edge * .51, .89 + edge * .11, .88, span * (edge + ribbon) * (1. - uProgress) * .64);
-        }
-      `,
-    }))
-    this.arc.visible = false
-    this.arc.position.set(0, .93, .43)
-    this.arc.rotation.z = -.23
-    this.root.add(this.arc)
+    this.trails.setWeaponStyle(this.actor.weaponModule.ribbonStyle)
+    this.actor.scabbard?.setGround(() => this.position.y)
   }
 
-  private bone(name:string){return this.body.getObjectByName(name)!}
-
-  private sword(drawn:boolean){
-    const parent=drawn?this.hand:this.back
-    if(this.katana.parent!==parent)parent.add(this.katana)
-    if(drawn){
-      this.katana.position.set(.03,-.022,.014)
-      this.katana.rotation.set(-.64,.29,-.21)
-    }else{
-      this.katana.position.set(0,.233,0)
-      this.katana.rotation.set(Math.PI/2,0,0)
-    }
-    this.blade.visible=drawn
+  update(dt: number, _time: number, player: Explorer, renderAt: Vector3, attack: number) {
+    const rig = this.actor, moving = player.traversal
+    const striking = attack < 1
+    if (attack < this.previousAttack) {
+      this.sequence++
+      rig.carry.draw('attack')
+    } else if (!striking && this.previousAttack < 1) rig.carry.sheath(true)
+    this.previousAttack = attack
+    const pace = Math.hypot(player.velocity.x, player.velocity.z)
+    const facing = Math.atan2(player.orientation.x, player.orientation.z)
+    const turn = dt > 0 ? deltaAngle(this.heading, facing) * .08 / dt : 0
+    this.heading = facing
+    this.position.copy(renderAt)
+    this.position.y -= moving.sink * .49
+    rig.traveler!.fieldWind = moving.wind * (moving.sheltered ? .26 : 1)
+    rig.update(dt, this.position, facing, pace, player.grounded, player.velocity.y,
+      striking ? 'cut' : moving.sliding ? 'dodge' : pace > .3 ? 'walk' : 'idle',
+      striking ? attack : moving.sliding ? .5 : 0, 0, turn, player.landing * .16, undefined, this.sequence)
+    rig.traveler!.fabric.present()
+    rig.batch.sync()
+    this.footstep = player.grounded && rig.traveler!.footContacts.length > 0
+    const clip = rig.weaponModule.combatActions[rig.weaponModule.stageActions[0]]
+    if (striking && rig.exposed && withinWindow(clip.windows.trailActive, attack))
+      this.trails.add(rig.base, rig.tip, this.sequence, 0)
+    this.trails.update(dt)
   }
-  update(dt:number,_time:number,player:Explorer,renderAt:T.Vector3,attack:number) {
-    const motion=player.traversal,v=player.velocity
-    const pace=Math.hypot(v.x,v.z), running=clamp(pace/6.4),slide=motion.sliding
-    const stance=player.grounded ? 1 : 0
-    const swing=attack<1?Math.sin(clamp(attack*1.19)*Math.PI):0
-    this.phase+=dt*(pace*1.82+.16)
-    this.root.position.copy(renderAt)
-    this.root.rotation.y=Math.atan2(player.orientation.x,player.orientation.z)
-    this.body.position.y=(Math.cos(this.phase*2)*.026-.012)*running-.49*motion.sink-player.landing*.042-(slide?.087:0)
-    this.body.rotation.x=(slide ? -.14 : .115*running)-.12*(1-stance)
-    this.body.rotation.z=slide ? .24 : Math.sin(this.phase)*running*.032+motion.wind*.054
-    this.body.rotation.y=-.47*swing
-    for(let i=0;i<2;i++){
-      const stride=Math.sin(this.phase+i*Math.PI)
-      this.hips[i].rotation.x=slide? -.40+i*.26 : stance?stride*.68*running:-.48+i*.35
-      this.knees[i].rotation.x=slide?.43:stance?Math.max(0,-stride)*.88*running:.63
-      this.shoulders[i].rotation.x=-stride*.47*running-swing*(i===0?1.82:.49)
-      this.shoulders[i].rotation.z=(i? .09:-.09)+swing*(i?-.32:-1.03)+(slide?(i?.50:-.47):0)
-      this.forearms[i].rotation.x=-.19-.33*running-swing*(i===0?.37:.13)
-    }
-    this.sword(attack<.82)
-    this.arc.visible=attack>.085 && attack<.80
-    this.arc.material.uniforms.uProgress.value=(attack-.085)/.72
-    this.arc.rotation.y=-.83+attack*1.42
-    const gust = motion.wind * (motion.sheltered ? .26 : 1)
-    this.fabric.update(dt, pace, slide ? .5 : 0, v.y, player.landing, swing,
-      this.root.rotation.y, renderAt.x, renderAt.z, 0, 0, gust)
-    this.fabric.present()
-    this.packet.sync()
-    // Match the footsteps to the surface response, including dust from wet stone joints.
-    this.footstep=pendingFootstep(this.phase,dt,pace,stance)
-  }
-  footstep=false
 
-  dispose(){
-    const body = this.body.getObjectByName('TravelerBody') ?? this.packet.display.getObjectByName('TravelerBody')
-    if (body instanceof T.SkinnedMesh) body.skeleton.dispose()
-    this.fabric.dispose()
-    this.packet.dispose()
+  dispose() {
+    this.actor.dispose()
+    this.trails.dispose()
     this.root.removeFromParent()
-    const material=new Set<T.Material>(), textures=new Set<T.Texture>(), geometries=new Set<T.BufferGeometry>()
-    const fabric=travelerSurface()
-    const shared=new Set(Object.values(fabric).filter(x=>x instanceof T.Texture))
-    this.root.traverse(node=>{
-      if(!(node instanceof T.Mesh))return
-      geometries.add(node.geometry)
-      for(const m of ([] as T.Material[]).concat(node.material)) if(![fabric,travelerCloth,travelerCape,travelerScarf].includes(m as T.MeshPhysicalMaterial))material.add(m)
-    })
-    for(const m of material){
-      for(const value of Object.values(m)) if(value instanceof T.Texture && !shared.has(value))textures.add(value)
-      m.dispose()
-    }
-    for(const g of geometries)g.dispose()
-    for(const t of textures)t.dispose()
   }
-}
-
-function pendingFootstep(phase:number,dt:number,speed:number,grounded:number) {
-  return !!grounded && speed>1.1 && Math.floor(phase/Math.PI)!==Math.floor((phase-dt*(speed*1.82+.16))/Math.PI)
 }

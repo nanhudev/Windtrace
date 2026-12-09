@@ -2,15 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Bone, SkinnedMesh, Vector3 } from 'three'
 import { Rig, loadActors } from '../src/actors/rig'
-import { masterColors } from '../src/actors/traveler-material'
+import { finishValue, masterColors } from '../src/actors/traveler-material'
 import { buildTraveler, travelerBladeTip, travelerPanels } from '../src/actors/traveler-procedural'
 
 test('Traveler sockets keep their animation, portrait and weapon contracts', () => {
-  const { scene, animations, eyes, eyeGlow } = buildTraveler()
+  const { scene, animations, eyes, eyeGlow, updateEyes } = buildTraveler()
   const parents: Record<string, string> = {
-    Root: 'Scene', Pelvis: 'Root', Spine: 'Pelvis', Chest: 'Spine', Head: 'Chest',
-    Weapon: 'HandR', Sheath: 'Pelvis', Mouth: 'Sheath', BladeBase: 'Weapon',
-    BladeTip: 'Weapon', TsukaRear: 'Weapon', Cape: 'Chest', Scarf: 'MantleRib0',
+    Root: 'Scene', Pelvis: 'Root', Spine: 'Pelvis', Chest: 'Spine', Neck:'Chest', Head:'Neck',
+    Weapon:'RightHandSocket', Sheath:'LeftHipScabbardSocket', Mouth:'Sheath', BladeBase:'Weapon',
+    RightHandSocket:'HandR', LeftHandSocket:'HandL', LeftHipScabbardSocket:'Pelvis', BackWeaponSocket:'Chest',
+    BladeTip: 'Weapon', TsukaRear: 'Weapon', Cape: 'Chest', Scarf:'Cape',
   }
   for (const side of ['L','R']) {
     for (const [child,parent] of [
@@ -27,6 +28,10 @@ test('Traveler sockets keep their animation, portrait and weapon contracts', () 
   assert.deepEqual(animations.map(clip => clip.name), ['Idle', 'Run', 'BattleStep'])
   assert.equal(eyes.parent, scene.getObjectByName('Head'))
   assert.equal(eyes.getObjectByProperty('isMesh', true), undefined)
+  updateEyes(3.327,0,0)
+  assert.ok(eyes.scale.y < .005)
+  updateEyes(3.6,.5,.72)
+  assert.ok(eyes.scale.y === 1 && eyeGlow.value > .95)
   eyeGlow.value = .8
   assert.equal(buildTraveler().eyeGlow.value, 0)
   for (const [name, dimensions] of [['CapeOuter', travelerPanels.cape], ['ScarfSilk', travelerPanels.scarf]] as const) {
@@ -37,24 +42,45 @@ test('Traveler sockets keep their animation, portrait and weapon contracts', () 
   }
 })
 
-test('the deep hood keeps the traveler close to eight heads tall in a neutral stance', () => {
+test('the fuller hood frames an accessible traveler silhouette and leaves the crossed collar outside the opening', () => {
   const { scene } = buildTraveler()
   const body = scene.getObjectByName('TravelerBody') as SkinnedMesh
   scene.updateMatrixWorld(true)
-  const { position, color } = body.geometry.attributes
+  const { position, color, faceCoord, clothFinish } = body.geometry.attributes
   const rim = masterColors('binding', .16)
   const vertex = new Vector3()
-  let sole = Infinity, crown = -Infinity, chin = Infinity
+  let sole = Infinity, crown = -Infinity, chin = Infinity, collarTop = -Infinity
+  const wrap: number[] = [], opening: number[] = []
   for (let i = 0; i < position.count; i++) {
     body.getVertexPosition(i,vertex)
     sole = Math.min(sole,vertex.y)
     crown = Math.max(crown,vertex.y)
+    if (faceCoord.getZ(i) > .95) assert.ok(vertex.z < .147, 'recessed face surface')
+    if (clothFinish.getX(i) === finishValue('silk')) {
+      collarTop = Math.max(collarTop,vertex.y)
+      wrap.push(i)
+    }
     // The first folded edge inside the hood is the visible jawline.
-    if (rim.every((channel,j) => Math.abs(color.getComponent(i,j)-channel) < 1e-6))
+    if (rim.every((channel,j) => Math.abs(color.getComponent(i,j)-channel) < 1e-6)) {
       chin = Math.min(chin,vertex.y)
+      opening.push(i)
+    }
   }
   const units = (crown-sole)/(crown-chin)
-  assert.ok(units >= 7.7 && units <= 8.3, 'neutral height in hood units: '+units)
+  assert.ok(units >= 6.2 && units <= 7.2, 'neutral height in hood units: '+units)
+  assert.ok(Number.isFinite(collarTop) && chin-collarTop > .018,'hood-to-collar separation '+(chin-collarTop))
+  const head = scene.getObjectByName('Head')!
+  for (const pitch of [-.25,0,.28]) for (const yaw of [-.6,0,.6]) for (const roll of [-.18,0,.18]) {
+    head.rotation.set(pitch,yaw,roll)
+    scene.updateMatrixWorld(true)
+    const toHead = head.matrixWorld.clone().invert()
+    const floor = Math.min(...opening.map(i=>body.getVertexPosition(i,vertex).applyMatrix4(toHead).y))
+    for (const i of wrap) {
+      body.getVertexPosition(i,vertex).applyMatrix4(toHead)
+      if (vertex.z > .029 && Math.abs(vertex.x) < .094)
+        assert.ok(vertex.y < floor-.008, 'red collar entered the hood opening')
+    }
+  }
 })
 
 test('the sewn armholes and fork distribute stretch during the three cut silhouettes', async () => {

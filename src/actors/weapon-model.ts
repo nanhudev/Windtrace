@@ -8,6 +8,8 @@ import {
 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { steelMaps } from './weapon-textures'
+import { katanaSectionScale as metric, katanaGripLead, katanaSeat } from '../weapons/katana-layout'
+export { katanaSocketLayout } from '../weapons/katana-layout'
 import { tailorUV, travelerSurface, type TravelerFinish } from './traveler-material'
 
 type Position = [number, number, number]
@@ -22,8 +24,8 @@ const wallX = .0042, wallZ = .004, rimBead = .0009
 const mouthSection: Section = [0, .056, .0187, .019]
 // Outer koiguchi ellipse in Mouth socket space. The latch glint follows this same rim.
 export const sayaMouthRim = {
-  x: mouthSection[3]!, y: 0,
-  rx: mouthSection[1] + wallX + rimBead, rz: mouthSection[2] + wallZ + rimBead,
+  x: mouthSection[3]! * metric, y: 0,
+  rx: (mouthSection[1] + wallX + rimBead) * metric, rz: (mouthSection[2] + wallZ + rimBead) * metric,
 } as const
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
@@ -138,23 +140,76 @@ function katanaBlade(tip: number) {
   return mergeGeometries(facets)
 }
 
-export function buildTravelerWeapon(tip: number) {
+// Three curved webs leave open sky between a dished rim and the habaki plate.
+function openTsuba() {
+  const loop = (z: number, r: number) => roundRow([z, .073*r, .059*r], r)
+  const rim = grid([
+    loop(.115, .84), loop(.113, .94), loop(.116, 1),
+    loop(.125, 1), loop(.128, .94), loop(.125, .84), loop(.115, .84),
+  ], false, true)
+  const webs = [rim, fitting([[.114,.043,.022],[.116,.045,.024],[.125,.045,.024],[.128,.043,.022]])]
+  for (let spoke = 0; spoke < 3; spoke++) {
+    const rows = Array.from({length: 6}, (_, i) => {
+      const t = i / 5, r = .30 + .58*t
+      const a = spoke * tau/3 + .34 + .51*Math.sin(Math.PI*t)
+      const width = .10 + .10*(1-t)**2 + .05*t*t
+      return [[-1,.115],[1,.115],[1,.126],[-1,.126],[-1,.115]].map(([side,z],j) =>
+        [.073*r*Math.cos(a+side*width), .059*r*Math.sin(a+side*width), z, t, j/4] as Point)
+    })
+    webs.push(grid(rows))
+  }
+  return mergeGeometries(webs)
+}
+
+function crossedWrap() {
+  const strips: BufferGeometry[] = []
+  for (const direction of [-1,1]) {
+    const rows = Array.from({length: 49}, (_, i) => {
+      const t = i / 48, a = direction*t*tau*4 + .63
+      // Low centre ridge catches a thin highlight. Opposite pitches leave the core
+      // visible through a continuous row of lozenges on either face of the hilt.
+      return [-1,0,1].map((edge,j) => {
+        const bulge = (1-Math.abs(edge))*.0018 + .0008
+        const rx = .031 + .0015*t
+        return [(rx+bulge)*Math.cos(a), (.0197+bulge)*Math.sin(a),
+          -.206 + .298*t + edge*.0054, j*.5,t] as Point
+      })
+    })
+    strips.push(grid(rows))
+  }
+  return mergeGeometries(strips)
+}
+
+function menuki() {
+  const sides = [-1,1].map(side => {
+    const rows: Point[][] = []
+    for (let i = 0; i <= 6; i++) {
+      const t = i/6, width = .0037*Math.sin(Math.PI*t) + .00025
+      rows.push([-1,0,1].map((k,j) => [k*width + .002*Math.sin(t*tau),
+        side*(.0202+.0008*(1-Math.abs(k))), -.092+.050*t, j/2,t] as Point))
+    }
+    return grid(rows)
+  })
+  return mergeGeometries(sides)
+}
+
+export function buildTravelerWeapon(tipDistance: number) {
+  const tip = (tipDistance - katanaGripLead) / metric
   const sword = new Group()
   sword.name = 'TravelerKatana'
   const maps = steelMaps()
   const steel = new MeshPhysicalMaterial({
     name: 'Longitudinally polished steel',
-    map: maps.base, normalMap: maps.normal, roughnessMap: maps.orm, metalnessMap: maps.orm,
+    map: maps.base, normalMap: maps.normal, roughnessMap: maps.orm, metalnessMap: maps.orm, aoMap: maps.orm, aoMapIntensity: .32,
     roughness: 1, metalness: 1, anisotropy: .31, anisotropyRotation: Math.PI / 2,
   })
   steel.normalScale.setScalar(.28)
   const fittings=travelerSurface()
 
   addPart(sword, 'ChippedSteel', katanaBlade(tip), steel)
-  addPart(sword, 'Guard', fitting([
-    [0.113, 0.065, 0.037], [0.116, 0.073, 0.042],
-    [0.125, 0.073, 0.042], [seat, 0.065, 0.037],
-  ]), fittings, 'iron')
+  addPart(sword, 'Guard', openTsuba(), fittings, 'iron')
+  addPart(sword, 'TsukaIto', crossedWrap(), fittings, 'braid')
+  addPart(sword, 'Menuki', menuki(), fittings, 'bronze')
   addPart(sword, 'CollarAndPommel', mergeGeometries([
     fitting([[seat, 0.035, 0.013], [0.134, 0.037, 0.014], [0.173, 0.035, 0.012],
       [0.193, 0.033, 0.010], [0.197, 0.032, 0.009]]),
@@ -164,7 +219,7 @@ export function buildTravelerWeapon(tip: number) {
   addPart(sword, 'Grip', fitting([
     [-0.216, 0.029, 0.0185], [-0.204, 0.030, 0.019], [-0.095, 0.029, 0.0185],
     [0.043, 0.030, 0.019], [0.095, 0.032, 0.020], [0.109, 0.029, 0.0185],
-  ]), fittings, 'braid')
+  ]), fittings, 'lining')
   addPart(sword, 'Fuchi', fitting([[.094, .032, .020], [.097, .034, .021],
     [.111, .034, .021], [.114, .032, .020]]), fittings, 'iron')
   const saya = new Group()
@@ -178,7 +233,7 @@ export function buildTravelerWeapon(tip: number) {
     [1.429, 0.027, 0.0122, 0.049], [1.467, 0.021, 0.0112, 0.054],
     [1.483, 0.017, 0.0095, 0.056], [1.511, 0.0085, 0.0067, 0.064],
   ]
-  const depthScale = (tip - seat + 0.026) / 1.52
+  const depthScale = (tip - seat + 0.034) / 1.52
   const toSaya = ([x, y, z]: Position): Position => [x, mouth - z * depthScale, y]
   const bore = stations.map(([z, rx, ry, x]) =>
     roundRow([z, rx + 0.0017, ry + 0.0014, x], z / 1.52, toSaya))
@@ -194,5 +249,53 @@ export function buildTravelerWeapon(tip: number) {
     grid([...shell.slice(-3), heel], false, true),
     cap(heel),
   ]), fittings, 'bronze')
+  const koiguchiBands = [.188, 1.27].map((depth, n) => {
+    const section = n === 0 ? [.054, .018, .019] : [.036, .0145, .036]
+    const rows = [-.005,-.003,.003,.005].map((dz,i) => {
+      const bead = i === 1 || i === 2 ? .0015 : .0005
+      return roundRow([depth+dz,section[0]+wallX+bead,section[1]+wallZ+bead,section[2]], i/3, toSaya)
+    })
+    return grid(rows,false,true)
+  })
+  addPart(saya, 'SayaBands', mergeGeometries(koiguchiBands), fittings, 'bronze')
+  const sageoRows: Point[][] = []
+  for (let i = 0; i <= 18; i++) {
+    const t = i/18, angle = t*tau*1.5 + .3
+    sageoRows.push([-1,1].map((k,j) => {
+      const along = .225 + .025*t + .004*k
+      return [...toSaya([.019+.061*Math.cos(angle), .024*Math.sin(angle), along]), j, t] as Point
+    }))
+  }
+  const tails = [-1,1].map((side) => grid(Array.from({length:8}, (_,i) => {
+    const t=i/7
+    return [-1,1].map((k,j) => {
+      const x = .019+.039+.018*Math.sin(Math.PI*t) + side*.012*t + k*.003
+      return [...toSaya([x,.007+.017*Math.sin((t+.12)*Math.PI),.245+.135*t]),j,t] as Point
+    })
+  })))
+  addPart(saya,'SayaSageo',mergeGeometries([grid(sageoRows), ...tails]), fittings,'braid')
+  const end = new Group()
+  end.name = 'SayaEnd'
+  end.position.fromArray(toSaya([.064, 0, 1.520]))
+  saya.add(end)
+  for (const group of [sword, saya]) group.traverse(node => {
+    if (node instanceof Mesh) {
+      node.geometry.scale(metric, metric, metric)
+      if (group === sword) {
+        // Keep the tsuba ahead of the clenched knuckles. Extend only the leading
+        // half of the hilt; the wrapping, collar, ridge and actual tip stay aligned.
+        const points = node.geometry.attributes.position
+        for (let i=0; i<points.count; i++) {
+          const z=points.getZ(i)
+          points.setZ(i,z + katanaGripLead*Math.max(0,Math.min(1,z/.070)))
+        }
+      }
+    }
+    else node.position.multiplyScalar(metric)
+  })
+  const guardSeat = new Group()
+  guardSeat.name = 'HabakiSeat'
+  guardSeat.position.z = katanaSeat
+  sword.add(guardSeat)
   return { katana: sword, saya }
 }

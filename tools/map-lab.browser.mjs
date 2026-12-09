@@ -123,6 +123,7 @@ try {
   await waitState(count=>window.__MAP_LAB__.state.activity.disturbed > count,beforeBanner)
   await visit('desert')
 
+  await page.clock.install()
   await enter('snow')
   const pine = (await state()).activity.disturbed
   await page.keyboard.press('f')
@@ -137,16 +138,30 @@ try {
   const deck = await state()
   assert(deck.grounded && moved(walkway, deck.position) > 2.5 && deck.position.y > walkway.y + .45, 'Cliff walkway should be traversable')
   await go({ x: -11, y: 59.9, z: -55.0, look: [-11, -70] })
-  await page.keyboard.down('Shift')
-  await page.keyboard.down('w')
+  await page.locator('#world').focus()
+  // Only the narrow bridge run needs deterministic input timing. CDP round trips
+  // on a busy renderer can otherwise consume the entire approach before Space.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000))
   try {
-    await elapsed(.19)
-    await page.locator('#world').focus()
+    await page.keyboard.down('Shift')
+    await page.keyboard.down('w')
+    await page.clock.runFor(190)
     await page.keyboard.press('Space')
-    await elapsed(.69)
-  } finally { await page.keyboard.up('w'); await page.keyboard.up('Shift') }
-  const landing = await state()
-  assert(landing.position.z < -59.5 && landing.position.y > 59.0, 'Jump should cross the broken section')
+    await page.clock.runFor(32)
+    const launch = await state()
+    assert(launch.velocity.y > 0, 'Jump key should launch the traveler from the near deck')
+    await page.clock.runFor(658)
+    const landing = await state()
+    assert(landing.position.z < -59.5 && landing.position.y > 59.0, 'Jump should cross the broken section')
+  } finally {
+    await page.keyboard.up('w')
+    await page.keyboard.up('Shift')
+    await page.clock.resume()
+  }
+  await waitState(() => {
+    const s = window.__MAP_LAB__.state
+    return s.grounded && s.position.z < -59.5 && s.position.y > 59.0
+  })
   await go('wind')
   await waitState(() => window.__MAP_LAB__.state.traversal.wind > .44 && !window.__MAP_LAB__.state.traversal.sheltered &&
     Math.abs(window.__MAP_LAB__.state.traversal.pushX) > 3.5)

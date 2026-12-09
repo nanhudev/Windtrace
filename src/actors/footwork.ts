@@ -1,4 +1,5 @@
 import { Euler, Object3D, Quaternion, Vector3 } from 'three'
+import type { ActionClipSpec } from '../weapons/module'
 import { clamp } from '../core/config'
 import type { Physics } from '../core/physics'
 import { height } from '../world/terrain'
@@ -46,11 +47,11 @@ export class Footwork {
   step(
     dt: number, cycle: number, speed: number, stance: number, air: number,
     stage: number, phase: number, dead: number, pace: number, stride: number,
-    velocity: Vector3, brake: number, dash: number,
+    velocity: Vector3, brake: number, dash: number, footwork?: ActionClipSpec['footwork'],
   ) {
     const root = this.root
     this.contacts.length = 0
-    const drive = stage >= 0
+    const drive = stage >= 0 && !!footwork
     const mode = drive ? stage : speed > .28 ? GAIT : REST
     const plantStrength = (1 - air) * (1 - dead) * (1 - clamp(dash * 1.9, 0, 1))
     const duty = .45 - (.285 - .02 * stance) * pace
@@ -63,14 +64,14 @@ export class Footwork {
       const side = i === 0 ? -1 : 1
       const foot = this.feet[i], ankle = foot.ankle
       const gait = (cycle + i * .5) % 1
-      const lead = (i === 0) !== (stage === 1)
-      const retract = stage === 2 && !lead
-      const start = retract ? .018 : drive ? (lead ? (stage === 2 ? .24 : .10) : .46) : duty
-      const end = retract ? .29 : drive ? (lead ? .48 : .95) : 1
+      const footName=i===0 ? 'R' : 'L'
+      const step=drive ? footwork[footwork[0].foot===footName ? 0 : 1] : undefined
+      const start=step?.swing[0] ?? duty
+      const end=step?.swing[1] ?? 1
       const clock = drive ? phase : gait
       const u = clamp((clock - start) / (end - start), 0, 1)
       const lifted = clock > start && clock < end && mode !== REST
-      const extension = drive ? (lead ? .39 : retract ? -.24 : -.10)
+      const extension = step ? step.extension
         : mode === REST ? .11 * brake : stride * duty * .53
 
       goal.copy(root.position)

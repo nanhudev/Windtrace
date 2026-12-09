@@ -110,7 +110,7 @@ try{
           dockLength+=Number(n.Weapon.parent===n.Sheath)
           handError=Math.max(handError,n.HandR.getWorldPosition(p).distanceTo(n.Weapon.getWorldPosition(local)))
           n.Sheath.worldToLocal(local.copy(g.hero.tip))
-          clearance=Math.min(clearance,local.y-(.104+.129-n.BladeTip.position.z-.035))
+          clearance=Math.min(clearance,local.y-n.SayaEnd.position.y)
         }
         if(i%9===0)samples.push([+c.phase.toFixed(3),+g.hero.scabbard.sliding.toFixed(3)])
       }

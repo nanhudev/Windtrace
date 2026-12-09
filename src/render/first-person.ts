@@ -17,7 +17,7 @@ export class FirstPersonRig {
     this.root.scale.setScalar(0.57)
     this.root.visible = false
 
-    hero.nodes.Weapon.traverse((part: Object3D) => {
+    const copyPart = (part: Object3D) => {
       if (!(part instanceof Mesh)) return
       const copy = part.clone(false)
       copy.morphTargetInfluences = part.morphTargetInfluences
@@ -26,7 +26,9 @@ export class FirstPersonRig {
       copy.layers.enable(0)
       this.root.add(copy)
       this.parts.push({ source: part, copy })
-    })
+    }
+    hero.nodes.Weapon.traverse(copyPart)
+    hero.nodes.OffhandWeapon?.traverse(copyPart)
 
     this.source = hero.nodes.TravelerBody as SkinnedMesh
     // The eye view only needs a different index list. Both views can share the

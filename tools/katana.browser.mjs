@@ -133,7 +133,7 @@ try {
           const gripGap = n.HandR.getWorldPosition(p).distanceTo(n.Weapon.getWorldPosition(q))
           if (gripGap > worstGrip) { worstGrip = gripGap; worstPhase = phase }
           n.Sheath.worldToLocal(q.copy(g.hero.tip))
-          minTipAboveBottom = Math.min(minTipAboveBottom, q.y - (.104 + .129 - n.BladeTip.position.z - .035))
+          minTipAboveBottom = Math.min(minTipAboveBottom, q.y - n.SayaEnd.position.y)
           guidedTicks++
         }
         for (let k = 0; k <= 40; k++) {
@@ -186,8 +186,8 @@ try {
 
   console.log('Checking return interruptions and every link of the attack chain')
   result.interrupts = []
-  // The input edge must leave the return animation on the first fixed tick. Before latch,
-  // advancing past its original date must never play the abandoned closure.
+  // Combat and dodge inputs interrupt on the first fixed tick. Locomotion
+  // continues underneath the upper-body return and latches exactly once.
   for (const [fraction, action] of [[.03,'left'], [.21,'right'], [.48,'w'], [.55,'q'], [.71,'Shift'],
     [.80,'left'], [.86,'d'], [.94,'right']]) {
     await reset(); await press('r'); await ticks(35); await press('r')
@@ -200,14 +200,16 @@ try {
     else await press(action)
     await ticks(1)
     const after = await state()
-    if (motion) await page.keyboard.up(action)
-    assert.notEqual(after.state, 'sheathing', JSON.stringify({ action, before, after }))
-    if (motion) assert.ok(after.speed > .01)
+    if (motion) {
+      assert.equal(after.state, 'sheathing')
+      assert.ok(after.speed > .01)
+      await page.keyboard.up(action)
+    } else assert.notEqual(after.state, 'sheathing', JSON.stringify({ action, before, after }))
     if (action === 'left') assert.equal(after.stage, config.iai)
     if (action === 'q' || action === 'right') assert.ok(after.guard > 0)
     if (action === 'Shift') assert.ok(after.dodge > 0)
     await ticks(132)
-    assert.equal((await state()).seat, before.seat, 'An interrupted return emitted a late seat')
+    assert.equal((await state()).seat, before.seat + (motion ? 1 : 0), 'Return latch count must match the input')
     result.interrupts.push([action, before.phase, after.state])
   }
 

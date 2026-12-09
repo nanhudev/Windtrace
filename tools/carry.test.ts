@@ -62,7 +62,7 @@ test('sword drive integrates to each authored step across fixed step rates',()=>
 })
 
 
-test('movement aborts every sheath tick and never unsheathes an exploring traveler', () => {
+test('manual walking return retains its phase while jumps interrupt at every tick', () => {
   const c = new Carry()
   for (let tick = 0; tick < Math.ceil(TUNE.carry.sheath / TUNE.step); tick++) {
     c.reset()
@@ -73,6 +73,9 @@ test('movement aborts every sheath tick and never unsheathes an exploring travel
     c.sheath(true)
     c.advance(tick * TUNE.step)
     c.intent(TUNE.step, false, false, false, false, false, true)
+    assert.equal(c.state, 'sheathing')
+    assert.equal(c.age, tick*TUNE.step)
+    c.intent(TUNE.step, false, false, false, false, false, true, true)
     assert.equal(c.state, 'drawing')
     assert.equal(c.age, 0)
   }

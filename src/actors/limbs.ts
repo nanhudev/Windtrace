@@ -1,13 +1,13 @@
 import { Object3D, Quaternion, Vector3 } from 'three'
 import { clamp } from '../core/config'
-const down=new Vector3(0,-1,0), a=new Vector3(), b=new Vector3(), d=new Vector3(), radial=new Vector3()
+const bindAxis=new Vector3(), a=new Vector3(), b=new Vector3(), d=new Vector3(), radial=new Vector3()
 const elbow=new Vector3(), ray=new Vector3(), parentRotation=new Quaternion()
 const upperBefore = new Quaternion(), lowerBefore = new Quaternion()
 
-function aimJoint(joint: Object3D, from: Vector3, to: Vector3) {
+function aimJoint(joint: Object3D, link: Object3D, from: Vector3, to: Vector3) {
   joint.parent!.getWorldQuaternion(parentRotation).invert()
   ray.subVectors(to, from).normalize().applyQuaternion(parentRotation)
-  joint.quaternion.setFromUnitVectors(down, ray)
+  joint.quaternion.setFromUnitVectors(bindAxis.copy(link.position).normalize(), ray)
   joint.updateWorldMatrix(false, false)
 }
 
@@ -37,8 +37,8 @@ export function solveLimb(upper:Object3D,lower:Object3D,end:Object3D,target:Vect
     upperBefore.copy(upper.quaternion)
     lowerBefore.copy(lower.quaternion)
   }
-  aimJoint(upper, a, elbow)
-  aimJoint(lower, elbow, b)
+  aimJoint(upper, lower, a, elbow)
+  aimJoint(lower, end, elbow, b)
   if (blend < 1) {
     upper.quaternion.slerp(upperBefore, 1 - blend)
     lower.quaternion.slerp(lowerBefore, 1 - blend)
