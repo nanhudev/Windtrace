@@ -52,6 +52,9 @@ export class TravelerPose {
   private balance = 0
   private brake = 0
   private launch = 0
+  private swingLag = 0
+  private landing = 0
+  private rebound = 0
   private dodge = 0
   private height = .865
   private rightWeight = 0
@@ -100,6 +103,7 @@ export class TravelerPose {
     this.trackingGuard = false
     this.roofSide = 0
     this.height = .865
+    this.swingLag = this.landing = this.rebound = 0
     this.cycle = this.blend = this.inAir = this.locomotion = this.time = this.speedBefore = 0
     this.balance = this.rightWeight = this.brake = this.launch = this.dodge = 0
     this.velocity.set(0, 0, 0)
@@ -190,7 +194,7 @@ export class TravelerPose {
     solveLimb(n.ArmR, n.ForeR, n.HandR, right, pole, 1, root.scale.x)
     root.getWorldQuaternion(rootQ)
     worldRotation(n.HandR, aim.copy(this.desiredAim).premultiply(rootQ))
-    this.gripIK.apply(1)
+    if (this.module.gripMode==='two_hand') this.gripIK.apply(1)
     return true
   }
 
@@ -216,7 +220,11 @@ export class TravelerPose {
     this.balance = damp(this.balance, clamp(turn, -1.5, 1.5), 12, dt)
     this.dodge = damp(this.dodge, pose === 'dodge' ? Math.sin(Math.PI * (.11 + .89 * phase)) : 0, 46, dt)
     const stance = this.blend, run = this.locomotion, air = this.inAir
-    const landPulse = clamp(land / .16, 0, 1)
+    // Offset the shoulders from the step cycle and let the hips absorb the
+    // landing first. Two low-pass responses form a short, signed rebound.
+    this.landing = damp(this.landing, clamp(land / .16,0,1), 35,dt)
+    this.rebound = damp(this.rebound,this.landing,10,dt)
+    const landPulse = this.landing*1.46 - this.rebound*.58
     const death = pose === 'dead' ? ease(phase / .78) : 0
     const fall = pose === 'dead' ? ease((phase - .35) / .65) : 0
     const dash = this.dodge, hurt = pose === 'stagger' ? 1 : 0
@@ -248,26 +256,29 @@ export class TravelerPose {
     this.launch = damp(this.launch, grounded ? clamp(accel / 66, 0, 1) : 0, 18, dt)
     // Keep the planted legs quiet. Breathing belongs in the ribcage, with the
     // hood counter-rotating slightly so the gaze remains level.
-    const breath = Math.sin(this.time * 1.76)
+    const breath = Math.sin(this.time*1.81)+.22*Math.sin(this.time*3.62-.6)
+    this.swingLag = damp(this.swingLag,stride*gait,19,dt)
+    const twist = (1-stance*.8)*(1-brace)*this.swingLag
+    const roll = Math.sin(4*Math.PI*this.cycle-.72)*gait
     const quiet = (1 - stance) * (1 - run) * (1 - dash) * (1 - air) * (1 - death)
-    const chestLift = .012 * breath * quiet
+    const chestLift = .018 * breath * quiet
     const shift = .012 * Math.sin(this.time * .87) * quiet
     const bind = guard ? m.parryLift.value : 0
     const nextY = .865 - .085 * stance - .058 * run - .095 * load - .075 * landPulse
       - .41 * death - .04 * brace - .21 * dash - .064 * this.brake - .031 * bind
-      + .0015 * breath * quiet + .021 * Math.abs(stride) * gait
+      + .0015 * breath * quiet + .012*gait + .016*roll
     this.height = damp(this.height, nextY, grounded ? 26 : 16, dt)
     const bank = this.balance * run
-    n.Pelvis.position.set(.028 * stride * gait + .039 * hip - .046 * bank + shift, this.height,
+    n.Pelvis.position.set(.035 * stride * gait + .039 * hip - .046 * bank + shift, this.height,
       .046 * this.launch + .046 * load + .19 * fall - .059 * this.brake)
-    this.add('Pelvis', .067 * run + .12 * this.launch - .11 * this.brake - .10 * landPulse,
-      hip - .18 * stance - .25 * dash + .052 * quiet, -.13 * bank + .1 * fall + shift)
-    this.add('Spine', .094 * run - .020 * quiet + lean + .085 * brace + .31 * death + .21 * dash,
-      .43 * shoulder + .08 * stance - .036 * quiet, -.10 * bank - .14 * dash - shift)
+    this.add('Pelvis', .092 * run + .18 * this.launch - .17 * this.brake - .10 * landPulse,
+      hip + .089*twist - .18 * stance - .25 * dash + .052 * quiet, -.15 * bank + .032*twist + .1 * fall + shift)
+    this.add('Spine', .118 * run - .025 * quiet + lean + .068 * landPulse + .085 * brace + .31 * death + .21 * dash,
+      .43 * shoulder - .067*twist + .08 * stance - .036 * quiet, -.10 * bank - .14 * dash - shift)
     this.add('Chest', chestLift + .051 * stance + .13 * load + .67 * fall - .24 * hurt + pitchKick
-      + .13 * dash + .074 * settle, .57 * shoulder + .18 * stance + .51 * guiding - .19 * brace,
+      + .13 * dash + .074 * settle, .57 * shoulder - .115*twist + .18 * stance + .51 * guiding - .19 * brace,
       .105 * shoulder + rollKick - .05 * bank - .043 * bind)
-    this.add('Head', .014 * quiet - chestLift - .13 * run - .08 * load + .32 * fall - .21 * dash,
+    this.add('Head', .014 * quiet - chestLift - .18 * run - .08 * load + .036*roll + .32 * fall - .21 * dash,
       -.36 * (hip + shoulder) + .07 * brace, .062 * this.balance - .26 * rollKick)
     n.ClavR.position.copy(this.shoulders[0])
     n.ClavL.position.copy(this.shoulders[1])
@@ -280,10 +291,10 @@ export class TravelerPose {
 
     for (const { sign, arm, fore, thigh, shin } of sides) {
       const forwardKnee = sign < 0
-      const armSwing = (1 - stance) * .24 * stride * sign * gait
+      const armSwing = (1 - stance) * (.19*stride*gait + .16*this.swingLag)*sign
       this.add(arm, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
         0, sign * (.13 - .055 * quiet + .07 * run + .15 * dash))
-      this.add(fore, -.29 - .39 * run + .14 * stride * sign * gait, .08 * sign * quiet, 0)
+      this.add(fore, -.31 - .48 * run + .17 * this.swingLag * sign + .038*breath*quiet, .08 * sign * quiet, 0)
       this.add(thigh, air * (forwardKnee ? -.81 : .30)
         - death * (forwardKnee ? 1.25 : .86) + dash * (forwardKnee ? -1.02 : .38),
         0, sign * (.06 + .13 * dash))
@@ -315,7 +326,10 @@ export class TravelerPose {
       run, distancePerCycle, this.velocity, this.brake, dash, strike ? this.module.combatActions[strike].footwork : undefined,
     )
 
-    const stowed = this.animator.weaponHandMode === 'sheathed'
+    const backCarry = this.module.backCarryPose
+    const transfer = backCarry && (c.state==='drawing' || c.state==='sheathing')
+    const stowed = backCarry ? c.state==='sheathed' || c.state==='sheathing' && c.phase>=.90
+      : this.animator.weaponHandMode === 'sheathed'
     if (n.OffhandWeapon) {
       const sideSocket = stowed ? n.LeftHipScabbardSocket : n.LeftHandSocket
       if (n.OffhandWeapon.parent !== sideSocket) sideSocket.add(n.OffhandWeapon)
@@ -334,7 +348,7 @@ export class TravelerPose {
         }
       }
     }
-    const armed = c.state === 'drawing' || c.state === 'drawn'
+    const armed = c.state === 'drawing' || c.state === 'drawn' || (transfer && !stowed)
     this.rightWeight = damp(this.rightWeight, armed ? 1 : 0, attacking || guard ? 82 : 22, dt)
     grip.copy(this.animator.hilt)
     aim.copy(this.animator.aim)
@@ -370,7 +384,7 @@ export class TravelerPose {
       }
       this.desiredAim.rotateTowards(aim, Math.min(19 * dt, this.desiredAim.angleTo(aim) * bladeFollow))
     } else this.desiredAim.slerp(aim, bladeFollow)
-    const coupled = this.module.gripMode==='dual' ? 0 : this.animator.twoHandGripWeight * (1-death)
+    const coupled = this.module.gripMode!=='two_hand' ? 0 : this.animator.twoHandGripWeight * (1-death)
     // Play the authored blade arc in actor space, rotating the palm around the grip
     // while the opposite turn on the mount preserves the sampled cutting edge.
     const reverse=c.state==='drawn' ? this.animator.reverseGripWeight : 0
@@ -391,7 +405,25 @@ export class TravelerPose {
       worldRotation(n.HandR, aim.copy(this.desiredAim).premultiply(rootQ).multiply(wristMount), this.rightWeight)
     }
     this.scabbard?.update(c, dt)
-    if (n.Weapon.parent===n.RightHandSocket) n.Weapon.quaternion.copy(gripTurn)
+    if (n.Weapon.parent===n.RightHandSocket) {
+      n.Weapon.position.set(0,0,0)
+      n.Weapon.quaternion.copy(gripTurn)
+      if (transfer) {
+        // Cross the outside of the shoulder, then settle on the palm. Keep
+        // the same attachment transform for rendering and sweep sampling.
+        const mount=n.BackWeaponSocket, socket=n.RightHandSocket
+        const mix=ease(c.state==='drawing' ? c.phase/(c.immediate?.56:.82) : (.90-c.phase)/.58)
+        mount.localToWorld(rear.fromArray(backCarry.position))
+        socket.getWorldPosition(right)
+        rear.lerp(right,mix)
+        const arc=4*mix*(1-mix)
+        rear.add(offsetPoint.set(-.31*arc,.28*arc,0).applyQuaternion(root.quaternion))
+        socket.worldToLocal(n.Weapon.position.copy(rear))
+        mount.getWorldQuaternion(aim).multiply(offset.setFromEuler(euler.set(...backCarry.rotation)))
+        socket.getWorldQuaternion(rootQ).invert()
+        n.Weapon.quaternion.copy(aim).premultiply(rootQ).slerp(gripTurn,mix)
+      }
+    }
 
     const leftHandReady = c.state === 'drawn' || (c.state === 'drawing' && c.phase > .53)
     if (leftHandReady) {

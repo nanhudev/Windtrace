@@ -5,8 +5,8 @@ import {
 import { embroideryMap, fiberMaps, scharrNormals } from './traveler-weave'
 
 const dyes = {
-  outer: [new Color(0x122631), new Color(0x38545a)],
-  mantle: [new Color(0xc9cfd0), new Color(0xf4f0df)],
+  outer: [new Color(0x112c36), new Color(0x376368)],
+  mantle: [new Color(0xc4d1dc), new Color(0xfffaef)],
   lining: [new Color(0x33454a), new Color(0x617372)],
   binding: [new Color(0x927842), new Color(0xb69d65)],
   leather: [new Color(0x1b1719), new Color(0x534038)],
@@ -25,7 +25,7 @@ export function masterColors(finish: MasterFinish, shade = .5): [number, number,
   return [low.r + (high.r-low.r)*t, low.g + (high.g-low.g)*t, low.b + (high.b-low.b)*t]
 }
 export function draperyColors(across: number, down: number, scarf: boolean) {
-  return masterColors(scarf ? 'silk' : 'mantle', .53+.10*Math.cos(across*Math.PI)-.08*down)
+  return masterColors(scarf ? 'silk' : 'mantle', .70+.12*Math.cos(across*Math.PI)-.27*down*down)
 }
 
 const wool = fiberMaps('wool'), linen = fiberMaps('linen'), leather = fiberMaps('leather')
@@ -68,7 +68,7 @@ function garment(name: string, cape: boolean) {
       float silk = clamp(vFinish, 0., 1.);
       vec2 fiberUv = vRoughnessMapUv * mix(vec2(18., 12.6), vec2(1.65, 11.8), silk);
       vec4 stitch = texture2D(sewing, vRoughnessMapUv);
-      float gilt = stitch.r * (1.-silk) * smoothstep(.06,.26,vRoughnessMapUv.y);
+      float gilt = min(1., 1.42*stitch.r) * (1.-silk) * smoothstep(.02,.14,vRoughnessMapUv.y);
       vec3 thread = mix(vec3(.145,.085,.032), vec3(.30,.21,.080), stitch.a);
       diffuseColor.rgb *= gl_FrontFacing ? vec3(1.) : mix(vec3(.79,.83,.84),vec3(1.),silk);
       diffuseColor.rgb = mix(diffuseColor.rgb, thread, gilt);

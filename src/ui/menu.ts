@@ -6,6 +6,7 @@ import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, t
 
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
+import { fireMarkup, passageLabel } from './fire'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
@@ -120,9 +121,9 @@ export function titleMarkup(saved: ReturnType<typeof summarizeJourney>, result: 
       <h1>风息之刃</h1>
       <div class="latin" lang="en">Blade of the Quiet Wind</div>
       <p class="story">故乡从地图上消失之后，风还记得那条路。</p>
-      <div class="menu-actions">${saved
-        ? action('continue', '继续旅途') + ghost('start', '新启旅途')
-        : action('start', '踏入草原')}</div>
+      <div class="menu-actions">${action('passage',passageLabel())}${saved
+        ? ghost('continue', '继续旅途') + ghost('start', '新启旅途')
+        : ghost('start', '踏入草原')}</div>
       ${detail ? `<p class="journey-detail">${detail}</p>` : ''}
       <div class="title-secondary">${ghost('practice', '防反试炼')}${ghost('replay-opening', '重温序章')}</div>
     </main>
@@ -133,6 +134,18 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
   const g = session.game
   const state = g.flow.state
   if (state.mode === 'opening' || state.mode === 'play') return ''
+  if (session.camp && state.mode==='won') {
+    const p=session.camp
+    if (p.phase==='fire') return fireMarkup(p,session.campSaved)
+    return box(`<h2 id="panel-heading">五境归风</h2>
+      <p class="caption">从归风口到留影残墟，风又认得这条路。</p>
+      <p class="caption">击败 ${p.kills}　精准防反 ${p.parries}　用时 ${Math.floor(p.seconds/60)} 分 ${p.seconds%60} 秒</p>
+      <div class="menu-actions">${action('passage','再闯五境')}${ghost('title','回到标题')}</div>`)
+  }
+  if (session.camp && state.mode==='lost') return box(`
+    <h2 id="panel-heading">${g.area} · 止步</h2>
+    <p class="caption">本境击败 ${g.kills}　精准防反 ${g.parries}　已保留篝火修行</p>
+    <div class="menu-actions">${action('retry','重试本境')}${ghost('title','回到标题')}</div>`)
   if (overlay === 'clear-save' && state.panel === 'settings') return box(`
     <h2 id="panel-heading">清空存档</h2>
     <p class="caption">将删除当前浏览器里的旅途进度与上次结算记录。清空后无法恢复。</p>

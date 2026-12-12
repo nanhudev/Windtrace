@@ -1,5 +1,7 @@
 import type { PerspectiveCamera } from 'three'
 import { HUD } from './hud'
+import { enterPassage, type CampAction } from '../flow/passage'
+import './fire.css'
 import { ChaseCamera } from '../render/camera'
 import { Film } from '../render/film'
 import { foes } from '../actors/enemy'
@@ -42,6 +44,15 @@ export class Interface {
       if (!['start', 'confirm-new', 'continue', 'practice', 'resume', 'retry', 'continue-field', 'replay-opening', 'preview-combat', 'preview-ui'].includes(button.dataset.action ?? ''))
         this.game.sound.menuChime(button.dataset.action === 'save-settings' ? 'save' : 'tap')
       switch (button.dataset.action) {
+        case 'passage':
+          enterPassage()
+          break
+        case 'fire': {
+          const id=button.dataset.id as CampAction
+          this.session.useFire(id)
+          if (this.session.camp?.phase==='fire') this.render('[data-id="'+id+'"]')
+          break
+        }
         case 'settings':
           this.tab = 'video'
           this.session.openSettings()

@@ -3,20 +3,29 @@ import { JourneyStore, summarizeJourney } from './persistence'
 
 import { SettingsManager } from './settings'
 import { availableStorage, type BrowserStorage } from './storage'
+import { atFire, finishStage, savePassage, type CampAction } from './passage'
 
 export class Session {
   readonly saves: JourneyStore
   readonly settingsManager: SettingsManager
   private ownsJourney = false
   private saveClock = 0
+  camp: Run['passage']
+  campSaved = true
 
-  constructor(readonly game: Run, storage: BrowserStorage | undefined = availableStorage()) {
+  constructor(readonly game: Run, private readonly storage: BrowserStorage | undefined = availableStorage()) {
+    this.camp=game.passage
     this.saves = new JourneyStore(game.map ? null : storage)
-    this.settingsManager = new SettingsManager(game.map ? null : storage)
-    if (game.map) this.settingsManager.update({ lookMode: 'drag', quality: 0 })
+    this.settingsManager = new SettingsManager(game.map && !game.passage ? null : storage)
+    if (game.map && !game.passage) this.settingsManager.update({ lookMode: 'drag', quality: 0 })
     game.trialBest = this.saves.trialBest
     game.onCheckpointChange = () => this.save()
     game.flow.subscribe((state, previous) => {
+      if (state.mode==='won' && this.camp?.phase==='fight') {
+        const next=finishStage(this.camp,game)
+        this.campSaved=savePassage(next,this.camp,storage)
+        this.camp=next
+      }
       if (previous.mode !== 'opening' && previous.panel === 'settings' &&
           state.mode !== 'opening' && state.panel !== 'settings') this.settingsManager.cancel()
       if (!this.ownsJourney || state.mode === previous.mode) return
@@ -37,6 +46,16 @@ export class Session {
   }
 
   get settings() { return this.settingsManager.value }
+  useFire(action: CampAction) {
+    if (!this.camp || this.game.mode!=='won') return
+    const next=atFire(this.camp,action)
+    if (next===this.camp) return
+    this.campSaved=savePassage(next,this.camp,this.storage)
+    if (!this.campSaved) return
+    this.camp=next
+    this.game.equip(next)
+    if (action==='advance') this.game.depart(next)
+  }
   get canSaveSettings() { return this.settingsManager.canPersist }
 
   openSettings() {
@@ -115,6 +134,10 @@ export class Session {
   }
 
   retry() {
+    if (this.game.passage) {
+      this.game.start(this.game.passage.seed)
+      return
+    }
     if (this.game.practice) this.practice()
     else this.startNewGame()
   }
@@ -134,6 +157,7 @@ export class Session {
   }
 
   title() {
+    if (this.game.passage) { location.replace('./'); return }
     this.save()
     this.ownsJourney = false
     this.saves.refresh()

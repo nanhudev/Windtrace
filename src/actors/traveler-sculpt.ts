@@ -112,9 +112,9 @@ function chestWeights(y: number, lateral: number): Weights {
 // The inner kosode and broad obi continue into the trouser fork. Front folds
 // are cut into the teal fabric, with no second colored panel down either leg.
 const bodyProfile: readonly Profile[] = [
-  [.770,.213,.125], [.797,.210,.130], [.85,.195,.127], [.89,.179,.118],
+  [.770,.222,.130], [.797,.221,.136], [.85,.204,.131], [.89,.179,.118],
   [.906,.157,.109], [.914,.169,.119], [.951,.162,.116], [.999,.157,.115],
-  [1.008,.148,.109], [1.082,.164,.118], [1.186,.190,.129],
+  [1.008,.148,.109], [1.082,.172,.124], [1.186,.201,.137],
   [1.286,.212,.132], [1.318,.221,.138], [1.356,.243,.145], [1.387,.258,.139], [1.411,.258,.127],
   [1.428,.207,.116], [1.445,.157,.103],
 ]
@@ -129,11 +129,13 @@ function torso(pattern: Pattern) {
     const sewn = i < 2 ? lapel : 0
     const belt = y >= .914 && y <= .999
     const fold = belt ? .003*Math.cos(2*a+row) : .006*Math.cos(6*a+.7*y) + .014*sewn
-    const x = rx*sin
+    const bias = smooth(1.0,1.14,y)*(1-smooth(1.24,1.4,y))
+    const tuck = bias*front*front*Math.cos(5*a+17*y)
+    const x = (rx+.008*tuck)*sin
     const shoulder = row>=sleeveBottom
-    const drape = shoulder ? .012*sin*sin + .011*front : 0
+    const drape = shoulder ? .012*sin*sin + .019*front : 0
     const h = y + drape + (row < 2 ? .018*sin*sin : 0) + (belt ? .012*sin + .004*cos : 0)
-    const p = new Vector3(x,h,(rz+fold)*cos-.006)
+    const p = new Vector3(x,h,(rz+fold+.012*tuck)*cos-.006)
     const weight: Weights = row === bodyProfile.length-1 ? [['Chest',1]] : y < .90 ? hipWeights(x,h) : chestWeights(y,x)
     const facing = i === 0 && lapel > .2
     const finish: Finish = y < .91 ? 'trousers' : belt ? 'leather' : facing ? 'lining' : 'outer'
@@ -164,7 +166,7 @@ function shoulderCape(pattern: Pattern, yoke: Ring) {
       const depth = .101 + .113*swell
       const drop = .070+.037*back**3
       const y = 1.452 - drop*(.41*shape+.59*shape**2.25)
-      const returnDepth = .139*side*side*shape**2
+      const returnDepth = .159*side*side*shape**2
       const p = new Vector3(x*(radius+offset),y+offset*.45,z*(depth+offset)-.009-returnDepth)
       const lining = pattern.points[yoke[i]]
       const along = (band+1)/bands.length
@@ -218,11 +220,11 @@ function cutout(grid: Ring[], low: number, high: number, left: number, right: nu
 }
 
 const hoodProfile: readonly Profile[] = [
-  [1.521,.082,.101,-.010], [1.54,.090,.114,-.010],
-  [1.572,.096,.124,-.010], [1.587,.102,.129,-.010], [1.607,.108,.134,-.009],
+  [1.521,.094,.109,-.014], [1.54,.103,.122,-.018],
+  [1.572,.108,.136,-.017], [1.587,.112,.138,-.016], [1.607,.114,.141,-.015],
   [1.627,.112,.138,-.010], [1.664,.115,.143,-.011], [1.7,.116,.147,-.014],
-  [1.731,.111,.148,-.019], [1.739,.108,.145,-.022], [1.756,.098,.136,-.025],
-  [1.774,.082,.117,-.030], [1.787,.058,.087,-.037], [1.793,.029,.046,-.043],
+  [1.731,.110,.158,-.018], [1.739,.107,.154,-.019], [1.756,.096,.146,-.023],
+  [1.774,.078,.112,-.042], [1.787,.054,.079,-.059], [1.793,.026,.041,-.068],
 ]
 function hood(pattern: Pattern, collar: Ring) {
   const lower = 2, upper = 8, radius = 8
@@ -241,10 +243,10 @@ function hood(pattern: Pattern, collar: Ring) {
     const nape = (1-smooth(1.53,1.69,y))*(1-Math.max(0,front))
     const eave = smooth(1.66,1.73,y)*(1-smooth(1.73,1.79,y))
     const underJaw = 1-smooth(1.56,1.651,y)
-    const hoodFold = .010*Math.sin(3*a+1.9*(y-1.61))*smooth(1.52,1.586,y)*(1-smooth(1.75,1.80,y))
+    const hoodFold = .013*Math.sin(3*a+1.9*(y-1.61))*smooth(1.52,1.586,y)*(1-smooth(1.75,1.80,y))
     const p = new Vector3(1.22*(rx+drape*.54+.01*nape+hoodFold*.60)*u*cheeks-.011*smooth(1.73,1.80,y),
       h+.006*u*eave-.068*u*u*Math.max(0,front)*eave-.049*nape,
-      z0!+1.11*rz*front - .029*underJaw*brow + (row === upper ? .007*brow : 0)
+      z0!+1.11*rz*front - .029*underJaw*brow + (row === upper ? .014*brow : 0)
         -.017*smooth(1.73,1.80,y)+hoodFold*u*u)
     // The two panels meet slightly off centre. The upper corner falls over
     // that seam; the pleat below gets wider and shallower towards the nape.
@@ -255,8 +257,8 @@ function hood(pattern: Pattern, collar: Ring) {
     const cloth = smooth(1.55,1.605,y)*(1-smooth(1.752,1.793,y))*rear
     const tuck = cloth*(.010*Math.exp(-((distance/.27)**2))-.007*Math.exp(-(((distance-.34)/.26)**2)))
     p.x += tuck*u - .008*corner
-    p.z += tuck*front - .039*corner
-    p.y -= .039*corner
+    p.z += tuck*front - .053*corner
+    p.y -= .053*corner
     return pattern.point(p,chestWeights(y,p.x),'outer',.36+.19*smooth(1.56,1.78,h)-.10*u+3*tuck)
   }))
   pattern.join(collar,rows[0])
@@ -294,15 +296,15 @@ type Section = readonly [along: number, width: number, depth: number]
 // and a continuous gripping palm. A gathered knee gives the hakama volume
 // before the shin narrows into the boot.
 const armSections: readonly Section[] = [
-  [.08,.089,.096], [.19,.091,.096], [.34,.089,.090], [.42,.089,.089], [.44,.074,.074], [.62,.070,.068],
-  [.84,.068,.066], [1,.063,.061], [1.15,.064,.064], [1.29,.063,.060],
+  [.08,.086,.094], [.19,.090,.095], [.34,.091,.089], [.42,.091,.089], [.44,.079,.081], [.62,.077,.079],
+  [.84,.076,.075], [1,.072,.074], [1.15,.078,.078], [1.29,.071,.072],
   [1.325,.050,.050], [1.35,.045,.045], [1.51,.043,.044], [1.76,.036,.039],
   [1.92,.031,.035], [1.97,.036,.040], [2.02,.043,.046], [2.065,.042,.046],
   [2.105,.036,.043], [2.152,.022,.028],
 ]
 const legSections: readonly Section[] = [
-  [.27,.092,.126], [.43,.105,.130], [.60,.112,.135], [.77,.116,.131],
-  [.89,.116,.126], [1.00,.112,.119], [1.09,.108,.112], [1.16,.095,.096],
+  [.27,.097,.130], [.43,.115,.137], [.60,.125,.142], [.77,.128,.140],
+  [.89,.124,.134], [1.00,.116,.122], [1.09,.111,.117], [1.16,.083,.084],
   [1.19,.063,.065], [1.24,.064,.064], [1.28,.060,.061], [1.35,.062,.065],
   [1.39,.062,.065], [1.405,.058,.062], [1.52,.055,.060], [1.535,.052,.055],
   [1.66,.051,.054], [1.675,.046,.050], [1.80,.045,.049], [1.815,.042,.046], [1.98,.043,.049],
@@ -322,7 +324,7 @@ function limb(pattern: Pattern,bones: Record<string,Bone>,root: Ring,side: 'R'|'
   })
   for (const [u,rx,rz] of leg ? legSections : armSections) {
     const along = u <= 1 ? lengthA*u : lengthA+lengthB*(u-1)
-    const t = smooth(.83,1.17,u), s = smooth(1.82,2.045,u)
+    const t = smooth(.75,1.25,u), s = smooth(1.82,2.045,u)
     const w: Weights = u < 1.5 ? between(upper.name,middle.name,t) : between(middle.name,end.name,s)
     const shoulderTurn = leg ? 0 : sign*.26*(1-smooth(.045,.46,u))
     const crownDrop = leg ? 0 : .013*(1-smooth(.02,.34,u))
@@ -333,13 +335,13 @@ function limb(pattern: Pattern,bones: Record<string,Bone>,root: Ring,side: 'R'|'
       const a = angles[i], sin = Math.sin(a), cos = Math.cos(a)
       const sa = Math.sign(sin)*Math.abs(sin)**.85, ca = Math.sign(cos)*Math.abs(cos)**.84
       const fullness = leg ? 1-smooth(1.09,1.22,u) : 1-smooth(1.26,1.35,u)
-      const fold = fullness*(leg ? .008*Math.cos(5*a+sign*.3+u*.5) + .004*Math.cos(3*a-u)
-        : .004*Math.cos(4*a+u*2))
+      const fold = fullness*(leg ? .012*Math.cos(6*a+sign*.3+u*.62) + .005*Math.cos(3*a-u)
+        : (.004+.003*smooth(.35,.78,u))*Math.cos(4*a+u*2))
       const width = (rx+fold)*sa
       // Roll the outer corner over the upper arm, preserving the rear
       // armhole contour where the hanging panel turns out from the yoke.
       const crown = leg ? 0 : smooth(.15,.92,sign*sa)*(1-smooth(.06,.32,u))*smooth(-.72,.08,ca)
-      const skirt = leg ? .015*Math.cos(3*a+sign*.5)*smooth(.75,1.12,u)*(1-smooth(1.18,1.25,u)) : 0
+      const skirt = leg ? .021*Math.cos(3*a+sign*.5)*smooth(.75,1.12,u)*(1-smooth(1.18,1.25,u)) : 0
       const thumbWeb = Math.max(0,-sign*sa)*Math.max(0,ca+.25)
       const thumb = leg ? 0 : .019*thumbWeb*smooth(1.92,2.01,u)*(1-smooth(2.04,2.105,u))
       // Four folded fingers form one knuckle shelf wrapping back under the
@@ -351,7 +353,7 @@ function limb(pattern: Pattern,bones: Record<string,Bone>,root: Ring,side: 'R'|'
       // opposite handed bias mirrors naturally on the other leg.
       const wrap = leg ? .013*Math.sin(a+sign*u*7)*smooth(1.26,1.39,u)*(1-smooth(1.8,1.98,u)) : 0
       const p = new Vector3(center.x + width*Math.cos(shoulderTurn)-sign*(thumb+curl+.018*crown)+sign*knuckle,
-        center.y + width*Math.sin(shoulderTurn) + skirt + wrap + .26*thumb - .024*crown,
+        center.y + width*Math.sin(shoulderTurn) + skirt + wrap + .017*toe*(1-ca*ca)*(1-smooth(2.15,2.18,u)) + .26*thumb - .024*crown,
         center.z + (rz+fold)*ca + toe*.008*Math.cos(2*a))
       p.applyMatrix4(upper.matrixWorld)
       const finish: Finish = leg ? (u >= 1.19 ? 'leather' : 'trousers') :

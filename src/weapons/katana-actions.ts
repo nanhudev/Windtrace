@@ -30,6 +30,11 @@ function stroke(stage: number, wind: Triple, release: Triple, sink: number, impa
   const incoming = Math.sign(path.span), weight = stage === 5 ? 0 : 1
   const frames = [
     key(0, { Chest:[0,-.025*incoming,0] }, lowGrip, lowBlade, weight),
+    // The hips load before the shoulders turn. Give the return its own
+    // beat so cancelling into the next action never needs a trip to idle.
+    key(spec.open*.44, { Pelvis:[-.037,.062*incoming,0], Spine:[.026,wind[1]*.22,0],
+      Chest:[wind[0]*.2,wind[1]*.28,wind[2]*.26], Head:[.013,-wind[1]*.18,0] },
+      lowGrip, lowBlade, weight, 'smooth',[-sink*.38*incoming,-sink*.54,-.006]),
     key(spec.open*.84, { Chest:wind, ClavR:[-.045,0,.07*incoming], ClavL:[.025,0,-.046*incoming],
       Pelvis:[-.029, .046*incoming,.023*incoming], Head:[.025,-wind[1]*.40,0] },
       lowGrip, lowBlade, weight, 'anticipate', [-sink*incoming,-sink,.007]),
@@ -38,6 +43,11 @@ function stroke(stage: number, wind: Triple, release: Triple, sink: number, impa
     key(spec.close, { Chest:[release[0]*.78,release[1]*.85,release[2]*.75],
       Spine:[.015,0,-.026*incoming], ClavR:[.024,.069*incoming,0], Head:[-.023,-release[1]*.28,0] },
       chudanGrip, chudanBlade, stage === 5 ? .26 : 1, 'overshoot'),
+    key(spec.close+(.82-spec.close)*.42, {
+      Chest:[release[0]*.48,release[1]*.46,release[2]*.53],
+      ClavR:[.038,.053*incoming,-.026*incoming], Pelvis:[0,.035*incoming,0],
+      Head:[-.01,-release[1]*.15,0] },chudanGrip,chudanBlade,stage===5?.38:1,'smooth',
+      [sink*.36*incoming,-sink*.18,.008]),
     key(.82, { Chest:[.014,-.024*incoming,-.011*incoming], ClavR:[0,.021*incoming,0] },
       chudanGrip, chudanBlade, stage === 5 ? .54 : 1, 'smooth'),
     key(1, { Chest:[.014,0,0] }, lowGrip, lowBlade, .84, 'smooth'),

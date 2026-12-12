@@ -86,14 +86,17 @@ export function embroideryMap() {
     }
   }
   const hem=h-8
-  line(0,hem,w,hem,1.12)
+  line(0,hem,w,hem,1.65)
+  // A shallow scallop folded back on itself just above the continuous welt.
+  const arc=(x:number)=>hem-8-11*Math.pow(Math.cos(Math.PI*x/w),4)
+  for(let x=6;x<w-6;x++)line(x,arc(x),x+1,arc(x+1),.91)
   for (const right of [false,true]) {
     const x = (u: number) => w*(right ? 1-u : u)
     line(x(.011),12,x(.011),hem,1.13)
   }
   // A signed curl and three currents. The emblem occupies the upper back to the
   // wearer's left, clear of the silk's fall at the centre of the neck.
-  const cx=w*.60, cy=h*.14, scale=1.24
+  const cx=w*.60, cy=h*.14, scale=2.03
   function stitch(ax:number,ay:number,bx:number,by:number,radius:number) {
     line(cx+scale*ax, cy+scale*ay, cx+scale*bx, cy+scale*by, radius*scale)
   }
@@ -104,6 +107,7 @@ export function embroideryMap() {
       stitch(px,py,nx,ny,radius); px=nx; py=ny
     }
   }
+  flourish(1,-1,17,-.32,-Math.PI*1.28,.87)
   stitch(-18,0,8,0,1.14); flourish(8,-5,5,Math.PI/2,-Math.PI*1.74,1.14)
   stitch(-12,-5,-3,-5,.82); flourish(-3,-8,3,Math.PI/2,-Math.PI*1.58,.82)
   stitch(-10,5,1,5,.91); flourish(1,8.5,3.5,-Math.PI/2,Math.PI*1.58,.91)

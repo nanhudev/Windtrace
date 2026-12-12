@@ -11,7 +11,7 @@ import { mountMap, type MapMount } from '../maps/mount'
 
 type Target = string | Readonly<{ x: number; y?: number; z: number; look?: readonly [number, number] }>
 interface LabState {
-  readonly map: MapId
+  readonly map: MapId | 'road'
   readonly mode: PreviewMode
   readonly size: number
   readonly waypoint: string | null
@@ -357,7 +357,7 @@ function run() {
     const motion = mode === 'walk' ? player.traversal : ordinaryMotion
     map.update(dt, time, player.position, player.velocity, cam, { grounded: player.grounded, motion, mode, footstep: mode === 'walk' && traveler.footstep })
     for (const sound of map.drainSounds?.() ?? []) audio.sound(sound)
-    audio.update(map.id, motion.wind, motion.sliding || motion.quicksand, map.windHush?.() ?? 0)
+    if (map.id!=='road') audio.update(map.id, motion.wind, motion.sliding || motion.quicksand, map.windHush?.() ?? 0)
     // Resizing clears the default framebuffer. Resize first so this very frame repaints it.
     if (time >= nextUI && time > 4 && time % 2 < .24 && fps < 33 && scale > .69 && aspect > 1.15) { scale -= .10; resize() }
     renderer.render(scene, cam)

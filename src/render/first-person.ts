@@ -9,6 +9,7 @@ export class FirstPersonRig {
   private batch: TravelerBatch
   private readonly source: SkinnedMesh
   private readonly bones: Bone[]
+  private readonly shoulders: boolean[]
 
   constructor(private hero: Rig) {
     this.root.name = 'first-person-rig'
@@ -45,6 +46,7 @@ export class FirstPersonRig {
     const sleeves = new SkinnedMesh(geometry, this.source.material)
     sleeves.name = 'TravelerViewSleeves'
     sleeves.frustumCulled = false
+    this.shoulders=this.source.skeleton.bones.map(b=>/^(Arm|Clav)[LR]$/.test(b.name))
     this.bones = this.source.skeleton.bones.map(source => {
       const bone = new Bone()
       bone.name = source.name + 'View'
@@ -57,6 +59,13 @@ export class FirstPersonRig {
     this.batch = new TravelerBatch(this.root, this.root)
   }
 
+  dispose() {
+    this.root.removeFromParent()
+    const sleeve=this.root.getObjectByName('TravelerViewSleeves') as SkinnedMesh | undefined
+    sleeve?.skeleton.dispose()
+    sleeve?.geometry.dispose()
+    this.batch.dispose()
+  }
   update(visible: boolean) {
     this.root.visible = visible
     if (!visible) return
@@ -72,6 +81,12 @@ export class FirstPersonRig {
     for (let i = 0; i < this.bones.length; i++) {
       const bone = this.bones[i]
       bone.matrix.multiplyMatrices(this.worldToBody, this.source.skeleton.bones[i].matrixWorld)
+      // Pull the open armholes behind the near plane of the view rig.
+      // Leave wrist, finger, forearm and equipment transforms untouched.
+      if (this.shoulders[i]) {
+        bone.matrix.elements[14]-=.76
+        bone.matrix.elements[13]-=.24
+      }
       bone.matrixWorldNeedsUpdate = true
     }
     this.batch.sync()

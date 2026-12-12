@@ -24,6 +24,10 @@ import { Sound } from './audio'
 import { CombatDirector } from './combat-director'
 import { GameFlow, type PlayMode } from '../flow/flow'
 import type { JourneySave } from '../flow/persistence'
+import { chapters, maxHealth, type Passage } from '../flow/passage'
+import { Crossing } from './crossing'
+import { FlyingStar } from './flying-star'
+import { roadX, stride } from '../world/road-profile'
 export type { Mode } from '../flow/flow'
 
 type GuardFeedback = 'early' | 'blocked' | 'late' | 'perfect'
@@ -60,12 +64,15 @@ const jumpFoot = new Vector3()
 const bossCamp = camps.length - 1
 
 export class Run {
+  crossing?: Crossing
+  get healthCap() { return maxHealth(this.passage) }
   readonly flow = new GameFlow()
   get mode() {
     return this.flow.state.mode
   }
-  readonly hero: Rig
-  readonly sword: Sword
+  hero: Rig
+  sword: Sword
+  onEquip?: (hero:Rig)=>void
   readonly defense = new DuelDefense()
   readonly lock = new TargetLock()
   readonly trial = new SwordTrial()
@@ -78,7 +85,9 @@ export class Run {
   private assistLeft = 0
   private readonly steelTip = new Vector3()
   private readonly steelDirection = new Vector3()
-  private readonly heroSweep: Sweep
+  private heroSweep: Sweep
+  private stars: FlyingStar[]=[]
+  private releasedStar=-1
   dodgeSlow = 0
   timingText = ''
 
@@ -129,6 +138,7 @@ export class Run {
       : this.dodgeSlow > 0 ? duelRules.perfectDodgeRate : 1 - this.sheathCinema * (1 - TUNE.carry.sheathSlow)
   }
   get area() {
+    if (this.passage) return chapters[this.passage.stage].name
     return this.map?.name ?? (this.practice ? '防反试炼' : chapterArea(this.physics.pos.x, this.physics.pos.z, this.region).name)
   }
   get cameraTarget() {
@@ -216,7 +226,9 @@ export class Run {
     public sound: Sound,
     readonly map?: WorldMapModule,
     weaponModule: WeaponModuleSpec = getWeaponModule('katana'),
+    public passage?: Passage,
   ) {
+    if (passage) this.crossing=new Crossing(passage)
     this.hero = new Rig('traveler', weaponModule)
     this.sword = new Sword(weaponModule)
     this.heroSweep = { a0: this.hero.prevBase, b0: this.hero.prevTip, a1: this.hero.base, b1: this.hero.tip }
@@ -229,6 +241,12 @@ export class Run {
         this.dodgeBuffer = 0
       }
     })
+    this.mountHero()
+  }
+  private mountHero() {
+    const {physics,scene}=this
+    if (this.hero.weaponModule.id==='petal' && !this.stars.length)
+      this.stars=Array.from({length:5},()=>new FlyingStar(scene))
     if (this.hero.scabbard)
       this.hero.scabbard.onBeat = (beat) => {
         if (this.mode !== 'play') return
@@ -248,12 +266,31 @@ export class Run {
     scene.add(this.hero.root)
     this.hero.update(0, physics.pos, physics.facing, 0, true, 0)
   }
+  equip(p:Passage) {
+    if (p.arms===this.hero.weaponModule.id) return
+    const kit=getWeaponModule(p.arms)
+    this.hero.dispose()
+    this.hero=new Rig('traveler',kit)
+    this.sword=new Sword(kit)
+    this.heroSweep={a0:this.hero.prevBase,b0:this.hero.prevTip,a1:this.hero.base,b1:this.hero.tip}
+    this.hero.traveler?.setFootGround(this.physics)
+    this.effects.trails.setWeaponStyle(kit.ribbonStyle)
+    this.mountHero()
+    this.onEquip?.(this.hero)
+  }
+  depart(p:Passage) {
+    this.passage=p
+    this.crossing=new Crossing(p)
+    this.start(p.seed,false,{depart:true})
+  }
   emit(name: string, id?: number) {
     this.events.push({ t: +this.elapsed.toFixed(4), name, id })
     if (this.events.length > 240) this.events.shift()
     this.onEvent(name)
   }
   private resetField() {
+    this.releasedStar=-1
+    for (const star of this.stars) star.clear()
     this.clearEncounter()
     this.mapCut = -1
     this.aerialPending = this.aerialLeftGround = false
@@ -285,7 +322,7 @@ export class Run {
   start(
     seed = (Math.random() * 4294967295) >>> 0,
     practice = false,
-    options: { checkpoint?: JourneySave; opening?: boolean } = {},
+    options: { checkpoint?: JourneySave; opening?: boolean; depart?:boolean } = {},
   ) {
     if (this.mode === 'opening') return
     practice = practice && !this.map
@@ -339,10 +376,16 @@ export class Run {
       this.guardFX =
       this.stepCount =
         0
-    this.hp = TUNE.health
+    this.hp = this.healthCap
     this.deathTime = 0
     const spawn = this.map?.getSpawn()
-    if (spawn) this.physics.reset(spawn.at[0], spawn.at[2], spawn.at[1])
+    if (options.depart) {
+      this.physics.vel.set(0,0,0)
+      this.physics.previous.copy(this.physics.pos)
+    } else if (this.crossing && (this.passage!.stage>0 || this.passage!.phase==='fire')) {
+      const z=-stride*(this.passage!.stage+Number(this.passage!.phase==='fire'))
+      this.physics.reset(roadX(z),z+1.2)
+    } else if (spawn) this.physics.reset(spawn.at[0], spawn.at[2], spawn.at[1])
     else this.physics.reset(spawnSite.x, spawnSite.z)
     if (saved) {
       const [x, z] = saved.position
@@ -376,7 +419,8 @@ export class Run {
       this.region = closestCamp(this.physics.pos.x, this.physics.pos.z)
     }
     this.sound.init()
-    if (practice) this.spawnTrial()
+    if (this.crossing) this.crossing.reset(this)
+    else if (practice) this.spawnTrial()
     else if (!this.map) for (const {camp, post: [kind, x, z, patrol]} of fixedPosts) {
       const health = saved?.foes[this.uid]
       if (health === 0) {
@@ -433,14 +477,14 @@ export class Run {
       inscriptions: [...this.inscriptions],
     }
   }
-  spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0) {
+  spawn(kind: EnemyKind, x: number, z: number, camp = -1, patrol = 0, encounter?:{stage:number;boss:string}) {
     const id = ++this.uid
-    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318, this.physics.height)
+    const e = new Enemy(id, kind, x, z, (id * 2.399963) % 6.28318, this.physics.height, encounter)
     e.face = Math.atan2(this.physics.pos.x - x, this.physics.pos.z - z)
     this.enemies.push(e)
     this.scene.add(e.rig.root)
     if (camp >= 0) e.station(camp, patrol, this.physics.pos)
-    else e.rig.carry.draw('alert')
+    else if (!encounter) e.rig.carry.draw('alert')
     return e
   }
   private spawnTrial() {
@@ -630,9 +674,10 @@ export class Run {
           this.emit('grove-reprieve', e.id)
         }
       }
-      if (!this.practice && (this.remaining === 0 || (e.kind === 'duelist' && !this.completed)))
+      if (!this.practice && (!this.passage || this.passage.stage===chapters.length-1) &&
+          (this.remaining === 0 || (e.kind === 'duelist' && !this.completed)))
         this.ending = Math.max(2.05, e.duration + 1.05)
-      if (!this.practice && e.kind === 'duelist') this.completed = true
+      if (!this.practice && (e.kind === 'duelist' || this.crossing && this.remaining===0)) this.completed = true
       this.emit('kill', e.id)
 
       if (!this.practice && e.camp >= 0) this.onCheckpointChange()
@@ -746,7 +791,7 @@ export class Run {
   private rewardFinisher(e: Enemy) {
 
     this.finisherFocus = .42
-    this.hp = Math.min(TUNE.health, this.hp + duelRules.finisherHeal)
+    this.hp = Math.min(this.healthCap, this.hp + duelRules.finisherHeal)
 
     this.emit('riposte-finisher', e.id)
     if (!this.practice) this.onCheckpointChange()
@@ -765,7 +810,7 @@ export class Run {
       if (e !== this.riposteTarget && (e.pos.x < minX-r || e.pos.x > maxX+r ||
           e.pos.z < minZ-r || e.pos.z > maxZ+r)) continue
       const locked = followup && e === this.riposteTarget
-      if (locked && !this.clearPath(e)) continue
+      if ((locked || this.passage) && !this.clearPath(e)) continue
       if (!swordContact(a0, b0, a1, b1, e.pos, e.spec.r, e.spec.h, .09, contact)) {
         if (!locked || s.phase < .43) continue
         contact.copy(e.pos)
@@ -784,13 +829,21 @@ export class Run {
     }
   }
 
+  private onStar=(star:FlyingStar,e:Enemy)=>{
+    this.damage(e,star.damage,star.charged?7:3,{point:star.point,sweep:star.sweep},false)
+    this.strainEnemy(e,(star.charged ? .33 : .09)+(star.iai && this.passage?.arts.includes('moon') ? .15 : 0),undefined,star.point)
+    if (star.third && this.passage?.arts.includes('tide')) this.hp=Math.min(this.healthCap,this.hp+5)
+    if (this.sword.seq===star.seq) this.sword.seen.add(e.id)
+    this.effects.signals.glint(star.point,star.velocity,true,.57)
+    this.playContact(star.charged?'heavy':'light',star.point,star.velocity,e)
+  }
   private bladeHit(e: Enemy, sweep: Sweep, cut: ContactPlane | undefined) {
     const s = this.sword, spec = s.spec
     const riposte = s.stage === 3
     const point = cut?.point ?? contact
     const finishing = this.finisherStrike === e && e.canFinish
     if (finishing) e.consumeFinish()
-    const strength = spec.damage ?? 0
+    const strength = (spec.damage ?? 0)*(1+.045*((this.passage?.level ?? 1)-1))
     const damage = finishing ? Math.max(e.spec.hp * .37, strength * 1.65)
       : strength * (e.armored ? .62 : 1)
     const charged = s.stage === CHARGED_STAGE
@@ -800,7 +853,17 @@ export class Run {
     this.hitDirection.copy(impactDir)
     const execution = finishing && e !== this.trialEnemy && Math.round(damage) >= e.hp
     this.damage(e, damage, finishing ? 11 : heavy ? 8 : s.iai ? 5 : 3.8, { sweep, cut, point }, execution)
-    const broke = this.strainEnemy(e, charged ? .38 : s.stage === 2 ? .31 : riposte ? .22 : s.iai ? .17 : .10, undefined, point)
+    const strain = charged ? .38 : s.stage === 2 ? .31 : riposte ? .22 : s.iai ? .17 : .10
+    const moon = s.iai && this.passage?.arts.includes('moon')
+    const weapon=this.passage?.arms
+    const broke = this.strainEnemy(e, strain*(weapon==='dusk'?1.25:weapon==='rime'?1.18:1)+(moon ? .15 : 0), undefined, point)
+    if(weapon==='dusk') this.effects.shock(e.pos,heavy?2.3:1.35,0xff9951)
+    if(weapon==='chain'||weapon==='rime') this.effects.signals.glint(point,this.hitDirection,false,.52)
+    if (moon) this.effects.shock(point,1.4,0x8fdfff)
+    if (s.stage===2 && this.passage?.arts.includes('tide')) {
+      this.hp=Math.min(this.healthCap,this.hp+5)
+      this.effects.shock(this.physics.pos,1.25,0x72dcc1)
+    }
     if (finishing) this.rewardFinisher(e)
     if (execution) this.emit('execute', e.id)
     if (!broke || finishing) {
@@ -903,8 +966,9 @@ export class Run {
       this.sound.nearDodge()
       this.emit('near-dodge', e.id)
     }
-    if (danger) {
-      this.dodgeSlow = duelRules.perfectDodge
+    const shadow = precise && this.passage?.arts.includes('step')
+    if (danger || shadow) {
+      this.dodgeSlow = duelRules.perfectDodge + (shadow ? .18 : 0)
       e.exposed = duelRules.exposedTime
       this.noteTiming('完美闪避 · 背后空门')
       this.emit('perfect-dodge', e.id)
@@ -937,6 +1001,10 @@ export class Run {
       vec.normalize()
       this.target = e
       this.parries++
+      if (this.passage?.arts.includes('mirror')) {
+        this.hp=Math.min(this.healthCap,this.hp+4)
+        this.effects.shock(this.physics.pos,1.6,0xffcb72)
+      }
       if (this.practice) {
         const white = projectile?.whiteAt ?? e.whiteAt
         const margin = Number.isFinite(white) ? Math.max(0, Math.round((this.pressedAt - white) * 1000)) : 0
@@ -1166,7 +1234,9 @@ export class Run {
       return
     }
     if (this.practice && this.trial.advance(h)) this.spawnTrial()
-    this.watchPosts()
+    if (this.crossing) this.crossing.tick(this,h)
+    else this.watchPosts()
+    if (this.mode!=='play') return
     this.defense.tick(h, this.input.guardHeld)
 
     this.dodgeSlow = Math.max(0, this.dodgeSlow - h)
@@ -1378,12 +1448,19 @@ export class Run {
     }
     if (!frozen && this.hero.exposed && (s.active || s.trailActive)) {
       const hand = s.spec.trailHand ?? 'main'
-      if (hand !== 'offhand') this.sampleWeaponSweep(this.heroSweep, s.seq * 2, followup)
+      if (this.passage?.arms==='petal' && s.stage!==3) {
+        if(s.active && this.releasedStar!==s.seq) {
+          this.releasedStar=s.seq
+          this.stars.find(star=>!star.root.visible)?.launch(this.hero.base,p.facing,this.enemies,this.lock.target,
+            (s.spec.damage??0)*(1+.045*(this.passage.level-1)),s.stage,s.seq)
+        }
+      } else if (hand !== 'offhand') this.sampleWeaponSweep(this.heroSweep, s.seq * 2, followup)
       if (hand !== 'main' && this.hero.offhandSweep)
         this.sampleWeaponSweep(this.hero.offhandSweep, s.seq * 2 + 1, followup)
     }
     if (oldStage === 3 && s.stage !== oldStage)
       this.slow = Math.min(this.slow, TUNE.combat.riposteEndRelease)
+    for (const star of this.stars) star.advance(world,this.physics,this.enemies,this.onStar)
     this.director.update(this.worldTime, p.pos, this.enemies)
     for (const e of this.enemies) {
       e.rig.setHitFlash(e.materialFlash)

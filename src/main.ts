@@ -23,6 +23,10 @@ import { Session } from './flow/session'
 import { Opening } from './cinematic/opening'
 import type { MapMount } from './maps/mount'
 import { ordinaryMotion } from './maps/types'
+import { loadPassage, newPassage, savePassage } from './flow/passage'
+import { getWeaponModule } from './weapons/registry'
+import { Campfire } from './render/campfire'
+import { RoadShrines } from './world/road-shrines'
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!
 type BootOptions = {
   createMap?: (renderer: T.WebGLRenderer, scene: T.Scene) => MapMount
@@ -35,7 +39,10 @@ export async function boot(sound: Sound, { createMap, status }: BootOptions = {}
   let mount: MapMount | undefined
   try {
     await Promise.all([initPhysics(), loadActors()])
-    mount = createMap?.(film.renderer, scene)
+    if (!createMap && new URLSearchParams(location.search).get('journey')==='1') {
+      const { buildRoad }=await import('./world/road')
+      mount=buildRoad(film.renderer,scene)
+    } else mount = createMap?.(film.renderer, scene)
     await startMountedGame(sound, film, scene, mount, status)
   } catch (error) {
     try { mount?.dispose() } finally { film.renderer.dispose() }
@@ -47,24 +54,42 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   const gameplay = new T.Group(), camera = new ChaseCamera(), input = new Input(canvas)
   scene.add(gameplay)
   const map = mount?.map
+  const campaign = map?.id==='road'
+  let passage = campaign ? loadPassage() : null
+  if (campaign && !passage) {
+    const first=newPassage()
+    if(savePassage(first,null)) passage=first
+    else passage=loadPassage()
+  }
+  if (campaign && (!passage || passage.phase==='clear')) {
+    location.replace('./')
+    return
+  }
   if (map) camera.camera.far = 320
   const physics = mount ? new Physics({
     world: mount.physics, height: (x, z) => mount.map.height(x, z),
     spawn: mount.map.getSpawn().at, size: mount.map.size ?? 256, movement: input => mount.map.movement?.(input) ?? ordinaryMotion,
   }) : new Physics()
   const effects = new Effects(gameplay, physics.height),
-    game = new Run(gameplay, physics, input, effects, sound, map),
+    game = new Run(gameplay, physics, input, effects, sound, map, getWeaponModule(passage?.arms), passage??undefined),
     session = new Session(game),
     world = map ? null : new World(scene, film.renderer, physics),
     fauna = world ? new Fauna(scene) : null,
     ui = new Interface(session, camera, film, world ?? mount ?? null),
     opening = world ? new Opening(scene, game.sound) : null,
-    hands = new FirstPersonRig(game.hero),
     enemyVisibility = new EnemyVisibility(),
     horizon = new HorizonSilhouettes(scene, film.renderer.extensions.has('WEBGL_multi_draw')),
     entry = new EntryShot(),
     titleCam = new T.PerspectiveCamera(48, 1, 0.09, map ? 320 : chapterVistaDistance)
   if (fauna) game.onClash = (at) => fauna.startle(at)
+  const shrines=game.crossing ? new RoadShrines(scene,physics,game) : null
+  const fire=game.crossing ? new Campfire(scene,physics) : null
+  let hands=new FirstPersonRig(game.hero)
+  game.onEquip=hero=>{
+    hands.dispose()
+    hands=new FirstPersonRig(hero)
+    camera.camera.add(hands.root)
+  }
   camera.camera.add(hands.root)
   scene.add(camera.camera)
   const resize = () => {
@@ -169,6 +194,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   }
   let qa: typeof import('./game/replay') | undefined
   const query = new URL(location.href).searchParams
+  if (import.meta.env.DEV && query.get('qa')==='journey' && passage)
+    Object.assign(window,{ crossingReview:{game,session,film,camera} })
   const inspectTraveler = import.meta.env.DEV && query.get('qa') === 'traveler'
   const fastReplay = import.meta.env.DEV && query.has('fast') && query.get('qa') === 'acceptance'
   if (inspectTraveler && world) {
@@ -183,7 +210,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   let running = false, closing = false
   let frameTime = 0
   const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
-  const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening'
+  const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening' &&
+    !(session.camp?.phase==='fire' && game.mode==='won')
   const frame = (stamp: number) => {
     if (frames > 0 && !qa && game.mode === 'title' && stamp - prev < 15) return
     const started = performance.now()
@@ -279,7 +307,11 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       const poseAlpha = game.mode === 'play' && game.stop <= 0 ? alpha : 1
       position.lerpVectors(physics.previous, physics.pos, poseAlpha)
       game.hero.root.position.copy(position)
-      game.hero.poseHistory.display(poseAlpha)
+      const resting=game.mode==='won' && session.camp?.phase==='fire'
+      if (resting) {
+        visualTime+=dt
+        game.hero.update(dt,physics.pos,fire?.heading(physics.pos) ?? .85,0,true,0)
+      } else game.hero.poseHistory.display(poseAlpha)
 
       for (const e of game.enemies) {
         e.rig.root.visible = !e.released
@@ -312,9 +344,9 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
         cameraOptions.hitShake > camera.impact ? game.contactFeedback.direction : game.hitDirection,
         cameraOptions,
       )
-      game.hero.root.visible = !camera.eyeView
-      hands.update(camera.eyeView)
-      active = camera.camera
+      game.hero.root.visible = resting || !camera.eyeView
+      hands.update(!resting && camera.eyeView)
+      active = fire ? fire.view(position,camera.camera,resting,dt) : camera.camera
       if (entering) entry.start(titleCam, camera.camera)
       if (entry.active) {
         active = entry.move(Math.min(raw, .15), camera.camera, physics)
@@ -359,6 +391,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       map.drainSounds?.()
     }
     active.updateMatrixWorld()
+    shrines?.update(sceneTime)
+    fire?.update(sceneTime,position,active)
     foregroundFade.anchor.value.copy(position)
     foregroundFade.anchor.value.y += 1.17
     foregroundFade.strength.value = active === camera.camera && !camera.eyeView && game.mode === 'play'
@@ -387,7 +421,7 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
     } finally {
       horizon.restore()
       enemyVisibility.restore()
-      game.hero.poseHistory?.restore()
+      if (game.mode!=='won' || session.camp?.phase!=='fire') game.hero.poseHistory?.restore()
       for (const enemy of game.enemies) enemy.rig.poseHistory?.restore()
     }
     film.cpuFrame = performance.now() - started
@@ -423,6 +457,10 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   status?.('正在预热场景光影…')
   game.hero.batch.sync()
   await film.warm(scene, titleCam)
+  if (passage) {
+    game.start(passage.seed)
+    if (passage.phase==='fire') game.flow.go('won')
+  }
   prev = performance.now()
   frame(prev)
   wake()

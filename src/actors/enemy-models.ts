@@ -9,7 +9,7 @@ type Paint = { tint: number; bind: Bind; shade: number }
 type Body = Sculpture<Paint>
 type Profile = readonly [y: number, width: number, depth: number, z?: number]
 const mark = (tint: number, bind: Bind, shade = 1): Paint => ({ tint, bind, shade })
-const templates = new Map<EnemyKind, T.Group>()
+const templates = new Map<string, T.Group>()
 
 function joint(parent: T.Object3D, name: string, at: Point = [0, 0, 0]) {
   const bone = new T.Bone()
@@ -118,8 +118,19 @@ function eyes(head: T.Bone, tint: number, width: number, y: number, z: number) {
   mesh(head, 'VisorSlit', g, m)
 }
 
-function mantle(scene: T.Group, cape: T.Bone, hem: T.Bone, kind: Human) {
-  const art = profiles[kind], body = new Sculpture<Paint>()
+// Province regalia changes the actual cut of the face, collar and mantle.
+const wardens: Record<number,Partial<Record<Exclude<keyof typeof profiles.duelist,'head'>,number>>> = {
+  1:{cloth:0x662022,shade:0x382437,accent:0xe57635,mask:0xf3dcaf,eye:0xff593a,
+    cape:1.09,clothFlare:.26,clothSweep:2.12,width:1.05,hoodLean:-.12},
+  2:{cloth:0xae7744,shade:0x453d42,accent:0x4d847a,mask:0x544935,eye:0xffd477,
+    cape:.75,clothFlare:.22,clothSweep:1.6,width:1.26},
+  3:{cloth:0x284065,shade:0x132533,accent:0x89c9d5,mask:0x4c7183,eye:0xc5fffe,
+    cape:.72,clothFlare:.29,clothSweep:1.68,width:.94,hoodLean:.09},
+  4:{cloth:0x312239,shade:0x1c1826,accent:0xbd2451,mask:0xe4af64,eye:0xff8855,
+    cape:1.12,clothFlare:.29,clothSweep:2.36,width:1.18,hoodLean:0},
+}
+function mantle(scene: T.Group, cape: T.Bone, hem: T.Bone, kind: Human, stage:number) {
+  const art = {...profiles[kind],...wardens[stage]}, body = new Sculpture<Paint>()
   // One draped sheet with a supported shoulder line and two broad folds.
   for (let row = 0, previous: number[] = []; row <= 12; row++) {
     const t = row / 12, fall = T.MathUtils.smoothstep(t,0,.24)
@@ -131,7 +142,7 @@ function mantle(scene: T.Group, cape: T.Bone, hem: T.Bone, kind: Human) {
       const y = 1.417-art.cape*t-.078*u*u*(1-t)+(.085*u-.078*Math.cos(u*4))*t*t
       const z = -.037-(.153+.095*fall+.075*t+fold)*Math.cos(sweep) + (kind==='wisp'?.056*u*t:0)
       const shade = .87+.12*u*u + .07*Math.cos(u*8.7)*t
-      ring.push(body.vertex([x,y,z],mark(kind==='duelist'?art.accent:art.cloth,
+      ring.push(body.vertex([x,y,z],mark(stage>0 && row===11 ? art.mask : kind==='duelist'?art.accent:art.cloth,
         [cape,hem,T.MathUtils.smoothstep(t,.23,.89)],shade)))
     }
     for (let i = 0; row && i < 18; i++) {
@@ -154,8 +165,8 @@ function limb(body: Body, { port, x, z, rows, bind, tints }: Limb) {
   body.cap(rings[rings.length - 1], [x,y-.009,z+offset], mark(tints.at(-1)!,bind.at(-1)!))
 }
 
-function humanoid(scene: T.Group, kind: Human) {
-  const art = profiles[kind], heavy = kind === 'guardian', boss = kind === 'duelist'
+function humanoid(scene: T.Group, kind: Human, stage:number) {
+  const art = {...profiles[kind],...wardens[stage]}, heavy = kind === 'guardian', boss = kind === 'duelist'
   const pelvis = joint(scene, 'Pelvis', [0,.84,0]), chest = joint(pelvis, 'Chest', [0,.04,0])
   const head = joint(chest, 'Head', [0,.60,.025])
   const cape = joint(chest, 'Cape', [0,.45,-.034])
@@ -188,7 +199,10 @@ function humanoid(scene: T.Group, kind: Human) {
     for (let n=0; n<ring.length; n++) {
       const vertex = ring[n], [x,h,depth] = body.points[vertex]
       const tip = i >= 13 && i <= 15 && (n === 10 || n === 14)
-      if (tip && boss) body.points[vertex] = [x*1.43,h+(i===14?.135:.040),depth-.031]
+      if (stage===1 && i===14) body.points[vertex]=[x*2.05,h-.089,depth*1.64]
+      else if (stage===3 && tip) body.points[vertex]=[x*1.78,h+(i===14?.22:.05),depth-.087]
+      else if (stage===4 && i===15) body.points[vertex]=[x*1.55,h+.16-.14*Math.abs(Math.sin(n*Math.PI/4)),depth]
+      else if (tip && boss) body.points[vertex] = [x*1.43,h+(i===14?.135:.040),depth-.031]
       else if (tip && heavy) body.points[vertex] = [x*1.08,h+(i===15?.076:.024),depth]
       else if (i === 6 && heavy) body.points[vertex] = [x,h+.054*Math.abs(x)/.4,depth]
     }
@@ -232,7 +246,7 @@ function humanoid(scene: T.Group, kind: Human) {
   }
   bindBody(scene,body,heavy?.81:.92,heavy?.09:boss?.07:0)
   eyes(head,art.eye,heavy?.141:boss?.111:.106,(heavy?.119:boss?.161:.132),.034+.149*headDepth)
-  mantle(scene,cape,hem,kind)
+  mantle(scene,cape,hem,kind,stage)
 }
 
 function beast(scene: T.Group) {
@@ -295,13 +309,14 @@ function beast(scene: T.Group) {
   mesh(head,'BeastEyes',eye,glow)
 }
 
-export function buildEnemy(kind: EnemyKind) {
-  let template = templates.get(kind)
+export function buildEnemy(kind: EnemyKind, stage=0) {
+  const key=kind+'-'+stage
+  let template = templates.get(key)
   if (!template) {
     template = new T.Group()
     if (kind === 'beast') beast(template)
-    else humanoid(template,kind)
-    templates.set(kind,template)
+    else humanoid(template,kind,stage)
+    templates.set(key,template)
   }
   return clone(template)
 }

@@ -90,9 +90,14 @@ export class Enemy {
   private dormantClock = 0
   private lastSide = 0
 
-  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number, groundHeight = height) {
-    this.rig = new Rig(kind)
-    this.spec = foes[kind]
+  constructor(public id: number, public kind: EnemyKind, x: number, z: number, public slot: number, groundHeight = height,
+    private readonly encounter?: {stage:number;boss:string}) {
+    this.rig = new Rig(kind,undefined,encounter?.boss ? encounter.stage : 0)
+    const base=foes[kind]
+    this.spec = encounter ? { ...base, name:encounter.boss || base.name,
+      rank:encounter.boss ? 'boss' as const : base.rank,
+      hp:encounter.boss ? 225+encounter.stage*20 : Math.round(base.hp*(1.05+.045*encounter.stage)),
+      speed:base.speed*(1.035+.009*encounter.stage), damage:base.damage+1+Math.floor(encounter.stage/2) } : base
     this.hp = this.spec.hp
     this.attack = attacks[kind][0]
     this.pos.set(x, groundHeight(x, z), z)
@@ -272,6 +277,10 @@ export class Enemy {
   }
 
   private chooseAttack(distance: number, behind: boolean) {
+    if (this.encounter?.boss && this.kind==='duelist' && this.encounter.stage>0) {
+      const pattern = this.encounter.stage===1 ? [1,0,1,2] : this.encounter.stage===3 ? [0,4,2,1,5] : [2,4,1,5,0,3]
+      if (!this.second || distance<=4.1) return attacks.duelist[pattern[this.serial%pattern.length]]
+    }
     if (this.camp === 0 || this.trialTier === 0) return attacks.roamer[0]
     if (this.trialTier === 2) {
       const cycle = this.serial % 4

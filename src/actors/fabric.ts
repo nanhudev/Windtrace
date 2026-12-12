@@ -73,13 +73,13 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     const flare = ease(0,.38,t)
     const opening = 1.35 - .50*ease(.15,1,u)*Math.sin(Math.PI*t)**2
     const theta = u*opening
-    const fold = .016*Math.sin(3*theta-.35+.55*t)*t**.8
-    const width = (.366+.048*t*t+fold)*Math.sin(theta)
+    const fold = .024*Math.sin(4*theta-.22+.44*t)*t**.92
+    const width = (.366+.106*t*t+fold)*Math.sin(theta)
     const depth = .061-(.251+.018*Math.sin(Math.PI*t)+fold)*Math.cos(theta)-.062*u*u
-    const hem = .029*Math.abs(u)**1.7+.017*Math.sin(Math.PI*u)
+    const hem = .052*u*u+.009*Math.sin(Math.PI*u)
     const shoulder = pin.y-.046
     return new Vector3(pin.x+(width-pin.x)*flare,
-      shoulder+(-.991-shoulder)*t+hem*t*t,pin.z-.019+(depth-pin.z+.019)*flare)
+      shoulder+(-1.028-shoulder)*t+hem*t*t,pin.z-.019+(depth-pin.z+.019)*flare)
   }
   for (let fan=0;fan<fanCount;fan++) {
     let previous = new Vector3()

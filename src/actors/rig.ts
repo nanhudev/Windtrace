@@ -15,6 +15,7 @@ import { PoseHistory } from './pose-history'
 import { EnemyMotion, type EnemyFrame } from './enemy-motion'
 import { attacks } from '../game/enemy-attacks'
 import { buildEnemy } from './enemy-models'
+import { links } from '../weapons/arsenal'
 export type Kind = 'traveler' | 'roamer' | 'beast' | 'guardian' | 'duelist' | 'wisp'
 export type Pose =
   | 'idle'
@@ -52,6 +53,8 @@ export class Rig {
   carry: Carry
   scabbard?: Scabbard
   private ownedMaterials = new Set<T.Material>()
+  private lash?: T.Object3D[]
+  private stretch=0
   private neutralArms: { bone: T.Object3D; rotation: T.Quaternion }[] = []
   get exposed() {
     if (this.kind === 'traveler' && !this.scabbard)
@@ -114,12 +117,12 @@ export class Rig {
   lastPose: Pose = 'idle'
   readonly offhandSweep?: Sweep
   private updateEyes?: (clock: number, focus: number, parry: number) => void
-  constructor(public kind: Kind, readonly weaponModule = getWeaponModule('katana')) {
+  constructor(public kind: Kind, readonly weaponModule = getWeaponModule('katana'), warden=0) {
     this.carry=new Carry(kind==='traveler' ? weaponModule : undefined)
     const avatar=kind==='traveler'?buildTraveler():undefined
     const clips=avatar?.animations ?? [new T.AnimationClip('Idle', 1, []), new T.AnimationClip('Run', 1, [])]
     const materials = new Map<T.Material, T.Material>()
-    this.model=avatar?avatar.scene:buildEnemy(kind as Exclude<Kind,'traveler'>)
+    this.model=avatar?avatar.scene:buildEnemy(kind as Exclude<Kind,'traveler'>,warden)
     this.root.add(this.model)
     const kit = avatar ? template(weaponModule) : undefined
     if (avatar && kit) {
@@ -173,6 +176,10 @@ export class Rig {
         o.receiveShadow = true
       }
     })
+    if (avatar && weaponModule.id==='chain') {
+      this.lash=Array.from({length:links},(_,i)=>this.nodes['Link'+i])
+      this.poseChain(0,0)
+    }
     if (this.nodes.Sheath && this.nodes.Weapon && (!avatar || kit?.scabbardMesh))
       this.scabbard = new Scabbard(
         this.root,
@@ -265,7 +272,22 @@ export class Rig {
       this.impactPitch.step(0, dt), this.impactRoll.step(0, dt), action, sequence,
     )
     this.updateEyes?.(this.clock, pose === 'guard' || pose === 'cut' ? 1 : 0, clamp(this.motion.parryLift.value, 0, 1))
+    if (this.lash) this.poseChain(dt,pose==='cut' ? phase : 0)
     this.sampleBlade()
+  }
+  private poseChain(dt:number,t:number) {
+    const open=T.MathUtils.smoothstep(t,.06,.27)*(1-T.MathUtils.smoothstep(t,.55,.93))
+    this.stretch=T.MathUtils.damp(this.stretch,open,open>this.stretch?58:24,dt)
+    const span=.32+1.43*this.stretch
+    const sway=.044+.049*this.stretch
+    for(let i=0;i<links;i++) {
+      const node=this.lash![i], u=(i+.5)/links
+      node.position.set(sway*Math.sin(u*Math.PI),0,.1+span*u)
+      node.scale.z=span/(links*.102)
+      node.rotation.set(0,Math.atan(sway*Math.PI*Math.cos(u*Math.PI)/span),i%2*1.57+.44)
+    }
+    this.nodes.ChippedSteel.position.z=.10+span
+    this.nodes.BladeTip.position.z=.30+span
   }
   trackGuard(base?: T.Vector3, tip?: T.Vector3) {
     this.traveler?.trackGuard(base, tip)

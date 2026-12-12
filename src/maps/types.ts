@@ -50,7 +50,7 @@ export interface MapFrame {
   readonly footstep?: boolean
 }
 export interface WorldMapModule {
-  readonly id: MapId
+  readonly id: MapId | 'road'
   readonly name: string
   readonly subtitle?: string
   readonly size?: number

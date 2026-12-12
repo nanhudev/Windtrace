@@ -1,5 +1,6 @@
 import { type PerspectiveCamera, Vector3 } from 'three'
 import { clamp, TUNE } from '../core/config'
+import { chapters } from '../flow/passage'
 import { chapterArea, atOverlook } from '../game/chapter-story'
 import { MeadowInscriptions } from '../game/inscriptions'
 import { overlookSite } from '../world/chapter'
@@ -111,18 +112,20 @@ export class HUD {
     }
     this.lastTime = g.elapsed
     this.root.style.setProperty('--reveal', clamp01((entry - .42) / .58).toFixed(3))
-    const danger = clamp01(1 - 4 * g.hp / TUNE.health)
+    const danger = clamp01(1 - 4 * g.hp / g.healthCap)
     this.root.style.setProperty('--danger', (danger > 0 ? .09 + danger * .25 : 0).toFixed(3))
     this.root.classList.toggle('still', settings.reducedFlash)
-    health(this.life, this.player, g.hp, TUNE.health, dt)
+    health(this.life, this.player, g.hp, g.healthCap, dt)
+    this.life.setAttribute('aria-valuemax',String(g.healthCap))
     this.life.setAttribute('aria-valuenow', String(g.hp))
-    this.lifeText.textContent = g.hp + ' / ' + TUNE.health
+    this.lifeText.textContent = g.hp + ' / ' + g.healthCap
     this.markPosture(this.posture, g.defense.posture, g.defense.broken > 0)
 
     this.locale.hidden = !g.practice && g.fighting
     if (!this.locale.hidden) {
       this.region.textContent = g.practice ? g.trial.lesson.name : g.area
-      this.counter.textContent = g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
+      this.counter.textContent = g.crossing?.cleared ? '守关已破 · 靠近篝火休整' : g.crossing ? '第 '+(g.crossing.profile.stage+1)+' 境　'+(g.crossing.index+1)+' / '+g.crossing.sites.length
+        : g.map ? '探索测试' : g.practice ? g.trial.progress + ' / ' + g.trial.lesson.goal : '残敌 ' + g.remaining
       this.markWayfinding(g, camera)
     }
     this.markZone(g, dt, entry)
@@ -169,7 +172,7 @@ export class HUD {
   }
 
   private markZone(g: Run, dt: number, entry: number) {
-    if (!g.practice && !g.map) {
+    if (!g.practice && !g.map && !g.crossing) {
       const p = g.physics.pos
       const quiet = entry >= .92 && !this.locale.hidden && g.ending === 0
       const mark = this.readings.update(p.x, p.z, g.completed, quiet, dt, g.inscriptions)
@@ -199,8 +202,8 @@ export class HUD {
       this.lastZone = this.nextZone
       this.zoneTime = 2.4
       this.zoneTitle.textContent = this.lastZone
-      this.zoneSubtitle.lang = g.practice ? 'zh-CN' : 'en'
-      this.zoneSubtitle.textContent = g.map ? g.map.subtitle ?? '' : g.practice ? g.trial.lesson.help : chapterArea(g.physics.pos.x, g.physics.pos.z, g.region).subtitle
+      this.zoneSubtitle.lang = g.practice || g.passage ? 'zh-CN' : 'en'
+      this.zoneSubtitle.textContent = g.passage ? chapters[g.passage.stage].verse : g.map ? g.map.subtitle ?? '' : g.practice ? g.trial.lesson.help : chapterArea(g.physics.pos.x, g.physics.pos.z, g.region).subtitle
     }
     this.zoneTime = Math.max(0, this.zoneTime - dt)
     const fade = Math.min(clamp01((2.4 - this.zoneTime)/.32),
@@ -212,14 +215,15 @@ export class HUD {
   private markWayfinding(g: Run, camera: PerspectiveCamera) {
     const pos = g.physics.pos
     const guide = this.guidance.parentElement!
-    if (g.map || g.practice || (g.completed && atOverlook(pos.x, pos.z))) {
+    if (!g.crossing && (g.map || g.practice || (g.completed && atOverlook(pos.x, pos.z)))) {
       guide.hidden = true
       return
     }
     const next = journeyOrder.find(camp => g.enemies.some(e => e.camp === camp && e.hp > 0))
     const toOverlook = g.completed && !g.inscriptions.has('bearings')
-    const destination = toOverlook ? [overlookSite.x, overlookSite.z] : next === undefined ? undefined : camps[next].center
-    const label = toOverlook ? '北崖风标' : next === undefined ? '' : camps[next].name
+    const site=g.crossing?.cleared ? {...g.crossing.camp,label:'篝火'} : g.crossing?.current
+    const destination = site ? [site.x,site.z] : toOverlook ? [overlookSite.x, overlookSite.z] : next === undefined ? undefined : camps[next].center
+    const label = site ? site.label : toOverlook ? '北崖风标' : next === undefined ? '' : camps[next].name
     guide.hidden = !destination
     if (!destination) return
 
@@ -240,6 +244,7 @@ export class HUD {
       (e.alert || strategy === 'always' && e.pos.distanceToSquared(g.physics.pos) < 18 ** 2))
     this.boss.hidden = !boss
     if (boss) {
+      this.boss.querySelector('span')!.textContent=boss.spec.name
       health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)
       this.markPosture(this.bossPosture, boss.posture, boss.state === 'broken')
     } else if (this.bossMeter.hp > 0) this.bossMeter = freshMeter(0)

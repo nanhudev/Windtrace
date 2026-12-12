@@ -1,4 +1,5 @@
 import './ui/style.css'
+import { enterPassage } from './flow/passage'
 import { Sound } from './game/audio'
 import { JourneyStore, summarizeJourney } from './flow/persistence'
 import { titleMarkup } from './ui/menu'
@@ -24,12 +25,13 @@ function open(event: MouseEvent) {
   if (!button || button.disabled) return
   event.stopImmediatePropagation()
   if (requested) return
+  if (button.dataset.action==='passage') return enterPassage()
   sound.init()
   requested = button.dataset.action
   requestAnimationFrame(() => { void enter() })
 }
 
-if (import.meta.env.DEV) void enter()
+if (import.meta.env.DEV || new URLSearchParams(location.search).has('journey')) void enter()
 else {
   const save = new JourneyStore()
   ui.className = 'mode-title'

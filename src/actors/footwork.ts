@@ -104,9 +104,11 @@ export class Footwork {
         foot.at.lerpVectors(foot.from, goal, ease(u))
         // A short lifted step skims the ground. At speed the heel folds up
         // early and extends into the plant before the support foot changes.
-        const liftPhase = u + .08 * Math.sin(Math.PI * u) * pace
+        const liftPhase = u + .125 * Math.sin(Math.PI * u) * pace
+        const arc = Math.sin(Math.PI*u)
+        foot.at.addScaledVector(sideAxis, side*arc*arc*(drive ? .032 : .021*pace))
         foot.at.y += Math.sin(Math.PI * liftPhase) ** 1.4 *
-          (drive ? .11 : .067 + .24 * pace * (1 - .26 * stance))
+          (drive ? .11 : .061 + .26 * pace * (1 - .26 * stance))
       } else if (mode === REST || plantStrength < .38) {
         foot.at.lerp(goal, 1 - Math.exp(-(8 + 6 * brake) * dt))
         foot.normal.lerp(surfaceUp, 1 - Math.exp(-20 * dt)).normalize()

@@ -281,7 +281,7 @@ export class CombatSignals {
         ember.vel.y += .28+.44*Math.sin(i*2.4)
         ember.vel.setLength(profile.speed*reach)
       }
-      this.glint(at,direction,true,.86,true)
+      this.glint(at,direction,true,1.12,true)
       return
     }
     for (let i = 0; i < amount; i++) {

@@ -1,4 +1,5 @@
 import { katanaModule } from './katana'
+import { arsenal } from './arsenal'
 import type { WeaponModuleSpec } from './module'
 
 const modules = new Map<string, WeaponModuleSpec>()
@@ -35,3 +36,4 @@ export function getWeaponModule(id='katana') {
   return result
 }
 registerWeaponModule(katanaModule)
+for (const module of arsenal) registerWeaponModule(module)

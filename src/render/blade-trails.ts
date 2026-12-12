@@ -71,16 +71,16 @@ void main() {
     // Taper both ends by physical distance. A shaded inner lip keeps the
     // bright edge legible against snow and the white cape.
     float brush = smoothstep(0.,.55,travel)*reserve;
-    float band = .023 + brush*(.105+.052*weight+.025*heat);
+    float band = .030 + brush*(.161+.065*weight+.025*heat);
     float wash = (1.-smoothstep(.018,band,depth))*smoothstep(-.006,.014,depth);
     float lip = filament(depth-.030, .011)*brush;
     float afterEdge = filament(depth-band*.76,.0038)*brush;
-    float glint = rim*(.94*wet+.38*(1.-wet)*brush);
-    float mist = max(.38*lip,.28*wash*brush);
-    float wisp = afterEdge*(.10+.26*gaps);
+    float glint = rim*(1.12*wet+.55*(1.-wet)*brush);
+    float mist = max(.43*lip,.42*wash*brush);
+    float wisp = afterEdge*(.18+.38*gaps);
     float light = max(glint,wisp);
     vec3 silver = mix(playerEdge,playerHot,heat);
-    color = mix(playerSmoke,silver*(1.2+.85*wet),light/max(.001,light+mist));
+    color = mix(mix(playerSmoke,silver,.29),silver*(1.4+1.18*wet),light/max(.001,light+mist));
     alpha = min(.98,light+mist);
   } else {
     float fiber = sin(travel*15.0 + r*20.0) * .005;
