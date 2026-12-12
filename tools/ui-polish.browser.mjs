@@ -203,7 +203,8 @@ async function auditViewport(size) {
     assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - size.width / 2) < 1)
     assert.ok(bounds.y > size.height / 2 && bounds.y + bounds.height < size.height)
     assert.ok((await page.locator('.battle-copy').boundingBox()).y > bounds.y + bounds.height)
-    assert.equal(await page.locator('.weapon-slot[data-weapon="slash"]:visible').count(), 1)
+    assert.equal(await page.locator('.weapon-slot:visible').count(),0)
+    assert.equal(await page.locator('.vital [role=meter]:visible').count(),2)
     assert.equal(await page.locator('.vital .learned-mark, #hud .wind-seal').count(), 0)
     assert.ok(await page.evaluate(() => window.uiAudit.game.film >= .85))
     const parrySeam = await measureCornerSeams()
@@ -214,10 +215,12 @@ async function auditViewport(size) {
 
     await action('continue').click()
     // Keep the real enemy attack, death animation and result route while shortening the setup.
-    await page.evaluate(() => { window.uiAudit.game.hp = 6 })
-    await page.keyboard.down('w')
-    await page.waitForTimeout(2350)
-    await page.keyboard.up('w')
+    await page.evaluate(() => {
+      const g=window.uiAudit.game, foe=g.enemies.find(e=>e.camp===0 && e.hp>0)
+      g.hp=6
+      g.physics.reset(foe.pos.x,foe.pos.z+2.9)
+      foe.wake()
+    })
     await page.locator('#ui.mode-lost').waitFor({ state: 'visible' })
     await page.getByRole('heading', { name: '止步于风中' }).waitFor({ state: 'visible' })
     await page.locator('.round-highlight').waitFor({ state: 'visible' })

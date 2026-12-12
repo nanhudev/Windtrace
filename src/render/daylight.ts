@@ -198,9 +198,14 @@ export function daylight(mat: T.Material, style: Style = 'surface', hit = { valu
       outgoingLight+=mix(${enemy ? 'vec3(.21,.126,.050)' : 'vec3(.058,.077,.089)'},vec3(.78,.70,.52),metalnessFactor)*rim;` +
         (enemy ? `
       float warmEdge = fresnel * smoothstep(-.43,.52,dot(normal,keyView));
-      outgoingLight += vec3(.65,.35,.12)*warmEdge*.30;
-      outgoingLight += vec3(.68,.22,.058)*fresnel*enemyStance;
-      outgoingLight = mix(outgoingLight, vec3(1.55,1.43,1.20), .79*enemyHit);` : '')
+      // Keep a broad local-colour midtone in shadow and separate it from the
+      // cool terminator. Bright grazing light is confined to the outer edge.
+      float band=smoothstep(-.22,.08,dot(normal,keyView));
+      vec3 clothLight=diffuseColor.rgb*mix(vec3(.45,.52,.69),vec3(1.30,1.17,1.02),band);
+      outgoingLight=mix(outgoingLight,clothLight,.36*(1.-metalnessFactor));
+      outgoingLight += vec3(.67,.46,.20)*warmEdge*warmEdge*.32;
+      outgoingLight += vec3(.61,.16,.03)*fresnel*enemyStance;
+      outgoingLight += (vec3(.32,.22,.11)+outgoingLight*.63)*enemyHit;` : '')
           : ''
     s.fragmentShader = s.fragmentShader.replace(
       '#include <opaque_fragment>',

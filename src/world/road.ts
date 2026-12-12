@@ -6,12 +6,13 @@ import type { WorldMapModule, Waypoint } from '../maps/types'
 import { hash, noise, random, smooth } from '../maps/shared/terrain'
 import { stride, roadX, blendAt, roadHeight } from './road-profile'
 import { roadside } from './roadside'
+import { RoadTrees, type TreeSite } from './road-trees'
 
 // Meadow, red forest, sand sea, ice pass and the town below the ash cloud.
 const sky = [0x82b7ca,0xdf9a68,0xffc887,0xb6d1e3,0x9d8785].map(c=>new T.Color(c))
 const grass=[0x8cb455,0xa3592c,0xd79d57,0xcee3e9,0x514850].map(c=>new T.Color(c))
 const path=[0xc7ac73,0x9d7656,0xe6b36a,0x91b4c9,0x867369].map(c=>new T.Color(c))
-const crown=[0x344f30,0xa6240d,0xb57343,0x294550,0x403a40]
+
 const tint=(colors:T.Color[],f:number,out:T.Color)=>out.copy(colors[Math.floor(f)]).lerp(colors[Math.ceil(f)],f%1)
 const origin:Waypoint={id:'road',name:'风息草原',at:[0,roadHeight(0,0),0],look:[-2,-25]}
 
@@ -62,12 +63,13 @@ function landscape(scene:T.Scene,world:RAPIER.World) {
 }
 
 // Each biome is built in its own group to cull distant scenery as a unit.
-function province(stage:number,world:RAPIER.World) {
+function province(stage:number,world:RAPIER.World,trees:RoadTrees) {
+  const sites:TreeSite[]=[]
   const root=new T.Group(), rng=random(9517+stage*123)
   const clay=new T.MeshStandardMaterial({roughness:.89,flatShading:true})
   const brush=new T.Object3D()
   const chunks=new Map<T.BufferGeometry,Array<[T.Matrix4,T.Color]>>()
-  const box=new T.BoxGeometry(),rock=new T.DodecahedronGeometry(1,0), trunk=new T.CylinderGeometry(.29,.55,1,7)
+  const box=new T.BoxGeometry(),rock=new T.DodecahedronGeometry(1,0)
   const spire=new T.ConeGeometry(1,1,8), slab=new T.CylinderGeometry(.86,1,1,7)
   function add(g:T.BufferGeometry,x:number,y:number,z:number,w:number,h:number,d:number,c:number,yaw=0,tilt=0) {
     brush.position.set(x,y,z);brush.rotation.set(0,yaw,tilt);brush.scale.set(w,h,d);brush.updateMatrix()
@@ -97,26 +99,13 @@ function province(stage:number,world:RAPIER.World) {
       solid(x,y,z,scale*.57,h*.81)
     } else {
       const h=scale*(stage===1?4.4:3.15)
-      add(trunk,x,y+.4*h,z,.24*scale,h,.24*scale,0x43342b,i)
+      sites.push({x,y,z,scale})
       solid(x,y,z,.14*scale,h*.81)
-      for(let j=0;j<4;j++) {
-        if(stage===3) {
-          const r=scale*(1.07-.178*j),snow=0.035+.074*hash(i,j)
-          add(spire,x,y+h*(.42+.17*j),z,r,h*.52,r,crown[stage],i)
-          add(spire,x,y+h*(.42+.17*j+snow),z,r*.95,h*.45,r*.95,0xd9e8ee,i)
-        } else {
-          const leaf=stage===1?(j===2?0xef6413:i%3?0xbe2b0f:0x66441b):(i%3?0x4f752c:0x6b8b44)
-          const phase=j*2.2+i, spread=scale*(1.48-j*.31)
-          const px=x+spread*Math.sin(phase),pz=z+spread*Math.cos(phase)
-          const py=y+h*(.64+.104*j)
-          add(trunk,(px+x)/2,py-.55*scale,(pz+z)/2,.12*scale,Math.hypot(spread,1.1*scale),.14*scale,
-            0x4c352b,phase-Math.PI/2,-Math.atan2(spread,1.1*scale))
-          add(rock,px,py,pz,1.49*scale,.57*scale,1.26*scale,leaf,j)
-          add(rock,px,py+.32*scale,pz,1.22*scale,.36*scale,1.08*scale,stage===1?0xdb5822:0x91ac4b,j+.12)
-        }
-      }
+      // Keep the seeded layout of every subsequent collision and landmark.
+      for(let draw=0;draw<(stage===3?9:13);draw++)rng()
     }
   }
+  trees.grow(root,stage,sites)
   for(let i=0;i<38;i++){
     const z=south-rng()*stride, x=(i%2?1:-1)*(52+rng()*33),y=roadHeight(x,z)
     add(rock,x,y,z,12+rng()*18,18+rng()*49,16+rng()*11,stage===3?0x9cb2c0:0x514f4b,i)
@@ -205,6 +194,7 @@ function province(stage:number,world:RAPIER.World) {
 function createRoad():WorldMapModule {
   const bands:T.Group[]=[]
   const skyColor=new T.Color(),haze=new T.Color(0xffeaca),wind={value:0}
+  const trees=new RoadTrees(wind)
   const fog=new T.FogExp2(0xd7dbc5,.009)
   const sun=new T.DirectionalLight(0xffe8c1,2.65),hemi=new T.HemisphereLight(0xd8eeff,0xd4a883,1.26)
   const disk=new T.Mesh(new T.SphereGeometry(243,40,22),new T.ShaderMaterial({
@@ -227,6 +217,12 @@ function createRoad():WorldMapModule {
   const pos=new T.Float32BufferAttribute(new Float32Array(speeds.length*3),3)
   particles.setAttribute('position',pos)
   const dust=new T.Points(particles,new T.PointsMaterial({size:.049,color:0xffe5a6,transparent:true,opacity:.72,depthWrite:false}))
+  dust.material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 radial=gl_PointCoord-.5;
+      diffuseColor.a*=1.-smoothstep(.045,.25,dot(radial,radial));
+      #include <opaque_fragment>`)
+  }
   dust.frustumCulled=false
   for(let i=0;i<speeds.length;i++)speeds[i]=hash(i,7)
   return {
@@ -243,7 +239,7 @@ function createRoad():WorldMapModule {
       renderer.shadowMap.enabled=true
       scene.add(sun,sun.target,hemi,disk,dust)
       for(let s=0;s<5;s++){
-        const biome=province(s,world)
+        const biome=province(s,world,trees)
         biome.add(roadside(s,wind))
         bands.push(biome)
         scene.add(biome)
@@ -272,7 +268,7 @@ function createRoad():WorldMapModule {
       }
       pos.needsUpdate=true
     },
-    dispose(){particles.dispose();sun.shadow.dispose()},
+    dispose(){trees.dispose();particles.dispose();sun.shadow.dispose()},
   }
 }
 export function buildRoad(renderer:T.WebGLRenderer,scene:T.Scene) {

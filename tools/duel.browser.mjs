@@ -306,7 +306,7 @@ export async function verifyDuel(page, url) {
     assert.ok(open > 0)
     assert.ok(slow >= .39)
   }
-  assert.deepEqual(check.arrow, { cue: true, reflected: true, hp: 100, damage: 27 })
+  assert.deepEqual(check.arrow, { cue: true, reflected: true, hp: 100, damage: 38 })
   assert.deepEqual(check.altar, { isolated: true, boss: true, outsider: 'returning', attack: false })
   assert.deepEqual(check.opening, { window: 1.8, posture: 1, broken: 0 })
   assert.ok(check.finisher.hp >= 89 && check.finisher.foeHP < 20)

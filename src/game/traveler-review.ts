@@ -15,7 +15,9 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     const p=g.physics.pos
     g.hero.traveler!.fabric.present()
     const active=typeof view==='string'?(view==='play'?chase.camera:camera):view
-    if(view==='play')chase.update(1/60,p,g.physics.vel.length(),g.input,g.physics,g.film,g.hitDirection,{ drawn: g.hero.carry.state === 'drawn', target: g.cameraTarget, locked: !!g.lock.target })
+    if(view==='play')chase.update(1/60,p,g.physics.vel.length(),g.input,g.physics,g.film,g.hitDirection,{ drawn: g.hero.carry.state === 'drawn', target: g.cameraTarget, locked: !!g.lock.target,
+      returnAge:g.returnAge,returnFocus:g.returnFocus,returnBearing:g.returnBearing,returnStrength:1,
+      boss:g.practice ? undefined : g.enemies.find(e=>e.spec.rank==='boss' && e.alert && e.hp>0) })
     else if(typeof view==='string') {
       const local=view==='front'?[-1.62,1.38,3.24]:view==='sword'?[-2.85,1.63,2.39]:[1.58,1.62,-2.95]
       g.hero.root.localToWorld(camera.position.set(local[0],local[1],local[2]))
@@ -27,6 +29,6 @@ export function installTravelerReview(g:Run,world:World,ui:Interface,film:Film,c
     ui.update(1/60,active);renderFilm(active,g.elapsed)
 
   }
-  Object.assign(window,{travelerReview:{g,step,render,film}})
+  Object.assign(window,{travelerReview:{g,step,render,film,chase}})
   render('front')
 }

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import type { EnemyKind } from './enemy'
 import { Sculpture, type Point } from './sculpt-surface'
+import { veil } from './veil'
 
 type Human = Exclude<EnemyKind, 'beast'>
 type Bind = readonly [T.Bone, T.Bone?, number?]
@@ -70,7 +71,9 @@ function solid(parent: T.Object3D, name: string, axis: 'up' | 'front', rows: rea
 function weapon(hand: T.Bone, kind: Human) {
   const w = joint(hand, 'Weapon')
   joint(w, 'BladeBase', [0, 0, .14])
-  const iron = finish(0x697775, .4, .72), wood = finish(0x312d2a, .86)
+  const iron = finish(0xc3d6db, .32, .65), wood = finish(0x312d2a, .86)
+  iron.emissive.setHex(0x1f333e)
+  iron.emissiveIntensity=.6
   if (kind === 'guardian') {
     solid(w, 'HammerHaft', 'front', [[-.32,.026,.027],[-.29,.04,.04],[.93,.041,.039],[1.28,.039,.039]], 8, wood)
     const head = joint(w, 'HammerHead', [0, 0, 1.27])
@@ -97,14 +100,14 @@ function weapon(hand: T.Bone, kind: Human) {
 }
 
 const profiles = {
-  roamer: { cloth:0x647052, shade:0x39413a, accent:0xaa7752, mask:0x262d27, eye:0xebac62,
-    width:.97, shell:.86, head:[.94,.92,.83], hoodLean:.079, cape:.58, clothSweep:1.94, clothFlare:.095 },
-  guardian: { cloth:0x828a7a, shade:0x454c45, accent:0xa2a592, mask:0x595e52, eye:0xf3bc7f,
-    width:1.23, shell:.48, head:[1.11,1.01,.70], hoodLean:.021, cape:.55, clothSweep:1.21, clothFlare:.10 },
-  duelist: { cloth:0x343a40, shade:0x2e3033, accent:0x913e39, mask:0xb6aa91, eye:0x91ddcf,
-    width:1.02, shell:.72, head:[1.07,.99,1.03], hoodLean:-.014, cape:.88, clothSweep:1.83, clothFlare:.16 },
-  wisp: { cloth:0x426e66, shade:0x2b423e, accent:0x6f998b, mask:0x456c62, eye:0xa0d8ba,
-    width:.88, shell:.88, head:[.86,.90,1.13], hoodLean:-.076, cape:.96, clothSweep:2.10, clothFlare:.20 },
+  roamer: { cloth:0x487253, shade:0x182933, accent:0xe29646, mask:0xe5ca92, eye:0xff9442,
+    width:.95, shell:.84, head:[.94,.92,.82], hoodLean:.034, cape:.64, clothSweep:2.19, clothFlare:.14 },
+  guardian: { cloth:0x43617a, shade:0x192538, accent:0xd7a348, mask:0xb9cbc7, eye:0xffb32c,
+    width:1.18, shell:.41, head:[1.09,1.01,.81], hoodLean:0, cape:.69, clothSweep:1.48, clothFlare:.12 },
+  duelist: { cloth:0x203651, shade:0x10172b, accent:0xcb3443, mask:0xeec36e, eye:0xffdc72,
+    width:.97, shell:.84, head:[1.01,.99,.99], hoodLean:-.014, cape:1.02, clothSweep:2.1, clothFlare:.19 },
+  wisp: { cloth:0x148583, shade:0x232244, accent:0x91f1cf, mask:0xe2fff2, eye:0x54ffda,
+    width:.84, shell:.9, head:[.86,.90,.93], hoodLean:-.04, cape:1.12, clothSweep:2.19, clothFlare:.23 },
 } as const
 
 function eyes(head: T.Bone, tint: number, width: number, y: number, z: number) {
@@ -120,36 +123,104 @@ function eyes(head: T.Bone, tint: number, width: number, y: number, z: number) {
 
 // Province regalia changes the actual cut of the face, collar and mantle.
 const wardens: Record<number,Partial<Record<Exclude<keyof typeof profiles.duelist,'head'>,number>>> = {
-  1:{cloth:0x662022,shade:0x382437,accent:0xe57635,mask:0xf3dcaf,eye:0xff593a,
+  1:{cloth:0xa02738,shade:0x211836,accent:0xff843c,mask:0xffebcf,eye:0xff593a,
     cape:1.09,clothFlare:.26,clothSweep:2.12,width:1.05,hoodLean:-.12},
-  2:{cloth:0xae7744,shade:0x453d42,accent:0x4d847a,mask:0x544935,eye:0xffd477,
+  2:{cloth:0xab542d,shade:0x1b2c43,accent:0x24b59c,mask:0xffdb81,eye:0xffd477,
     cape:.75,clothFlare:.22,clothSweep:1.6,width:1.26},
-  3:{cloth:0x284065,shade:0x132533,accent:0x89c9d5,mask:0x4c7183,eye:0xc5fffe,
+  3:{cloth:0x244897,shade:0x101d35,accent:0x3ccedd,mask:0xd0f4ff,eye:0xc5fffe,
     cape:.72,clothFlare:.29,clothSweep:1.68,width:.94,hoodLean:.09},
-  4:{cloth:0x312239,shade:0x1c1826,accent:0xbd2451,mask:0xe4af64,eye:0xff8855,
+  4:{cloth:0x503061,shade:0x170e29,accent:0xe51e4c,mask:0xffcb68,eye:0xff8855,
     cape:1.12,clothFlare:.29,clothSweep:2.36,width:1.18,hoodLean:0},
 }
 function mantle(scene: T.Group, cape: T.Bone, hem: T.Bone, kind: Human, stage:number) {
   const art = {...profiles[kind],...wardens[stage]}, body = new Sculpture<Paint>()
-  // One draped sheet with a supported shoulder line and two broad folds.
-  for (let row = 0, previous: number[] = []; row <= 12; row++) {
-    const t = row / 12, fall = T.MathUtils.smoothstep(t,0,.24)
+  const stone=kind==='guardian', noble=kind==='duelist'
+  for (let row = 0, previous: number[] = []; row <= 22; row++) {
+    const t = row / 22, fall = T.MathUtils.smoothstep(t,0,.23)
     const ring: number[] = []
-    for (let col = 0; col <= 18; col++) {
-      const u = (col - 9) / 9, sweep = u * art.clothSweep
-      const fold = Math.cos(u*8.7)*.020*t*t
-      const x = Math.sin(sweep)*(.175+.085*fall+art.clothFlare*t)*art.width
-      const y = 1.417-art.cape*t-.078*u*u*(1-t)+(.085*u-.078*Math.cos(u*4))*t*t
-      const z = -.037-(.153+.095*fall+.075*t+fold)*Math.cos(sweep) + (kind==='wisp'?.056*u*t:0)
-      const shade = .87+.12*u*u + .07*Math.cos(u*8.7)*t
-      ring.push(body.vertex([x,y,z],mark(stage>0 && row===11 ? art.mask : kind==='duelist'?art.accent:art.cloth,
-        [cape,hem,T.MathUtils.smoothstep(t,.23,.89)],shade)))
+    for (let col = 0; col <= 40; col++) {
+      const u = (col - 20) / 20, sweep = u * art.clothSweep
+      const pleat=Math.cos(u*(stone?18:14)+t*.84)
+      const fold=pleat*(stone?.012:.034)*t
+      const edge=stone?.046*Math.round(pleat):noble?.14*u-.071*Math.cos(u*5):
+        kind==='wisp'?.24*Math.sin(u*7):.06*u+.099*Math.sin(u*5)+.052*Math.cos(u*34)
+      const x = Math.sin(sweep)*(.174+.11*fall+art.clothFlare*t+fold)*art.width
+      const y = 1.447-art.cape*t-.097*u*u*(1-t)+edge*t*t
+      const z = -.037-(.153+.104*fall+.119*t+fold)*Math.cos(sweep) + (kind==='wisp'?.095*u*t:0)
+      const shade = .82+.13*u*u+.17*pleat*t
+      const dye = row===21 || col===1 || col===39 ? (noble?0xfdd17a:art.accent) :
+        row<5 ? art.shade : noble && Math.abs(u)>.46 ? art.accent : art.cloth
+      ring.push(body.vertex([x,y,z],mark(dye,[cape,hem,T.MathUtils.smoothstep(t,.23,.89)],shade)))
     }
-    for (let i = 0; row && i < 18; i++) {
+    for (let i = 0; row && i < 40; i++) {
       body.indices.push(previous[i], ring[i], ring[i+1], previous[i], ring[i+1], previous[i+1])
     }
     previous = ring
   }
+  // Cut the short mantle, gorget and coat onto the same skin. Fold shadows
+  // and edging have dedicated loops so the colour never smears into the body.
+  const chest=cape.parent as T.Bone,pelvis=chest.parent as T.Bone
+  const trim=noble ? 0xffcc65 : stone ? 0xf5b34e : art.accent
+  function panel(n:number,m:number,make:(angle:number,t:number)=>[Point,Paint],span=Math.PI){
+    let prior:number[]=[]
+    for(let row=0;row<=m;row++){
+      const ring=Array.from({length:n+1},(_,col)=>body.vertex(...make((col/n*2-1)*span,row/m)))
+      if(row)for(let i=0;i<n;i++)body.indices.push(prior[i],ring[i],ring[i+1],prior[i],ring[i+1],prior[i+1])
+      prior=ring
+    }
+  }
+  // A bevelled shoulder shell follows each upper arm independently of the
+  // central bib. Keep the inside open to leave room for the forearm.
+  if(stone){
+    const rock=stage===2?0xdd9241:0x809c9a
+    const inset=stage===2?0x169e90:0x425e73
+    for(const side of [-1,1]){
+      const arm=scene.getObjectByName(side===1?'ArmL':'ArmR') as T.Bone
+      const profile=[[.105,.058],[.088,.143],[.057,.189],[-.08,.198],[-.099,.201],
+        [-.109,.202],[-.143,.193],[-.153,.19],[-.165,.152]]
+      panel(16,8,(a,t)=>{
+        const [h,r]=profile[Math.round(t*8)]
+        const edge=Math.round(t*8)
+        const facet=(f:number)=>Math.sign(f)*Math.abs(f)**.58
+        const x=facet(Math.cos(a)),z=facet(Math.sin(a))
+        return [[side*(.303+r*x),1.32+h+.035*x+.014*z,r*z],
+          mark(edge===4 || edge===7 ? trim : edge===5 || edge===6 ? inset : edge===8?art.shade:rock,
+            [chest,arm,.34+.57*t],.74+.23*x+.17*z)]
+      },1.97)
+    }
+    panel(32,12,(a,t)=>{
+      const x=Math.sin(a),z=Math.cos(a), ridge=Math.abs(x)
+      const y=1.48-t*(.357-.18*ridge)
+      const edge=t>.90?trim:t>.76?inset:art.shade
+      return [[x*(.171+.141*t),y,z*(.165+.076*Math.sin(t*2)+.028*(1-ridge))],
+        mark(edge,[chest],.86+.22*(1-ridge))]
+    })
+  }else panel(48,12,(a,t)=>{
+    const over=T.MathUtils.smoothstep(t,0,.76)
+    const x=Math.sin(a),z=Math.cos(a)
+    const contour=(f:number)=>Math.sign(f)*Math.abs(f)**.88
+    const scallop=.012*Math.sin(7*a+.7)
+    const y=1.482-.247*t+t*t*(.101*Math.abs(x)+scallop+.042*x)
+    const edge=t>.90 ? trim : t<.13 || noble ? art.shade : kind==='roamer'?0xc28b46:0x66cbbb
+    return [[contour(x)*(.154+.221*over)*art.width,y,contour(z)*(.171+.095*over+scallop*t)],
+      mark(edge,[chest],.79+.12*Math.cos(6*a)+.12*t)]
+  })
+  // Two separate skirts with an open stride. The inner edges ride the
+  // matching thigh while the waist stays under the belt.
+  for(const side of [-1,1]){
+    const thigh=scene.getObjectByName(side===1?'ThighL':'ThighR') as T.Bone
+    panel(22,16,(a,t)=>{
+      const angle=a+side*1.63,pleat=Math.cos(6*a+side*.5)
+      const x=Math.sin(angle)*(.255+.095*t+.016*pleat*t)
+      const y=.965-t*(stone?.36:noble?.59:.415)+t*t*(.078*Math.cos(a*2)+.022*pleat)
+      const z=Math.cos(angle)*(.218+.092*t+.014*pleat*t)
+      const hem=t>.91 || Math.abs(a)>1.23
+      return [[x,y,z],mark(hem?trim:t<.19?art.shade:stone?art.cloth:noble?art.accent:art.cloth,
+        [pelvis,thigh,T.MathUtils.smoothstep(t,.07,.68)*.99],.8+.19*pleat)]
+    },1.32)
+  }
+  panel(32,8,(a,t)=>[[Math.sin(a)*.236,1.012-.10*t+.012*Math.sin(a),Math.cos(a)*.181],
+    mark(t===0||t===1?trim:art.shade,[pelvis],.9)])
   // The open hem is separate from the closed surface used for cut caps.
   bindBody(scene,body,.94,0,true)
 }
@@ -173,47 +244,46 @@ function humanoid(scene: T.Group, kind: Human, stage:number) {
   const hem = joint(cape, 'CapeHem', [0,-art.cape*.68,-.071])
   const body = new Sculpture<Paint>()
   const torso: readonly Profile[] = [
-    [.741,.201,.118],[.814,.22,.151],[.911,.225,.149],[1.024,.202,.143],
-    [1.161,.249,.164],[1.240,.273,.177],[1.355,.296,.166,-.008],[1.401,.217,.139,-.011],
-    [1.445,.132,.109],[1.491,.115,.109,.021],[1.514,.128,.129,.029],
-    [1.563,.165,.145,.039],[1.636,.182,.150,.034],[1.686,.176,.147,.023],
-    [1.748,.150,.126,-.014],[1.812,.101,.092,-.044],[1.864,.043,.051,-.071],
+    [.723,.19,.113],[.826,.188,.115],[.919,.175,.12],[.992,.173,.123],
+    [1.115,.208,.145],[1.231,.261,.18],[1.342,.292,.182,-.009],[1.407,.226,.162,-.02],
+    [1.449,.166,.139],[1.489,.121,.12,.018],[1.523,.104,.114,.022],
+    [1.574,.132,.12,.032],[1.631,.151,.136,.029],[1.703,.156,.139,.014],
+    [1.756,.147,.137,-.009],[1.799,.117,.109,-.029],[1.833,.064,.071,-.042],
   ]
   const [headWidth, headDepth, headHeight] = art.head
   const rings = torso.map(([y,w,d,z = 0], i) => {
     const crown = Math.max(0,(i - 13) / 3)
     const height = i < 10 ? y : 1.491 + (y-1.491)*headHeight
-    const shoulder = heavy && i >= 5 && i <= 6 ? 1.13 : 1
-    const brim = heavy && i >= 11 ? 1.1 + crown*.43 : boss && i >= 12 ? 1.16 : 1
+    const shoulder = heavy && i >= 4 && i <= 7 ? [1.06,1.09,1.12,1.14][i-4] : 1
+    const brim = heavy && i >= 11 ? 1.09 + crown*.24 : 1
     const ring = body.ring([art.hoodLean*crown,height,z], w*(i < 9 ? art.width*shoulder : headWidth*brim),
-      d*(i < 9 ? art.width : headDepth),16,'up',angle => {
+      d*(i < 9 ? art.width : headDepth),32,'up',angle => {
       const front = -Math.sin(angle)
       const visor = i >= 10 && i <= 13 && front > (heavy ? .55 : .69)
       const breast = heavy && i >= 4 && i <= 7 && front > .27
       const collar = !heavy && i === 8
-      const tint = visor ? art.mask : breast || collar ? art.accent : i < 3 ? art.shade : art.cloth
+      const tint = visor || breast || i<4 ? art.shade : collar ? art.accent : art.cloth
       const bind: Bind = i < 3 ? [pelvis] : i === 3 ? [pelvis,chest,.60] :
         i === 8 ? [chest,head,.18] : i === 9 ? [chest,head,.57] : i >= 10 ? [head] : [chest]
       return mark(tint,bind,(.91+.11*front)* (i === 8 ? .87 : 1))
     }, i <= 9 ? art.shell : heavy ? .53 : boss ? .66 : .79)
     for (let n=0; n<ring.length; n++) {
       const vertex = ring[n], [x,h,depth] = body.points[vertex]
-      const tip = i >= 13 && i <= 15 && (n === 10 || n === 14)
-      if (stage===1 && i===14) body.points[vertex]=[x*2.05,h-.089,depth*1.64]
-      else if (stage===3 && tip) body.points[vertex]=[x*1.78,h+(i===14?.22:.05),depth-.087]
-      else if (stage===4 && i===15) body.points[vertex]=[x*1.55,h+.16-.14*Math.abs(Math.sin(n*Math.PI/4)),depth]
-      else if (tip && boss) body.points[vertex] = [x*1.43,h+(i===14?.135:.040),depth-.031]
-      else if (tip && heavy) body.points[vertex] = [x*1.08,h+(i===15?.076:.024),depth]
-      else if (i === 6 && heavy) body.points[vertex] = [x,h+.054*Math.abs(x)/.4,depth]
+      const fold=Math.cos(n*Math.PI*.375+i*.38)
+      if(i<8){
+        const ridge=heavy ? .018*Math.cos(n*Math.PI*.5) : .055*fold
+        body.points[vertex]=[x*(1+ridge),h+(heavy && i===6?.145*Math.abs(x):.007*fold),
+          depth*(1+ridge)+(i>=4 && depth>0?.025*(1-Math.abs(x)*2):0)]
+      }
     }
     return ring
   })
-  const legs = [ {start:14,span:4}, {start:6,span:4} ]
-  const arms = [ {start:14,span:4}, {start:6,span:4} ]
+  const legs = [ {start:28,span:8}, {start:12,span:8} ]
+  const arms = [ {start:28,span:8}, {start:12,span:8} ]
   for (let i = 1; i < rings.length; i++)
     body.band(rings[i-1],rings[i], i === 1 ? legs : i === 6 ? arms : [])
   body.cap(rings[0],[0,.72,0],mark(art.shade,[pelvis]),true)
-  body.cap(rings.at(-1)!,[art.hoodLean*1.24,1.491+.415*headHeight,-.097],mark(art.cloth,[head]))
+  body.cap(rings.at(-1)!,[art.hoodLean,1.491+.361*headHeight,-.049],mark(art.cloth,[head]))
   const shoulder = heavy ? .293 : .261
   for (const side of [-1,1]) {
     const id = side < 0 ? 'R' : 'L'
@@ -221,21 +291,21 @@ function humanoid(scene: T.Group, kind: Human, stage:number) {
     const thigh = joint(pelvis,'Thigh'+id,[side*.128,-.015,0])
     const shin = joint(thigh,'Shin'+id,[0,-.37,0])
     const foot = joint(shin,'Foot'+id,[0,-.35,0])
-    limb(body,{ port:body.port(rings[0],rings[1],legs[hole].start,4), x:side*.128,z:0,
-      rows:[[.701,.098,.109],[.607,.091,.098],[.51,.079,.089,.015],[.453,.073,.079,.016],
-        [.389,.075,.083,.01],[.255,.063,.067,-.013],[.157,.061,.066],[.105,.066,.103,.035],[.07,.064,.124,.047]],
+    limb(body,{ port:body.port(rings[0],rings[1],legs[hole].start,8), x:side*.128,z:0,
+      rows:[[.684,.113,.134],[.597,.121,.137],[.499,.115,.12,.013],[.44,.094,.1,.019],
+        [.376,.079,.081,.018],[.239,.069,.071,-.016],[.149,.05,.057],[.096,.065,.107,.047],[.057,.068,.131,.061]],
       bind:[[pelvis,thigh,.72],[thigh],[thigh,shin,.20],[thigh,shin,.53],[thigh,shin,.90],[shin],
         [shin,foot,.33],[foot],[foot]],
       tints:[art.shade,art.shade,art.cloth,art.cloth,art.shade,art.shade,art.shade,art.shade,art.shade] })
     const arm = joint(chest,'Arm'+id,[side*shoulder,.43,0])
     const fore = joint(arm,'Fore'+id,[0,-.285,0])
     const hand = joint(fore,'Hand'+id,[0,-.26,0])
-    const upper = heavy?.118:boss?.103:.086
-    limb(body,{ port:body.port(rings[5],rings[6],arms[hole].start,4), x:side*shoulder,z:0,
-      rows:[[1.204,upper,.104],[1.13,upper*.88,.092],[1.073,.076,.077],[1.026,.066,.071],
-        [.967,.067,.071],[.849,.061,.061],[.788,.055,.056],[.747,.059,.061,.01],[.707,.048,.058,.013]],
+    const upper = heavy?.148:boss?.104:.096
+    limb(body,{ port:body.port(rings[5],rings[6],arms[hole].start,8), x:side*shoulder,z:0,
+      rows:[[1.212,upper,upper*1.16],[1.144,upper*1.12,upper*1.17],[1.086,upper*.89,upper*.94],[1.035,.075,.078],
+        [.988,upper*.82,upper*.82],[.845,.057,.06],[.801,.046,.052],[.754,.062,.064,.013],[.708,.044,.05,.026]],
       bind:[[arm,chest,.12],[arm],[arm,fore,.17],[arm,fore,.59],[fore],[fore],[fore,hand,.27],[hand],[hand]],
-      tints:[art.cloth,art.cloth,art.cloth,art.shade,art.shade,art.shade,art.shade,art.mask,art.mask] })
+      tints:[art.cloth,art.cloth,art.cloth,art.shade,art.shade,art.shade,art.accent,art.shade,art.shade] })
     if (side < 0) weapon(hand,kind)
   }
   if (kind === 'roamer' || boss) {
@@ -245,12 +315,13 @@ function humanoid(scene: T.Group, kind: Human, stage:number) {
       [-length*.67,.067,.030,.035],[-.27,.080,.034,.011],[.104,.080,.035]],8,finish(boss?0x282b2d:0x494438,.77),.62)
   }
   bindBody(scene,body,heavy?.81:.92,heavy?.09:boss?.07:0)
-  eyes(head,art.eye,heavy?.141:boss?.111:.106,(heavy?.119:boss?.161:.132),.034+.149*headDepth)
+  veil(head,kind,stage,art.mask,art.shade)
+  eyes(head,art.eye,heavy?.141:boss?.111:.106,(heavy?.119:boss?.161:.132),.072+.149*headDepth)
   mantle(scene,cape,hem,kind,stage)
 }
 
 function beast(scene: T.Group) {
-  const blue = 0x526d70, dark = 0x354a4b, bone = 0x9c9c84
+  const blue = 0x295464, dark = 0x162f40, bone = 0xe3dbc5
   const chest = joint(scene,'Chest',[0,.82,0]), head = joint(chest,'Head',[0,.15,.449])
   const tail = joint(chest,'Tail',[0,.048,-.50]), end = joint(tail,'TailTip',[0,.12,-.91])
   joint(head,'BladeBase',[0,-.023,.20])
@@ -258,41 +329,36 @@ function beast(scene: T.Group) {
   const body = new Sculpture<Paint>()
   type Back = readonly [z:number,y:number,w:number,d:number,bind:Bind]
   const back: readonly Back[] = [
-    [-1.49,.99,.021,.031,[end]],[-1.34,.99,.061,.05,[tail,end,.76]],
-    [-1.10,1.00,.073,.062,[tail,end,.24]],[-.83,.945,.101,.078,[tail]],
-    [-.61,.90,.14,.133,[chest,tail,.48]],[-.48,.88,.202,.199,[chest]],
-    [-.25,.871,.236,.23,[chest]],[-.11,.831,.205,.211,[chest]],
-    [.11,.875,.237,.249,[chest]],[.245,.899,.275,.257,[chest]],
-    [.471,.899,.247,.256,[chest]],[.565,.943,.202,.219,[chest,head,.43]],
-    [.636,.986,.182,.191,[head]], [.743,.993,.185,.151,[head]],
-    [.842,.957,.155,.103,[head]],[.938,.951,.095,.065,[head]],
-    [.995,.929,.07,.046,[head]],
+    [-1.61,.93,.019,.024,[end]],[-1.384,1.02,.087,.116,[tail,end,.76]],
+    [-1.12,1.068,.111,.132,[tail,end,.24]],[-.842,.972,.089,.081,[tail]],
+    [-.63,.932,.143,.136,[chest,tail,.48]],[-.474,.871,.222,.23,[chest]],
+    [-.245,.885,.206,.193,[chest]],[-.09,.903,.174,.204,[chest]],
+    [.078,.89,.227,.256,[chest]],[.238,.897,.281,.302,[chest]],
+    [.482,.946,.265,.319,[chest]],[.553,1.006,.217,.256,[chest,head,.43]],
+    [.621,1.021,.178,.174,[head]], [.724,.99,.163,.138,[head]],
+    [.838,.956,.123,.077,[head]],[.967,.941,.087,.062,[head]],
+    [1.036,.922,.055,.041,[head]],
   ]
   const rings = back.map(([z,y,w,d,bind],i) => {
-    const ring = body.ring([0,y,z],w,d,16,'front',angle => {
+    const ring = body.ring([0,y,z],w,d,32,'front',angle => {
       const sky = Math.sin(angle)
       return mark(i > 11 && sky > -.32 && i < 16 ? bone : sky > -.52 && i > 3 && i < 12 ? blue : dark,
         bind,.94 + .14*sky)
     }, i > 11 ? .71 : .97)
-    if (i === 12 || i === 13)
-      for (const side of [2,6]) {
-        const j = ring[side], [x,h,depth] = body.points[j]
-        body.points[j] = [x*1.15,h+(i===12?.217:.082),depth-.12]
-      }
     return ring
   })
-  const ports = [{start:8,span:3},{start:13,span:3}]
+  const ports = [{start:16,span:6},{start:26,span:6}]
   // The flanks branch into four limbs, with the belly between their roots.
   for (let i = 1; i < rings.length; i++) body.band(rings[i-1],rings[i],i===6||i===10?ports:[])
-  body.cap(rings[0],[0,.99,-1.55],mark(dark,[end]),true)
-  body.cap(rings.at(-1)!,[0,.92,1.018],mark(dark,[head]))
+  body.cap(rings[0],[0,.91,-1.65],mark(dark,[end]),true)
+  body.cap(rings.at(-1)!,[0,.92,1.058],mark(dark,[head]))
   for(const [id,x,z] of [['FR',-.206,.358],['FL',.206,.358],['BR',-.206,-.366],['BL',.206,-.366]] as const) {
     const front = id[0] === 'F'
     const leg = joint(chest,'Leg'+id,[x,-.063,z])
     const knee = joint(leg,'Knee'+id,[0,-.306,front?-.022:-.065])
     const paw = joint(knee,'Paw'+id,[0,-.332,front?.045:.078])
     const band = front ? 10 : 6, hinge = front ? -.022 : -.065, pad = front ? .023 : .013
-    limb(body,{ port:body.port(rings[band-1],rings[band],ports[x<0?0:1].start,3),x,z,
+    limb(body,{ port:body.port(rings[band-1],rings[band],ports[x<0?0:1].start,6),x,z,
       rows:[[.61,front?.114:.123,front?.118:.144,-.024],[.53,.089,.092,hinge*.65],
         [.452,.062,.078,hinge],[.39,.057,.059,hinge-.011],[.29,.046,.045,hinge+.014],
         [.18,.04,.037,pad],[.12,.052,.067,pad+.032],[.078,.058,.087,pad+.047]],
@@ -300,7 +366,8 @@ function beast(scene: T.Group) {
       tints:[blue,blue,blue,dark,dark,dark,dark,dark] })
   }
   bindBody(scene,body,.87,.035)
-  const glow = new T.MeshStandardMaterial({color:0xffb866,emissive:0xffb866,emissiveIntensity:.68,side:T.DoubleSide})
+  veil(head,'beast',0,bone,dark)
+  const glow = new T.MeshStandardMaterial({color:0x87ffee,emissive:0x43eedf,emissiveIntensity:.83,side:T.DoubleSide})
   const eye = new T.BufferGeometry()
   const vertices: number[] = []
   for (const s of [-1,1]) vertices.push(s*.181,.048,.268,s*.167,.035,.358,s*.182,.018,.317)

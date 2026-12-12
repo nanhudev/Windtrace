@@ -14,7 +14,8 @@ try {
   for(const kit of ['katana','reed','rime','petal','dusk','chain']){
     await page.evaluate(arms=>{
       localStorage.setItem('windtrace.preferences.v1',JSON.stringify({quality:1,lookMode:'drag',muted:true}))
-      localStorage.setItem('windtrace.passage.v1',JSON.stringify({stage:0,phase:'fight',seed:128,arms,
+      const stage=Math.max(0,['katana','reed','rime','petal','dusk'].indexOf(arms))
+      localStorage.setItem('windtrace.passage.v1',JSON.stringify({stage,phase:'fight',seed:128,arms,heir:arms==='chain'?'chain':undefined,
         arts:[],level:1,kills:0,parries:0,seconds:0,rev:0}))
     },kit)
     await page.goto(url+'/?journey=1&qa=journey&kit='+kit)
@@ -25,6 +26,7 @@ try {
       // Only stage the sparring partner. Inputs, animation, sweep and damage
       // use the running game, including flight time for the ranged module.
       const g=crossingReview.game,p=g.physics.pos,e=g.enemies[0]
+      if(g.hero.weaponModule.id!==kit) throw Error('unexpected equipped kit: '+g.hero.weaponModule.id)
       const range=kit==='petal'?6:kit==='chain'?1.98:1.33
       e.pos.copy(p);e.pos.z-=range
       e.pos.y=g.physics.height(e.pos.x,e.pos.z)

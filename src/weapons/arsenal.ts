@@ -25,17 +25,17 @@ const ready:Record<Kit,{hand:Triple;angles:Triple;bank:number}>={
 // Diamond facets, with a different distal taper for each silhouette.
 function facet(length:number, width:number, heavy:boolean) {
   const pos:number[]=[], uv:number[]=[], index:number[]=[]
-  const section=heavy ? [[0,.54],[.08,.97],[.13,.72],[.76,1],[.91,.85],[1,0]]
-    : [[0,.94],[.13,1],[.76,.70],[.94,.45],[1,0]]
+  const section=heavy ? [[0,.58],[.07,.98],[.12,.74],[.17,.78],[.65,.93],[.79,1.07],[.91,.78],[1,.01]]
+    : [[0,.73],[.065,1.17],[.17,.93],[.53,.81],[.78,.62],[.94,.39],[1,.01]]
   for (const [t,s] of section) {
-    for (let i=0;i<4;i++) {
-      pos.push(Math.sin(i*Math.PI/2)*width*s, Math.cos(i*Math.PI/2)*width*.34*s, .11+(length-.11)*t)
-      uv.push(i/4,t)
+    for (let i=0;i<8;i++) {
+      pos.push(Math.sin(i*Math.PI/4)*width*s, Math.cos(i*Math.PI/4)*width*(i%2?.23:.37)*s, .11+(length-.11)*t)
+      uv.push(i/8,t)
     }
   }
-  for(let j=0;j<section.length-1;j++) for(let i=0;i<4;i++){
-    const a=j*4+i,b=j*4+(i+1)%4
-    index.push(a,a+4,b,b,a+4,b+4)
+  for(let j=0;j<section.length-1;j++) for(let i=0;i<8;i++){
+    const a=j*8+i,b=j*8+(i+1)%8
+    index.push(a,a+8,b,b,a+8,b+8)
   }
   const geo=new BufferGeometry()
   geo.setAttribute('position',new Float32BufferAttribute(pos,3))
@@ -72,26 +72,41 @@ function visual(id:Kit) {
   return {weaponMesh:group,sockets:{bladeBase:new Vector3(0,0,.11),bladeTip:new Vector3(0,0,s.length),
     offhandGripAnchor:new Vector3(0,0,-.124)}}
 }
-function adapt(clip:ActionClipSpec,id:Kit):ActionClipSpec {
+// Authored three-beat silhouettes, in actor space. Horizontal span, vertical
+// travel and curvature are independent; signs match the lead foot per beat.
+const phrasing:Record<Kit,{arcs:Triple[]; radius:Triple; tilt:number; lift:number; load:number}>={
+  reed:{arcs:[[2.38,-.58,.08],[-1.83,1.24,-.12],[2.91,-1.42,.18]],radius:[.21,.21,.16],tilt:-.11,lift:.012,load:.69},
+  rime:{arcs:[[2.83,-1.8,.16],[-3.21,.49,-.15],[1.72,-2.22,.24]],radius:[.14,.32,.12],tilt:.14,lift:.041,load:1.09},
+  petal:{arcs:[[1.21,-.64,.13],[-1.39,.48,-.09],[1.09,-1.13,.12]],radius:[.22,.17,.20],tilt:-.17,lift:.03,load:.51},
+  dusk:{arcs:[[1.67,-2.03,.07],[-3.11,1.17,-.07],[3.89,-.58,.24]],radius:[.18,.31,.12],tilt:.17,lift:.085,load:1.34},
+  chain:{arcs:[[3.97,-.32,.13],[-4.12,.94,-.14],[4.91,-.48,.052]],radius:[.27,.19,.15],tilt:.095,lift:0,load:.89},
+}
+function adapt(clip:ActionClipSpec,id:Kit,action?:CombatActionId):ActionClipSpec {
   const s=styles[id], swing=clip.sweep
   const one=!s.grip
+  const style=phrasing[id]
+  const arc=style.arcs[action==='cut1'?0:action==='cut2'?1:action==='cut3'?2:-1]
   const pose:ActionClipSpec={...clip,keyframes:clip.keyframes.map(k=>({
     ...k,twoHandGripWeight:one ? 0 : k.twoHandGripWeight,
-    bones:one && swing ? {...k.bones, ArmL:[.32,-.18,.38], ForeL:[-.64,.15,.09]} : k.bones,
+    bones:swing ? {...k.bones,
+      Spine:[.052*style.load*Math.sin(k.t*Math.PI),style.tilt*Math.cos(k.t*Math.PI),.034*Math.sin(k.t*6.28)],
+      ...(one ? {ArmL:[.28+.32*Math.sin(k.t*5),-.18,.29+.24*Math.sin(k.t*Math.PI)] as Triple,
+        ForeL:[-.62+.21*Math.sin(k.t*5),.15,.09] as Triple}:{})} : k.bones,
     hilt:one ? [k.hilt[0]-.065,k.hilt[1],k.hilt[2]] : k.hilt,
   }))}
   if (!swing || !clip.damage) return pose
   const cast=id==='petal', heavy=id==='dusk', wide=id==='chain'
-  const angle=swing.span*s.arc
-  const rise=swing.rise*(wide ? .32 : cast ? .47 : id==='rime' ? .72 : 1)
+  const angle=arc?.[0]??swing.span*s.arc
+  const rise=arc?.[1]??swing.rise*(wide ? .32 : cast ? .47 : id==='rime' ? .72 : 1)
   const bias=heavy ? -.022 : id==='reed' ? .035 : 0
   return {...pose, duration:clip.duration*s.tempo,damage:clip.damage*s.power,
     crossFade:heavy ? .11:.07,
-    drive:clip.drive && {...clip.drive,load:clip.drive.load*(heavy?1.25:one ? .7:1),
+    drive:clip.drive && {...clip.drive,load:clip.drive.load*style.load,
       hip:clip.drive.hip*s.arc,wrist:clip.drive.wrist/s.tempo},
     rootMotionCurve:clip.rootMotionCurve.map(([t,v,m])=>[t,v*(cast ? .18:wide ? .55:1),m*(cast ? .18:wide ? .55:1)]),
     sweep:{...swing, yaw:swing.yaw+(swing.span-angle)*.5,span:angle,
-      rise,pitch:swing.pitch+(swing.rise-rise)*.5+bias,bow:wide ? .024:swing.bow,
+      rise,pitch:swing.pitch+(swing.rise-rise)*.5+bias,bow:arc?.[2]??(wide ? .024:swing.bow),
+      hiltRadius:style.radius,hiltLift:style.lift+(swing.hiltLift??0),
       hand:cast ? .21:swing.hand,hiltOrigin:[one?-.125:0,heavy?1.19:1.13,.30]},
     events:clip.events.map(e=>e.kind==='hitstop'||e.kind==='cameraImpulse' ?
       {...e,magnitude:(e.magnitude??0)*(heavy?1.25:one ? .7:1)} : e),
@@ -99,7 +114,7 @@ function adapt(clip:ActionClipSpec,id:Kit):ActionClipSpec {
 }
 function moduleFor(id:Kit):WeaponModuleSpec {
   const s=styles[id], actions={...katanaModule.combatActions}, locomotion={...katanaModule.locomotionSet}
-  for(const k of Object.keys(actions) as CombatActionId[]) actions[k]=adapt(actions[k],id)
+  for(const k of Object.keys(actions) as CombatActionId[]) actions[k]=adapt(actions[k],id,k)
   const stance=ready[id]
   for(const k of Object.keys(locomotion) as (keyof typeof locomotion)[]) {
     const pose=adapt(locomotion[k],id)

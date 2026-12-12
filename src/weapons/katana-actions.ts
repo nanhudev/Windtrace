@@ -32,10 +32,10 @@ function stroke(stage: number, wind: Triple, release: Triple, sink: number, impa
     key(0, { Chest:[0,-.025*incoming,0] }, lowGrip, lowBlade, weight),
     // The hips load before the shoulders turn. Give the return its own
     // beat so cancelling into the next action never needs a trip to idle.
-    key(spec.open*.44, { Pelvis:[-.037,.062*incoming,0], Spine:[.026,wind[1]*.22,0],
+    key(spec.open*.39, { Pelvis:[-.041,.078*incoming,0], Spine:[.029,wind[1]*.28,0],
       Chest:[wind[0]*.2,wind[1]*.28,wind[2]*.26], Head:[.013,-wind[1]*.18,0] },
       lowGrip, lowBlade, weight, 'smooth',[-sink*.38*incoming,-sink*.54,-.006]),
-    key(spec.open*.84, { Chest:wind, ClavR:[-.045,0,.07*incoming], ClavL:[.025,0,-.046*incoming],
+    key(spec.open*.89, { Chest:wind, ClavR:[-.055,0,.074*incoming], ClavL:[.035,0,-.051*incoming],
       Pelvis:[-.029, .046*incoming,.023*incoming], Head:[.025,-wind[1]*.40,0] },
       lowGrip, lowBlade, weight, 'anticipate', [-sink*incoming,-sink,.007]),
     key(spec.open+.135, { Chest:release, Spine:[.044,release[1]*.33,0], Head:[-.038,-release[1]*.38,0],
@@ -73,7 +73,7 @@ function stroke(stage: number, wind: Triple, release: Triple, sink: number, impa
   }
 }
 
-const counter = stroke(3,[-.025,-.084,.059],[.044,.104,-.053],.009,.053)
+const counter = stroke(3,[-.074,-.162,.074],[.095,.167,-.098],.027,.072)
 const sheathFrames = [
   key(0,{ Chest:[.015,-.06,.015] },lowGrip,lowBlade,.68),
   key(.14,{ Chest:[.03,-.09,0], ForeL:[-.045,0,0] },[-.22,1.04,.31],[-1.6,-.21,-.52],.26,'snapOut'),
@@ -84,9 +84,9 @@ const sheathFrames = [
 ]
 
 export const katanaActions: Record<CombatActionId, ActionClipSpec> = {
-  cut1:stroke(0,[-.055,-.132,.064],[.082,.12,-.068],.014,.022),
-  cut2:stroke(1,[.074,.113,-.078],[-.070,-.131,.069],.018,.022),
-  cut3:stroke(2,[-.049,-.153,.089],[.069,.158,-.085],.030,.053),
+  cut1:stroke(0,[-.065,-.156,.074],[.086,.14,-.081],.017,.029),
+  cut2:stroke(1,[.084,.132,-.071],[-.080,-.148,.088],.022,.033),
+  cut3:stroke(2,[-.044,-.167,.096],[.097,.175,-.092],.034,.059),
   counter,
   execution:{ ...counter, keyframes:counter.keyframes.map((frame,i) => i === 2 ? {
     ...frame, bones:{ ...frame.bones, Chest:[.10,.13,-.07], Head:[.02,-.05,0] }, pelvisOffset:[0,-.019,.018] } : frame),
@@ -131,10 +131,10 @@ function locomotion(armed: boolean, name: string): ActionClipSpec {
   const weight = armed ? .74 : 0, hand = armed ? 'right_hand' : 'sheathed'
   const speed = name==='Walk' ? .45 : name==='Run' ? .8 : name==='Sprint' ? 1 : 0
   const air = name==='Jump', landing = name==='Land'
-  const low = landing ? -.016 : 0, grip: Triple = [-.23,.988+low,.31-.04*speed]
-  const orient: Triple = [-1.08-.18*speed,-.50+.08*speed,-.31-.10*speed]
+  const low = landing ? -.022 : 0, grip: Triple = [-.23-.043*speed,.988+low-.052*speed,.31-.08*speed]
+  const orient: Triple = [-1.08-.44*speed,-.50+.17*speed,-.31-.18*speed]
   const frame = (t: number, step: number) => key(t,{
-    Chest:[.018*speed+.03*Number(landing),.018*step*speed,.012*step*speed],
+    Chest:[.024*speed+.051*Number(landing),.033*step*speed,.019*step*speed],
     Spine:[.018*Number(air),0,0], Head:[-.02*speed,0,0],
     ThighL:[.034*step*speed,0,-.018], ThighR:[-.034*step*speed,0,.018],
     ForeL:[-.028*speed,0,0], ForeR:[-.028*speed,0,0],

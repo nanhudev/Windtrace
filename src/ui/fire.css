@@ -11,13 +11,23 @@
 .bonfire h2 { font: 400 clamp(28px,5vh,46px)/1.15 var(--song); letter-spacing:.2em; margin: 2.6vh 0 9px; }
 .bonfire p { color:#b4c9c9; font-size:13px; margin:0 0 2vh; }
 .bonfire h3 { font: 400 16px var(--song); letter-spacing:.15em; color:#e5c794; margin:2.2vh 0 1vh; }
-.fire-grid { display:grid; grid-template-columns:1fr 1fr; gap: 6px; }
+.fire-grid { display:grid; grid-template-columns:1fr 1fr; gap: 0 18px; }
 .fire-row {
   display:flex; justify-content:space-between; align-items:center; gap:4px; text-align:left;
-  background:#c6e2df0a; border:1px solid #afc8c627; border-left:2px solid #afc8c657;
-  padding:clamp(8px,1.45vh,13px) 12px; width:100%; transition:background .18s;
+  position:relative; background:none; border:0; border-bottom:1px solid #afc8c62b;
+  padding:clamp(8px,1.45vh,13px) 4px; width:100%; transition:color .18s;
 }
-.fire-row:enabled:hover,.fire-row:focus-visible { background:#c8995730; border-color:#eac48e; }
+.fire-row::after { content:""; position:absolute; inset:auto 0 -1px; height:1px; background:#e6bd7e;
+  transform-origin:left; transform:scaleX(0); transition:transform .25s ease-out; }
+.fire-row:enabled:is(:hover,:focus-visible) { color:#ffdfac; }
+.fire-row:enabled:is(:hover,:focus-visible)::after { transform:scaleX(1); }
+@media (prefers-reduced-motion: no-preference) {
+  #ui:not(.still) .bonfire .fire-grid:has(+ .fire-foot) .fire-row:last-child em { animation:ember-rise .48s ease-out both; }
+  @keyframes ember-rise { from {opacity:0;transform:translateY(4px)} }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fire-row,.fire-row::after { transition:none; }
+}
 .fire-row b { font: 400 17px var(--song); }
 .fire-row em { font: 13px var(--numbers); color:#ffcd86; white-space:nowrap; }
 .fire-row small,.bonfire h3 small { font: 12px/1.46 var(--numbers); color:#aac1c0; letter-spacing:0; }

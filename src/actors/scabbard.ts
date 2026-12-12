@@ -443,6 +443,12 @@ export class Scabbard {
     // The weapon has its own parent during the overlay. Both hands follow the currently posed prop.
     w.getWorldPosition(W)
     reachHand(this.n, 'R', W, rightWeight, this.root)
+    // Enemy arms are shorter than the player's. During their draw attach
+    // the free prop to the solved palm, including the raised entrance pose.
+    if(!this.n.TsukaRear && carry.state==='drawing' && rightWeight===1 && w.parent){
+      hand.getWorldPosition(W)
+      w.position.copy(w.parent.worldToLocal(W))
+    }
     w.getWorldQuaternion(rotation)
     hand.parent!.getWorldQuaternion(inverse).invert()
     hand.quaternion.slerp(inverse.multiply(rotation), rightWeight)

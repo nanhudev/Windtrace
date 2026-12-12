@@ -27,7 +27,6 @@ export class HUD {
   private zoneTime = 0
   private readings = new MeadowInscriptions()
   private life: HTMLElement
-  private lifeText: HTMLElement
   private posture: HTMLElement
   private bossPosture: HTMLElement
   private locale: HTMLElement
@@ -51,11 +50,8 @@ export class HUD {
   constructor(private root: HTMLElement) {
     root.innerHTML = `
       <div class="vital">
-        <div class="vital-label"><span>生命</span><b data-life></b></div>
         <div class="life-line" role="meter" aria-label="生命" aria-valuemin="0" aria-valuemax="${TUNE.health}"><i></i><b></b></div>
-        <div class="vital-posture"><span aria-hidden="true">架势</span>
-          <div class="duel-posture" role="meter" aria-label="主角架势" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-        </div>
+        <div class="duel-posture" role="meter" aria-label="主角架势" aria-valuemin="0" aria-valuemax="100"><i></i></div>
       </div>
       <div class="locale"><strong></strong><small data-count></small>
         <div class="wayfinder"><span data-waypoint></span><span class="wayfinder-arrow" aria-hidden="true">↑</span></div>
@@ -73,7 +69,6 @@ export class HUD {
       <div class="lowlife"></div>`
     const element = (selector: string) => root.querySelector<HTMLElement>(selector)!
     this.life = element('.vital .life-line')
-    this.lifeText = element('[data-life]')
     this.posture = element('.vital .duel-posture')
     this.bossPosture = element('.boss-line .duel-posture')
     this.locale = element('.locale')
@@ -115,10 +110,15 @@ export class HUD {
     const danger = clamp01(1 - 4 * g.hp / g.healthCap)
     this.root.style.setProperty('--danger', (danger > 0 ? .09 + danger * .25 : 0).toFixed(3))
     this.root.classList.toggle('still', settings.reducedFlash)
+    if (g.hp<this.player.hp && !settings.reducedFlash && !this.reducedMotion.matches) {
+      this.life.animate([{filter:'brightness(1.6)',translate:'0 1px'},{filter:'brightness(1)',translate:'0 0'}],
+        {duration:175,easing:'ease-out'})
+    }
     health(this.life, this.player, g.hp, g.healthCap, dt)
     this.life.setAttribute('aria-valuemax',String(g.healthCap))
     this.life.setAttribute('aria-valuenow', String(g.hp))
-    this.lifeText.textContent = g.hp + ' / ' + g.healthCap
+    this.life.setAttribute('aria-valuetext', g.hp + ' / ' + g.healthCap)
+    this.life.classList.toggle('critical', danger>0)
     this.markPosture(this.posture, g.defense.posture, g.defense.broken > 0)
 
     this.locale.hidden = !g.practice && g.fighting
@@ -137,7 +137,9 @@ export class HUD {
     this.markFeedback(g, Boolean(finish))
   }
 
+  private readonly reducedMotion=matchMedia('(prefers-reduced-motion: reduce)')
   private markPosture(node: HTMLElement, posture: number, broken: boolean) {
+    node.classList.toggle('strained', posture>=.8 && !broken)
     node.style.setProperty('--posture', String(posture))
     node.setAttribute('aria-valuenow', String(Math.round(posture * 100)))
     node.classList.toggle('broken', broken)
@@ -149,6 +151,7 @@ export class HUD {
     let showRing = false
     if (g.defense.broken > 0) label = '架势崩溃'
     else if (g.practice && (g.trial.finished || g.trial.wait > 0)) label = g.trial.finished ? '试炼完成' : '通过'
+    else if (g.returning) label='归风'
     else if (counter) {
       label = '精准防反'
       action = canFinish ? '左键 · 处决' : '左键 · 反击'
@@ -230,7 +233,7 @@ export class HUD {
     const dx = destination[0] - pos.x, dz = destination[1] - pos.z
     const distance = Math.round(Math.hypot(dx, dz))
     const range = distance + ' m'
-    const caption = !toOverlook && label === g.area ? range : label + ' · ' + range
+    const caption = !toOverlook && (!site || label === g.area) ? range : label + ' · ' + range
     if (this.guidance.textContent !== caption) this.guidance.textContent = caption
     const description = '前往' + label + '，' + distance + ' 米'
     if (this.guidance.getAttribute('aria-label') !== description) this.guidance.setAttribute('aria-label', description)
@@ -243,6 +246,7 @@ export class HUD {
     const boss = strategy === 'hidden' ? undefined : g.enemies.find(e => e.spec.rank === 'boss' && e.hp > 0 &&
       (e.alert || strategy === 'always' && e.pos.distanceToSquared(g.physics.pos) < 18 ** 2))
     this.boss.hidden = !boss
+    this.boss.classList.toggle('arriving',boss?.state==='intro' && !g.practice)
     if (boss) {
       this.boss.querySelector('span')!.textContent=boss.spec.name
       health(this.boss.querySelector<HTMLElement>('.life-line')!, this.bossMeter, boss.hp, boss.spec.hp, dt)

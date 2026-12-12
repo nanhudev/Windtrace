@@ -2,8 +2,18 @@ import { PerspectiveCamera, Vector3 } from 'three'
 import { TUNE, approach, clamp, damp, deltaAngle } from '../core/config'
 import type { Input } from '../core/input'
 import type { Physics } from '../core/physics'
+import type { Enemy } from '../actors/enemy'
 
-type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; hitLens?: number; hitShake?: number }
+type ShotIntent = { drawn: boolean; target: Vector3 | null; locked?: boolean; targetHeight?: number; hitLens?: number; hitShake?: number
+  returnAge?:number; returnFocus?:Vector3; returnBearing?:number; returnStrength?:number; boss?:Enemy }
+
+function smoothBeat(x:number) { const u=clamp(x,0,1); return u*u*(3-2*u) }
+export function returnShot(t:number) {
+  return smoothBeat(t/.205)*(1-smoothBeat((t-.34)/.44))
+}
+export function entranceShot(t:number) {
+  return smoothBeat(t/.29)*(1-smoothBeat((t-.685)/.315))
+}
 
 export class ChaseCamera {
   camera = new PerspectiveCamera(TUNE.camera.fov, 1, 0.09, TUNE.camera.far)
@@ -108,13 +118,41 @@ export class ChaseCamera {
     this.lag.clampLength(0, 0.24).multiplyScalar(chase)
     this.lag.y = vertical * (1 - eye * 0.8) + kick * (0.062 - 0.04 * eye)
 
-    const yawSin = Math.sin(this.yaw),
-      yawCos = Math.cos(this.yaw),
-      armPitch = this.pitch + TUNE.camera.framingTilt * chase,
+    // Arc around the contact, then give control back without touching input
+    // yaw or bypassing the ordinary near-plane collision solver.
+    const age=scene?.returnAge ?? 1
+    const accent=returnShot(age)*(scene?.returnStrength??0)*chase
+    let azimuth=this.yaw
+    if(accent && scene?.returnFocus){
+      const x=scene.returnFocus.x-position.x,z=scene.returnFocus.z-position.z
+      const focus=Math.min(.39,.91/Math.max(.01,Math.hypot(x,z)))
+      this.center.x+=(position.x+x*focus-this.center.x)*accent
+      this.center.z+=(position.z+z*focus-this.center.z)*accent
+      const turn=clamp(deltaAngle(this.yaw,scene.returnBearing??this.yaw),-.7,.7)
+      azimuth+=accent*(turn*.68+.54+.31*smoothBeat((age-.12)/.31))
+    }
+    // The entrance is a continuous move on the normal collision-tested boom.
+    // Blend back before an enemy can attack. Never move the player's facing.
+    const boss=scene?.boss, strength=(scene?.returnStrength??0)*chase*(1-accent)
+    const intro=boss?.state==='intro'?entranceShot(boss.phase)*strength:0
+    const load=boss?.state==='windup'?smoothBeat(boss.phase)*strength:
+      boss?.state==='swing'?(1-smoothBeat(boss.phase/.57))*strength:0
+    let tilt=0
+    if(boss && intro){
+      const heading=Math.atan2(position.x-boss.pos.x,position.z-boss.pos.z)
+      azimuth+=intro*(deltaAngle(this.yaw,heading)+(boss.kind==='guardian'?.79-.41*boss.phase:.71-.91*boss.phase))
+      this.center.x+=(boss.pos.x-this.center.x)*intro
+      this.center.z+=(boss.pos.z-this.center.z)*intro
+      this.center.y+=(boss.pos.y+boss.spec.h*(.53+.075*boss.phase)-this.center.y)*intro
+      tilt=(this.pitch+.079-.044*boss.phase)*intro
+    }
+    const yawSin = Math.sin(azimuth),
+      yawCos = Math.cos(azimuth),
+      armPitch = this.pitch + TUNE.camera.framingTilt * chase*(1-intro) - .12*accent-tilt,
       pitchCos = Math.cos(armPitch),
       sprint = clamp((speed - 5.8) / (TUNE.move.speed - 5.8), 0, 1),
       lensKick = scene?.hitLens ?? 0,
-      shoulder = 1.02 - close * .34 - this.lockBlend * .35 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8,
+      shoulder = (1.02 - close * .34 - this.lockBlend * .35 + cinema * TUNE.combat.cameraShoulder - this.framing * 1.8)*(1-.87*accent)*(1-intro),
       distance = this.zoom + .17 * sprint * chase - close * .92 - TUNE.combat.cameraPush * cinema +
         lensKick * .037 + this.lockBlend * chase * clamp(range * .09, .08, .80)
 
@@ -137,11 +175,12 @@ export class ChaseCamera {
       }
     }
     this.eyeRetreat = starting ? retreat : damp(this.eyeRetreat, retreat, retreat > this.eyeRetreat ? 23 : 9, dt)
+    const dolly=distance-(distance-2.85)*accent+((boss?.spec.h??2)*1.56-distance)*intro+.23*load
     this.boom
       .set(
-        yawSin * pitchCos * distance + yawCos * shoulder,
-        Math.sin(armPitch) * distance,
-        yawCos * pitchCos * distance - yawSin * shoulder,
+        yawSin * pitchCos * dolly + yawCos * shoulder,
+        Math.sin(armPitch) * dolly,
+        yawCos * pitchCos * dolly - yawSin * shoulder,
       )
       .multiplyScalar(chase)
       .add(this.lag)
@@ -159,12 +198,12 @@ export class ChaseCamera {
       90,
     )
     this.lensFov = starting ? targetFov : damp(this.lensFov, targetFov, 8, dt)
-    this.camera.fov = clamp(this.lensFov + lensKick * (1 - .58 * eye), 61, 100)
+    this.camera.fov = clamp(this.lensFov + lensKick * (1 - .58 * eye)-6*accent-17*intro-2.55*load, 50, 100)
     this.camera.near = .09 + .07 * eye
     this.camera.updateProjectionMatrix()
     const edgeAcrossFrame = hitDirection ? hitDirection.x * yawCos - hitDirection.z * yawSin : 0
     const contactRoll = edgeAcrossFrame * (scene?.hitShake ?? 0) * .016 * chase
-    this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025, this.yaw + this.framing, this.bank + contactRoll, 'YXZ')
+    this.camera.rotation.set(-this.pitch - cinema * chase * .026 + close * .025+.12*accent+tilt, azimuth + this.framing*(1-intro), this.bank + contactRoll-.052*accent, 'YXZ')
 
     // The entire near plane needs clearance, including the corners in wide viewports.
     const halfHeight = Math.tan(this.camera.fov * Math.PI / 360),

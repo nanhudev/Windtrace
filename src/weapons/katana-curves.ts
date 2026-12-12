@@ -38,13 +38,13 @@ const longStep: Knot[] = [
 ]
 // Player-space blade orientation. Positive Z is forward. The body's heading stays under player control.
 export const strokes = [
- {yaw:-1.36, span:2.95, pitch:1.01, rise:-1.53, bow:.09, step:.66, hand:.05, roll:-.53, line:fast},
- {yaw:1.51, span:-3.08, pitch:-.56, rise:1.43, bow:-.12, step:.80, hand:.12, roll:.67, line:rising},
- {yaw:-1.84, span:3.61, pitch:.31, rise:-.59, bow:.16, step:1.29, hand:.20, roll:-.64, line:heavy},
- {yaw:-1.17, span:2.66, pitch:-.48, rise:1.02, bow:.1, step:1.29, hand:.15, roll:-.41, line:quick},
- {yaw:-1.74, span:3.69, pitch:.94, rise:-1.87, bow:.15, step:1.09, hand:.17, roll:-.62, line:diagonal},
- {yaw:1.62, span:-3.34, pitch:.03, rise:.08, bow:.10, step:.79, hand:.08, roll:-.46, line:unsheathing},
- {yaw:-.36, span:.78, pitch:1.20, rise:-2.28, bow:.08, step:.28, hand:.15, roll:-.27, line:diagonal},
+ {yaw:-1.44, span:3.04, pitch:.87, rise:-1.49, bow:.12, step:.66, hand:.07, roll:-.61, line:fast},
+ {yaw:1.54, span:-3.18, pitch:-.66, rise:1.54, bow:-.092, step:.80, hand:.14, roll:.74, line:rising},
+ {yaw:-1.86, span:3.73, pitch:.46, rise:-.86, bow:.127, step:1.29, hand:.20, roll:-.69, line:heavy},
+ {yaw:-1.34, span:2.92, pitch:-.68, rise:1.46, bow:.054, step:1.29, hand:.19, roll:-.57, line:quick},
+ {yaw:-1.69, span:3.51, pitch:1.06, rise:-1.96, bow:.08, step:1.09, hand:.19, roll:-.71, line:diagonal},
+ {yaw:1.69, span:-3.45, pitch:-.11, rise:.31, bow:.065, step:.79, hand:.12, roll:-.58, line:unsheathing},
+ {yaw:-.52, span:1.09, pitch:1.29, rise:-2.4, bow:.035, step:.28, hand:.17, roll:-.33, line:diagonal},
 ] as const
 export function katanaRootCurve(stage: number): Knot[] {
   const distance = strokes[stage].step

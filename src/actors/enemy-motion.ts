@@ -51,9 +51,11 @@ function limb(upper: T.Object3D, lower: T.Object3D, joint: T.Object3D, target: T
 }
 
 function swingTravel(phase: number, impact: number) {
+  const pull = phase / impact
+  const settle = (phase-impact)/(1-impact)
   return phase < impact
-    ? 0.52 * (phase / impact) ** 1.68
-    : 0.52 + 0.48 * (1 - ((1 - phase) / (1 - impact)) ** 2.8)
+    ? .52*pull**2.22-.035*Math.sin(Math.PI*pull)
+    : .52+.48*(1-(1-settle)**3.25)+.047*Math.sin(Math.PI*settle)**2
 }
 
 export class EnemyMotion {
@@ -69,7 +71,7 @@ export class EnemyMotion {
   private feet: { side: number; front: number; upper: string; lower: string; end: string; anchor: T.Vector3; planted: boolean }[]
   constructor(
     private kind: EnemyKind, private root: T.Object3D,
-    private model: T.Object3D, private n: Record<string, T.Object3D>,
+    private model: T.Object3D, private n: Record<string, T.Object3D>,private province=0,
   ) {
     for (const [name, node] of Object.entries(n)) {
       const { x, y, z } = node.position
@@ -112,15 +114,17 @@ export class EnemyMotion {
     this.blend = dt > 0 ? 1 - Math.exp(-(swing ? 64 : deflection > .7 ? 42 : broken ? 24 : 19) * dt) : 1
     const stride = this.phase * TAU
     const breath = Math.sin(this.idle * (wolf ? 2.1 : giant ? 1.15 : 2.4))
-    const charge = wind ? anticipation(beat, f.age) : 0
+    const gather=wind ? anticipation(beat, f.age) : 0
+    const charge = gather - (giant?.14:boss?.11:.07)*Math.sin(Math.PI*gather)
     const travel = swing ? swingTravel(phase, beat.contact) : 0
     const recovery = state === 'recover' ? (1 - smooth(phase)) : 0
     const kick = Math.min(1, f.hitPower) * (giant ? 0.46 : 1)
     const lean = f.hit.dot(front) * kick
     const side = f.hit.x * kick
     const lowered = (idle || patrol ? 0 : 0.045) + pace * (giant ? 0.023 : 0.05)
-    const wobble = pace * Math.sin(stride) * (giant ? 0.056 : 0.12)
-    let waist = -lowered + pace * 0.031 * Math.abs(Math.cos(stride))
+    const wobble = pace * Math.sin(stride) * (giant ? .081 : boss ? .082 : .135)
+    const breathe=breath*(1-pace)*(attacking||dead?0:1)
+    let waist = -lowered + pace*(giant?.019:wolf?.051:.026)*(.45+.55*Math.cos(2*stride-.45))+.008*breathe
     let chest = pace * (wolf ? 0.23 : 0.12), chestYaw = -wobble, chestRoll = f.turn * 0.09
     let head = 0.027 * breath, headYaw = 0, headRoll = 0
     let angle = -0.46, elev = -0.46, handZ = 0.14
@@ -130,20 +134,46 @@ export class EnemyMotion {
     const breakDrop = broken ? smooth((phase - .065) * 8.7) * (1 - smooth((phase - .74) * 3.85)) : 0
     if (idle) {
       if (wolf) { waist -= 0.34; chest = 0.16; head = 0.33 + 0.09 * breath; headYaw = 0.13 * breath }
-      else if (giant) { waist = 0; chest = 0; head = 0 }
-      else if (!boss) { waist -= 0.028; chest = -0.11; chestRoll = -0.102; headYaw = -0.23 }
-      else { chest = -0.05; head = 0.07 }
+      else if (giant) { waist = -.015; chest = .09+.025*breathe; head = -.06 }
+      else if (!boss) { waist -= .036; chest = .045; chestRoll = -.062; headYaw = -.16+.078*breathe }
+      else { chest = -.04; head = .09; chestYaw=.19; headYaw=-.15 }
     }
     if (intro) {
       waist -= 0.06 * Math.sin(Math.PI * phase)
-      chest -= 0.2 * Math.sin(Math.PI * phase)
-      head -= 0.12 * Math.sin(Math.PI * phase)
+      chest -= (boss||giant?.035:.2) * Math.sin(Math.PI * phase)
+      head -= (boss||giant?.015:.12) * Math.sin(Math.PI * phase)
       if (giant || boss) {
-        const breathe = Math.sin(Math.PI * smooth(phase))
-        waist -= .075 * breathe
-        chest -= .14 * breathe
-        head -= .13 * breathe
-        support = .19 * breathe
+        const rise=smooth((phase-.08)/.39), draw=smooth((phase-.43)/.23)
+        const plant=smooth((phase-.63)/.1), settle=smooth((phase-.74)/.26)
+        const kneel=1-rise, drive=plant-settle
+        waist-=.142*kneel+.095*drive
+        chest+=.34*kneel-.15*draw+.25*plant-.096*settle
+        chestYaw+=-.44*rise+.82*draw-.37*settle
+        chestRoll+=.068*rise-.16*draw+.09*settle
+        head+=.28*(1-smooth((phase-.04)/.17))+.11*rise+.092*draw-.19*plant
+        support=.48*rise-.24*draw+.23*drive
+        angle=giant ? -.68+1.87*rise-1.49*plant : .54-2.03*draw+.93*settle
+        elev=giant ? -.47+1.18*rise-1.02*plant : -.53+1.23*draw-.87*plant-.25*settle
+        handZ=.19+.18*rise-.19*settle
+        const reveal=rise-settle
+        if(this.province===1){
+          chest+=.23*reveal-.19*plant+.19*settle
+          chestYaw-=.49*reveal
+          head+=.22*reveal
+          elev-=.85*draw*(1-settle)
+        }else if(this.province===3){
+          chestYaw+=.47*reveal
+          chestRoll-=.14*reveal
+          angle+=1.18*reveal
+          elev+=.39*draw*(1-settle)
+          support+=.61*reveal
+        }else if(this.province===4){
+          chestYaw+=.34*reveal
+          head+=.19*reveal
+          angle-=.43*reveal
+          elev-=.52*draw*(1-settle)
+          support+=1.23*draw*(1-settle)
+        }
       }
     }
     if (attacking) {
@@ -223,6 +253,16 @@ export class EnemyMotion {
           handZ = 0.39
           break
       }
+      if(boss || giant){
+        const tension=wind?charge:1-smooth(travel)
+        const strike=swing?Math.sin(Math.PI*clamp(travel,0,1)):0
+        const mass=giant?1.24:1
+        waist-=mass*((beat.style==='stomp'?0:.053)*tension+.04*strike)
+        chest+=mass*(-.095*tension+.12*strike)
+        chestRoll+=.13*tension-.092*strike
+        head+=.102*tension-.118*strike
+        handZ+=.071*strike
+      }
       if (wind && beat.danger) {
         const load = smooth(charge)
         const stomp = beat.style === 'stomp'
@@ -290,9 +330,17 @@ export class EnemyMotion {
       handZ -= .17 * bounce
       support += .41 * bounce
     }
-    chest -= lean * 0.37
-    chestRoll -= side * 0.42
-    headRoll += side * 0.18
+    if(!dead && !broken){
+      const gather=wind?charge:0, drive=swing?Math.sin(Math.PI*travel):0
+      waist-=(giant?.04:.026)*gather+.035*drive+.047*kick
+      chest+=.022*breathe-.024*gather+.06*drive
+      chestRoll+=.14*f.turn*pace
+      headYaw-=chestYaw*(boss?.38:.23)
+      head-=.048*drive+.19*lean
+    }
+    chest -= lean * .49
+    chestRoll -= side * .54
+    headRoll += side * .23
     this.model.position.y = f.air
     if (wolf && f.physics && f.air < .025 && !dead && !broken) {
       const pos = this.root.position, yaw = this.root.rotation.y
@@ -312,10 +360,10 @@ export class EnemyMotion {
     this.set('Chest', chest, chestYaw, chestRoll, wolf ? waist : 0)
     this.set('Head', head, headYaw, headRoll)
     this.set('Cape', pace * 0.66 + 0.23 * Math.abs(chestYaw), f.turn * 0.24, wobble * 0.7)
-    this.set('CapeHem', pace * 0.38 + 0.14 * Math.sin(stride - 0.7) + bounce * .24, chestYaw * 0.24, 0.055 * breath)
+    this.set('CapeHem', pace * .49 + .14 * pace*Math.sin(stride - .7) + bounce * .31+.05*breath, chestYaw * .28-.18*f.turn, .08*breath)
     this.set('Tail', wolf && beat.style === 'tail' && attacking ? 0.1 : 0.12 * breath,
       wolf && beat.style === 'tail' && attacking ? -1.32 + 3.01 * travel : -0.23 * Math.sin(stride - 0.56), 0.14 * pace)
-    this.set('TailTip', 0.17 * breath, 0.24 * Math.sin(stride - 1.1), 0)
+    this.set('TailTip', .17*breath+.12*pace, .34*Math.sin(stride-1.1)+.26*breath-.25*f.turn, 0)
     this.poseFeet(f, pace, move, dead || broken || intro || (swing && f.air > 0.035), breakDrop)
     if (!wolf) {
       this.set('ArmL', idle && boss ? .53 : -.34 - wobble * 1.9 - .53 * charge - support,
@@ -339,9 +387,9 @@ export class EnemyMotion {
     const stomp = f.beat.style === 'stomp' && f.state === 'windup' ? anticipation(f.beat, f.age) : 0
     for (const foot of this.feet) {
       if (stomp > 0 && foot.upper === 'ThighR') {
-        this.set(foot.upper, -1.62 * stomp, 0, -.15 * stomp)
-        this.set(foot.lower, 2.18 * stomp)
-        this.set(foot.end, -.46 * stomp)
+        this.set(foot.upper, -1.69 * stomp, 0, -.15 * stomp)
+        this.set(foot.lower, 2.24 * stomp)
+        this.set(foot.end, -.49 * stomp)
         foot.planted = false
         continue
       }
@@ -349,6 +397,15 @@ export class EnemyMotion {
       const phase = (this.phase + offset) % 1
       const stride = Math.cos(TAU * phase) * pace
       if (locked) {
+        if(!wolf && (f.state==='intro'||f.state==='awaken')){
+          const lift=foot.side<0?Math.sin(Math.PI*clamp((f.phase-.52)/.21,0,1)):0
+          const knee=.69*(1-smooth((f.phase-.08)/.39))+.19*Math.sin(Math.PI*f.phase)
+          this.set(foot.upper,-.51*knee-.72*lift+.11*foot.side,0,-foot.side*(.19+.06*lift))
+          this.set(foot.lower,knee+.95*lift)
+          this.set(foot.end,-.49*knee-.23*lift)
+          foot.planted=false
+          continue
+        }
         const fall = f.state === 'dead' ? smooth(f.phase * 1.4) : breakDrop
         if (f.state === 'broken' && !wolf) {
           const planted = foot.side < 0
@@ -403,11 +460,23 @@ export class EnemyMotion {
       place.x *= 0.67
       place.y += 0.19
       place.z += 0.14
+      if(!attacking && elevation>.1)place.x-=.14*smooth(elevation)
     } else if (attacking) place.y += 0.11
     this.root.localToWorld(place)
+    dir.applyQuaternion(worldRotation)
+    if(twoHanded){
+      // Constrain both palms before solving the elbows. The two reach spheres
+      // are expressed at the same pivot, including the supporting hand offset.
+      n.ArmL.getWorldPosition(normal).addScaledVector(dir,-.245*scale)
+      n.ArmR.getWorldPosition(position)
+      const reach=(n.ForeL.position.length()+n.HandL.position.length())*scale*.98
+      for(let i=0;i<5;i++){
+        place.sub(normal).clampLength(0,reach).add(normal)
+        place.sub(position).clampLength(0,reach).add(position)
+      }
+    }
     pole.set(-0.83, -0.25, -0.31).applyQuaternion(worldRotation)
     limb(n.ArmR, n.ForeR, n.HandR, place, pole, scale)
-    dir.applyQuaternion(worldRotation)
     n.ForeR.getWorldQuaternion(parentRotation).invert()
     n.HandR.quaternion.setFromUnitVectors(front, d.copy(dir).applyQuaternion(parentRotation))
     n.HandR.rotateZ(0.18 * Math.sin(angle))

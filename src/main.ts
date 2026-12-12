@@ -209,7 +209,8 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
   if (inspectTraveler && world) return
   let running = false, closing = false
   let frameTime = 0
-  const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0 }
+  const cameraOptions = { drawn: false, target: null as T.Vector3 | null, locked: false, targetHeight: 1.3, hitLens: 0, hitShake: 0,
+    returnAge:1, returnFocus:game.returnFocus, returnBearing:0, returnStrength:0, boss:undefined as typeof game.enemies[number]|undefined }
   const freeze = () => !qa && game.mode !== 'title' && game.mode !== 'play' && game.mode !== 'opening' &&
     !(session.camp?.phase==='fire' && game.mode==='won')
   const frame = (stamp: number) => {
@@ -334,6 +335,10 @@ async function startMountedGame(sound: Sound, film: Film, scene: T.Scene, mount?
       const motionStrength = game.mode === 'play' && !session.settings.reducedFlash ? shake : 0
       cameraOptions.hitLens = game.contactFeedback.fov * motionStrength
       cameraOptions.hitShake = game.contactFeedback.shake * motionStrength
+      cameraOptions.returnAge=game.returnAge
+      cameraOptions.returnBearing=game.returnBearing
+      cameraOptions.returnStrength=motionStrength
+      cameraOptions.boss=game.practice ? undefined : game.enemies.find(e=>e.spec.rank==='boss' && e.alert && e.hp>0)
       camera.update(
         dt,
         position,

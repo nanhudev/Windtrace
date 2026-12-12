@@ -29,7 +29,8 @@ try {
       const g=crossingReview.game
       const target=camp?g.crossing.camp:g.crossing.current
       const pos=g.physics.pos
-      const end=target.z+(camp?0:8)
+      const boss=!camp && target.boss ? g.enemies.find(e=>e.hp>0 && e.spec.rank==='boss') : null
+      const end=boss ? boss.home.z+10 : target.z+(camp?0:8)
       let steps=0,discontinuity=0
       g.input.keys.add('KeyW')
       while(pos.z>end && g.mode==='play' && steps++<2600) {
@@ -79,8 +80,20 @@ try {
       })
       console.log(check.name,JSON.stringify(check.spawns))
       assert.ok(check.spawns.every(a=>a[3]))
-      await page.waitForTimeout(index===3?420:100)
-      if (index===3) await shot('boss-'+stage)
+      if(index===3){
+        await page.waitForFunction(()=>crossingReview.game.enemies.some(e=>e.state==='intro' && e.phase>.56))
+        await shot('boss-'+stage)
+        await page.waitForFunction(()=>crossingReview.game.enemies.some(e=>e.state==='chase'))
+        const arrival=await page.evaluate(()=>{
+          const {game:g,camera}=crossingReview
+          const boss=g.enemies.find(e=>e.hp>0)
+          return {events:g.events.filter(e=>e.name==='boss-arrival' && e.id===boss.id).length,
+            distance:camera.camera.position.distanceTo(boss.pos)}
+        })
+        console.log('boss arrival',arrival)
+        assert.equal(arrival.events,1)
+        assert.ok(arrival.distance>6)
+      }else await page.waitForTimeout(100)
       await page.evaluate(()=>{
         const g=crossingReview.game
         for(const e of g.enemies.filter(e=>e.hp>0)){
@@ -101,7 +114,8 @@ try {
     const fire=id=>page.locator('[data-id="'+id+'"]').click()
     await fire('level')
     await fire(['mirror','step','moon','tide'][stage])
-    const weapon=process.env.WINDTRACE_KIT?.split(',')[stage] || ['dusk','petal','chain','rime'][stage]
+    assert.equal(await page.locator('[data-id="chain"]').count(),0)
+    const weapon=process.env.WINDTRACE_KIT?.split(',')[stage] || ['reed','rime','petal','dusk'][stage]
     await fire(weapon)
     assert.equal((await save()).arms,weapon)
     const pos=()=>page.evaluate(()=>crossingReview.game.physics.pos.toArray())

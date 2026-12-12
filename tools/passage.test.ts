@@ -2,10 +2,29 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { arms, atFire, balance, chapters, finishStage, loadPassage, maxHealth, newPassage, savePassage } from '../src/flow/passage'
 import { encounters } from '../src/game/crossing'
+import { unlockedArms } from '../src/flow/passage'
 import { getWeaponModule } from '../src/weapons/registry'
 import { stride, roadHeight, roadX, blendAt, campAt } from '../src/world/road-profile'
 
 const victory={kills:7,parries:2,elapsed:32.6}
+test('one trophy per boss and only the last trophy carried over',()=>{
+  let p=newPassage(19)
+  for (const opening of ['katana','chain','katana']) {
+    assert.deepEqual(unlockedArms(p),[opening])
+    for(let i=0;i<5;i++){
+      const before=unlockedArms(p)
+      p=finishStage(p,victory)
+      assert.equal(new Set(unlockedArms(p)).size,i+2)
+      assert.deepEqual(unlockedArms(p).slice(0,-1),before)
+      for (const id of Object.keys(arms) as (keyof typeof arms)[])
+        if (!unlockedArms(p).includes(id)) assert.equal(atFire(p,id),p)
+      if(i<4) p=atFire(p,'advance')
+    }
+    const last=unlockedArms(p).at(-1)
+    p=newPassage(22,p)
+    assert.equal(p.arms,last)
+  }
+})
 test('five chapters on one route, four camps, no repeated payouts',()=>{
   let p=newPassage(57)
   assert.equal(atFire(p,'level'),p)
@@ -27,8 +46,10 @@ test('five chapters on one route, four camps, no repeated payouts',()=>{
     p=atFire(atFire(p,'level'),art)
     assert.equal(atFire(p,art),p)
     assert.equal(atFire(p,'level'),p)
-    p=atFire(p,'chain')
-    assert.equal(p.arms,'chain')
+    assert.equal(atFire(p,'chain'),p)
+    const prize=(['reed','rime','petal','dusk'] as const)[i]
+    p=atFire(p,prize)
+    assert.equal(p.arms,prize)
     p=atFire(p,'advance')
   }
   assert.equal(p.phase,'clear')
@@ -45,9 +66,11 @@ test('a stale camp tab cannot spend again, corrupted saves do not enter combat',
   assert.ok(savePassage(p,null,storage))
   assert.ok(savePassage(fire,p,storage))
   assert.deepEqual(loadPassage(storage),fire)
-  assert.ok(savePassage(atFire(fire,'dusk'),fire,storage))
+  assert.ok(savePassage(atFire(fire,'reed'),fire,storage))
   assert.equal(savePassage(atFire(fire,'level'),fire,storage),false)
-  assert.equal(loadPassage(storage)?.arms,'dusk')
+  assert.equal(loadPassage(storage)?.arms,'reed')
+  data=JSON.stringify({...fire,arms:'dusk'})
+  assert.deepEqual(loadPassage(storage),fire)
   for(const invalid of [{stage:-1},{stage:5},{arts:['mirror','mirror']},{level:4},{arms:'oops'},{phase:'clear'}]){
     data=JSON.stringify({...fire,...invalid})
     assert.equal(loadPassage(storage),null)

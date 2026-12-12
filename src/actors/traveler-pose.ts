@@ -218,7 +218,7 @@ export class TravelerPose {
     this.locomotion = damp(this.locomotion, clamp(speed / 7.6, 0, 1), 15, dt)
     this.inAir = damp(this.inAir, grounded ? 0 : 1, grounded ? 22 : 17, dt)
     this.balance = damp(this.balance, clamp(turn, -1.5, 1.5), 12, dt)
-    this.dodge = damp(this.dodge, pose === 'dodge' ? Math.sin(Math.PI * (.11 + .89 * phase)) : 0, 46, dt)
+    this.dodge = damp(this.dodge, pose === 'dodge' ? ease((phase+.04)/.23)*(1-ease((phase-.42)/.58)) : 0, 38, dt)
     const stance = this.blend, run = this.locomotion, air = this.inAir
     // Offset the shoulders from the step cycle and let the hips absorb the
     // landing first. Two low-pass responses form a short, signed rebound.
@@ -230,7 +230,8 @@ export class TravelerPose {
     const dash = this.dodge, hurt = pose === 'stagger' ? 1 : 0
     const distancePerCycle = .94 + (3.48 - .55 * stance) * run
     this.cycle = (this.cycle + meters / distancePerCycle) % 1
-    const stride = Math.sin(this.cycle * Math.PI * 2)
+    const stepAngle=this.cycle * Math.PI * 2
+    const stride = .93*Math.sin(stepAngle)-.07*Math.sin(3*stepAngle)
     const gait = (1 - air) * run * (1 - death) * (1 - dash * .84)
     for (const j of this.joints) j.bone.quaternion.copy(j.bind)
     this.idle.weight = 1 - gait
@@ -256,12 +257,12 @@ export class TravelerPose {
     this.launch = damp(this.launch, grounded ? clamp(accel / 66, 0, 1) : 0, 18, dt)
     // Keep the planted legs quiet. Breathing belongs in the ribcage, with the
     // hood counter-rotating slightly so the gaze remains level.
-    const breath = Math.sin(this.time*1.81)+.22*Math.sin(this.time*3.62-.6)
-    this.swingLag = damp(this.swingLag,stride*gait,19,dt)
+    const breath = Math.sin(this.time*1.62)+.14*Math.sin(this.time*3.24-.6)
+    this.swingLag = damp(this.swingLag,stride*gait,13+run*3,dt)
     const twist = (1-stance*.8)*(1-brace)*this.swingLag
     const roll = Math.sin(4*Math.PI*this.cycle-.72)*gait
     const quiet = (1 - stance) * (1 - run) * (1 - dash) * (1 - air) * (1 - death)
-    const chestLift = .018 * breath * quiet
+    const chestLift = .012*breath*quiet+.012*gait*Math.sin(2*stepAngle-.67)
     const shift = .012 * Math.sin(this.time * .87) * quiet
     const bind = guard ? m.parryLift.value : 0
     const nextY = .865 - .085 * stance - .058 * run - .095 * load - .075 * landPulse
@@ -269,11 +270,11 @@ export class TravelerPose {
       + .0015 * breath * quiet + .012*gait + .016*roll
     this.height = damp(this.height, nextY, grounded ? 26 : 16, dt)
     const bank = this.balance * run
-    n.Pelvis.position.set(.035 * stride * gait + .039 * hip - .046 * bank + shift, this.height,
+    n.Pelvis.position.set(.028 * stride * gait + .039 * hip - .058 * bank + shift, this.height,
       .046 * this.launch + .046 * load + .19 * fall - .059 * this.brake)
     this.add('Pelvis', .092 * run + .18 * this.launch - .17 * this.brake - .10 * landPulse,
       hip + .089*twist - .18 * stance - .25 * dash + .052 * quiet, -.15 * bank + .032*twist + .1 * fall + shift)
-    this.add('Spine', .118 * run - .025 * quiet + lean + .068 * landPulse + .085 * brace + .31 * death + .21 * dash,
+    this.add('Spine', .145 * run - .016 * quiet + lean + .088 * landPulse + .094 * brace + .31 * death + .26 * dash,
       .43 * shoulder - .067*twist + .08 * stance - .036 * quiet, -.10 * bank - .14 * dash - shift)
     this.add('Chest', chestLift + .051 * stance + .13 * load + .67 * fall - .24 * hurt + pitchKick
       + .13 * dash + .074 * settle, .57 * shoulder - .115*twist + .18 * stance + .51 * guiding - .19 * brace,
@@ -291,10 +292,10 @@ export class TravelerPose {
 
     for (const { sign, arm, fore, thigh, shin } of sides) {
       const forwardKnee = sign < 0
-      const armSwing = (1 - stance) * (.19*stride*gait + .16*this.swingLag)*sign
+      const armSwing = (1 - stance) * (.18*stride*gait + .23*this.swingLag)*sign
       this.add(arm, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
         0, sign * (.13 - .055 * quiet + .07 * run + .15 * dash))
-      this.add(fore, -.31 - .48 * run + .17 * this.swingLag * sign + .038*breath*quiet, .08 * sign * quiet, 0)
+      this.add(fore, -.25 - .64 * run + .21 * this.swingLag * sign + .026*breath*quiet, .08 * sign * quiet, 0)
       this.add(thigh, air * (forwardKnee ? -.81 : .30)
         - death * (forwardKnee ? 1.25 : .86) + dash * (forwardKnee ? -1.02 : .38),
         0, sign * (.06 + .13 * dash))

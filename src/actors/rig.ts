@@ -232,7 +232,7 @@ export class Rig {
         ...['Spine', 'Neck', 'ClavR', 'ClavL', 'FootR', 'FootL', 'Weapon', 'Sheath'].map(name => this.nodes[name]),
       ])
     } else {
-      this.enemyMotion = new EnemyMotion(kind, this.root, this.model, this.nodes)
+      this.enemyMotion = new EnemyMotion(kind, this.root, this.model, this.nodes,warden)
       const joints: T.Object3D[] = []
       this.model.traverse((node) => { if (node.name) joints.push(node) })
       this.poseHistory = new PoseHistory(joints)

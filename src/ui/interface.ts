@@ -329,6 +329,7 @@ export class Interface {
     this.hud.hidden = mode !== 'play'
     this.syncDebug()
     this.host.className = 'mode-' + mode
+    this.host.classList.toggle('still',this.session.settings.reducedFlash)
     this.host.hidden = mode === 'play' || mode === 'opening'
     this.host.innerHTML = menuMarkup(this.session, this.tab, this.overlay)
     this.reflectFullscreen()

@@ -166,7 +166,7 @@ export class Enemy {
   }
   wake() {
     if (this.alert || this.state === 'dead') return
-    this.enter('intro', this.kind === 'duelist' ? 1.38 : this.kind === 'guardian' ? 0.64 : 0.36)
+    this.enter('intro', this.spec.rank==='boss' ? 2.24 : this.kind==='guardian' ? .72 : .36)
     this.ready = 0.12
     this.wakeSound = true
     if (this.distant) this.distant.visible = false
@@ -427,10 +427,13 @@ export class Enemy {
       this.facePlayer(dx, dz, this.kind === 'duelist' ? 3.1 : 6.8, dt)
       if (this.formal && distance > 3.25)
         this.steer(dx * 0.92 / distance, dz * 0.92 / distance, dt, physics, others)
-      if (!this.formal && this.kind === 'duelist' && this.state === 'intro' && this.phase > 0.24 && distance > 2.45)
-        this.steer(dx * .79 / distance, dz * .79 / distance, dt, physics, others)
+      if (!this.formal && this.spec.rank==='boss' && this.state==='intro' && this.phase>.53 && distance>2.45) {
+        const step=1.32*Math.sin(Math.PI*(this.phase-.53)/.47)
+        this.steer(dx*step/distance,dz*step/distance,dt,physics,others)
+      }
       if (this.state === 'intro' && this.phase > 0.43 && this.rig.carry.state === 'sheathed') {
-        if (this.rig.carry.draw('alert') && this.kind === 'duelist') this.rig.carry.duration = 0.64
+        if (this.rig.carry.draw('alert') && this.kind === 'duelist')
+          this.rig.carry.duration = [ .57,.72,.64,.47,.39 ][this.encounter?.stage??0] ?? .64
       }
       if (this.timer >= this.duration) {
         this.formal = false

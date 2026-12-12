@@ -7,6 +7,7 @@ import { settingChoices, settingRanges, type ChoiceSetting, type RangeSetting, t
 const gear =
   '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="2.5"/></svg>'
 import { fireMarkup, passageLabel } from './fire'
+import { armRoad, arms } from '../flow/passage'
 const arrow = '<span class="arrow" aria-hidden="true">⟶</span>'
 const backArrow = '<span class="arrow back-arrow" aria-hidden="true">←</span>'
 const keys = [
@@ -51,7 +52,7 @@ function quickReference(guard: Settings['guardBinding']) {
   const moves = [
     ['蓄力重斩', '按住左键', '首刀立即出手，持续按住后追加一次重斩。'],
     ['三段斩', '左键 ×3', '收招前接续左键。'],
-    ['精准防反', parry + ' → 左键', '刃光转白时轻点防反，接左键反击。'],
+    ['精准防反', parry, '刃光转白时轻点，近身自动接归风。试炼中用左键接反击。'],
     ['破势处决', '左键', '敌人架势崩溃后，靠近并追击。'],
     ['风步', 'Shift', '配合方向键突进，无方向时后撤。'],
     ['锁定', 'Tab / 中键', '锁定后用滚轮切换目标。'],
@@ -138,7 +139,7 @@ export function menuMarkup(session: Session, tab: SettingsTab, overlay?: MenuOve
     const p=session.camp
     if (p.phase==='fire') return fireMarkup(p,session.campSaved)
     return box(`<h2 id="panel-heading">五境归风</h2>
-      <p class="caption">从归风口到留影残墟，风又认得这条路。</p>
+      <p class="caption">终境所得　${arms[armRoad(p)[p.stage+1]][0]}　·　再闯时携此出发</p>
       <p class="caption">击败 ${p.kills}　精准防反 ${p.parries}　用时 ${Math.floor(p.seconds/60)} 分 ${p.seconds%60} 秒</p>
       <div class="menu-actions">${action('passage','再闯五境')}${ghost('title','回到标题')}</div>`)
   }

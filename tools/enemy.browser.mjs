@@ -137,7 +137,11 @@ try {
     step(8)
     render()
     const eye = g.input.firstPerson
-    const edge = g.effects.signals.edgeVisible
+    // Warnings now live on the actor itself. Wait for the actual cue window.
+    for(let i=0;i<160 && !g.effects.signals.marker(flank.id);i++)step(1)
+    render()
+    const mark=g.effects.signals.marker(flank.id)
+    const edge=!!mark && mark.position.distanceTo(flank.rig.tip)<.001 && mark.material.uniforms.opacity.value>0
     start()
     g.physics.reset(0,9.7)
     const actor = g.spawn('roamer',0,2.8)
@@ -183,7 +187,7 @@ try {
   assert.ok(combat.defenses.every((row) => row.parries === 1 && row.hp === 100), JSON.stringify(combat.defenses))
   assert.deepEqual(combat.defenses.map(row => row.posture), [1, .72, .4, .28])
   assert.ok(combat.defenses.flatMap((row) => row.windows).every((ms) => ms >= 220 && ms <= 250), JSON.stringify(combat.defenses))
-  assert.ok(combat.arrow.fired && combat.arrow.reflected && combat.arrow.damage === 27 && combat.arrow.hp === 100, JSON.stringify(combat.arrow))
+  assert.ok(combat.arrow.fired && combat.arrow.reflected && combat.arrow.damage === 38 && combat.arrow.hp === 100, JSON.stringify(combat.arrow))
   assert.ok(combat.spacing.length >= 2 && Math.min(...combat.spacing) >= .48 - 1e-6)
   assert.ok(combat.simultaneous === 1 && combat.closest >= .68)
   // The slot is stable while a hit can move the player before a circling enemy catches up.

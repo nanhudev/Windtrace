@@ -188,6 +188,14 @@ export class Run {
   private lastFace = Math.PI
   private target: Enemy | null = null
   private riposteTarget: Enemy | null = null
+  // The return stroke is armed only by a confirmed perfect contact. The
+  // presentation clock continues through hit stop, never through pause.
+  private returnMark: Enemy | null = null
+  private returnSequence = -1
+  returnAge = 1
+  readonly returnFocus = new Vector3()
+  returnBearing = 0
+  get returning() { return this.returnAge < .78 }
   debug = false
   events: { t: number; name: string; id?: number }[] = []
   onEvent = (_name: string) => {}
@@ -309,6 +317,9 @@ export class Run {
     this.sword.reset()
     this.input.clear()
     this.target = this.riposteTarget = this.finisherStrike = this.trialEnemy = null
+    this.returnMark = null
+    this.returnSequence = -1
+    this.returnAge = 1
     this.lock.clear()
     this.input.targetLocked = false
     this.trial.reset()
@@ -496,6 +507,8 @@ export class Run {
       if (index >= 0) this.enemies.splice(index, 1)
       this.lock.clear()
       this.target = this.riposteTarget = this.finisherStrike = null
+      this.returnMark = null
+      this.returnAge = 1
       this.sword.lowerGuard()
       this.sword.counterLeft = 0
       this.director.clear()
@@ -843,7 +856,8 @@ export class Run {
     const point = cut?.point ?? contact
     const finishing = this.finisherStrike === e && e.canFinish
     if (finishing) e.consumeFinish()
-    const strength = (spec.damage ?? 0)*(1+.045*((this.passage?.level ?? 1)-1))
+    const empowered = riposte && s.seq===this.returnSequence && e===this.riposteTarget
+    const strength = (spec.damage ?? 0)*(1+.045*((this.passage?.level ?? 1)-1))*(empowered?1.24:1)
     const damage = finishing ? Math.max(e.spec.hp * .37, strength * 1.65)
       : strength * (e.armored ? .62 : 1)
     const charged = s.stage === CHARGED_STAGE
@@ -879,6 +893,13 @@ export class Run {
       this.onWeaponEvent?.(s.actionId, marker)
     }
     if (riposte) {
+      if (empowered) {
+        this.stop=Math.max(this.stop,.092)
+        this.effects.shock(point,2.12,0xffda85)
+        this.effects.signals.glint(point,impactDir,true,1.15)
+        this.effects.signals.impact(point,impactDir,4)
+        this.pulse=Math.max(this.pulse,.68)
+      }
       this.slow = Math.min(this.slow, TUNE.combat.riposteHitRelease)
       this.emit('riposte-hit', e.id)
     }
@@ -1001,6 +1022,13 @@ export class Run {
       vec.normalize()
       this.target = e
       this.parries++
+      if (!this.practice) {
+        this.returnAge=0
+        this.returnFocus.copy(e.pos)
+        this.returnBearing=Math.atan2(p.x-e.pos.x,p.z-e.pos.z)
+        this.returnMark=projectile ? null : e
+        this.returnSequence=-1
+      }
       if (this.passage?.arts.includes('mirror')) {
         this.hp=Math.min(this.healthCap,this.hp+4)
         this.effects.shock(this.physics.pos,1.6,0xffcb72)
@@ -1179,11 +1207,15 @@ export class Run {
         if (wave.reflected) {
           const along = new Vector3(-wave.dir.z, 0.44, wave.dir.x).multiplyScalar(1.1)
           const back = wave.pos.clone().addScaledVector(wave.dir, -travel - 0.43)
-          this.damage(owner, 27, 7, { point: wave.pos, sweep: {
+          this.damage(owner, this.practice ? 27 : 38, 7, { point: wave.pos, sweep: {
             a0: back.clone().sub(along), b0: back.clone().add(along),
             a1: wave.pos.clone().sub(along), b1: wave.pos.clone().add(along),
           } }, false)
           this.effects.signals.impact(wave.pos, wave.dir, 0)
+          if (!this.practice) {
+            this.effects.shock(wave.pos,1.65,0xffda85)
+            this.playContact('heavy',wave.pos,wave.dir,owner)
+          }
           consumed = true
         } else if (!this.stop && this.director.canImpact()) {
           contact.copy(wave.pos)
@@ -1212,6 +1244,7 @@ export class Run {
     const closingStrike = this.contactFeedback.kind === 'execute' &&
       this.contactFeedback.age < .16 && this.contactFeedback.age + h >= .16 && this.deathTime === 0
     this.contactFeedback.tick(h)
+    if(this.returning) this.returnAge+=h
     if (closingStrike) this.sound.metal('flick')
 
     if (this.deathTime > 0) {
@@ -1292,7 +1325,13 @@ export class Run {
         this.defense.broken === 0 && s.canStep)
       this.beginWindStep(mx, mz)
     const dodging = this.dodgeTime > 0
-    const pressedCut = !dodging && s.buffer === 0 && i.takeStrike()
+    const mark=this.returnMark
+    if (mark && (dodging || !s.canCounter || !this.returning || mark.state==='dead' ||
+        mark.pos.distanceToSquared(p.pos)>TUNE.combat.counterRange**2 || !this.clearPath(mark))) {
+      this.returnMark=null
+    }
+    const autoReturn=!!this.returnMark && !frozen && this.returnAge>=.15
+    const pressedCut = !dodging && s.buffer === 0 && (i.takeStrike() || autoReturn)
     const pressedGuard = i.guard > 0 && this.defense.broken === 0
     const airCut = pressedCut && !pressedGuard && !i.guardHeld && s.stun === 0 && !s.canCounter &&
       !finishing && !this.aerialPending && s.stage < 0 && (!p.grounded || i.jump > 0)
@@ -1301,7 +1340,7 @@ export class Run {
       holdGuard: !dodging && !this.defense.broken && i.guardHeld,
       stepping: dodging,
       guardDelay: s.pendingGuard || pressedGuard ? this.guardDelay() : 0,
-      finisher: !!finishing,
+      finisher: this.returnMark ? finishing===this.returnMark : !!finishing,
       primaryHeld: i.primaryHeld,
     })
     if (airCut) {
@@ -1330,8 +1369,11 @@ export class Run {
     i.guard = i.dodge = 0
     if (s.started) {
       this.assistLeft = TUNE.combat.assistStep
-      this.finisherStrike = s.stage === 3 ? finishing : null
-      const target = s.stage === 3 ? this.finisherStrike ?? this.target : null
+      const returned=s.stage===3 ? this.returnMark : null
+      this.returnSequence=returned ? s.seq : -1
+      this.returnMark=null
+      this.finisherStrike = s.stage === 3 && (!returned || finishing===returned) ? finishing : null
+      const target = s.stage === 3 ? returned ?? this.finisherStrike ?? this.target : null
       this.riposteTarget = target && target.state !== 'dead' &&
         target.pos.distanceToSquared(p.pos) <= TUNE.combat.counterRange ** 2 &&
         this.clearPath(target) ? target : null
@@ -1484,6 +1526,28 @@ export class Run {
       const pan = this.enemyPan(e)
       if (e.wakeSound && !frozen) { this.sound.enemyWake(e.kind, pan); e.wakeSound = false }
       if (e.charge) this.sound.enemyLoad(e.kind, pan, e.beat.red)
+      if (!this.practice && e.spec.rank==='boss' && world>0) {
+        if(e.state==='intro'){
+          const previousPhase=(e.timer-world)/e.duration
+          if(e.phase>=.45 && previousPhase<.45){
+            this.sound.metal('flick')
+            this.effects.signals.glint(e.rig.tip,vec.subVectors(e.rig.tip,e.rig.base).normalize(),true,.93,true)
+          }
+          if(e.phase>=.73 && previousPhase<.73){
+            this.sound.enemyFoot(e.kind,pan,true)
+            this.effects.dust(e.pos,22,1.47)
+            this.effects.shock(e.pos,3.15,0xe6b055)
+            this.pulse=Math.max(this.pulse,.42)
+            this.emit('boss-arrival',e.id)
+          }
+        }
+        if(e.state==='windup' && e.charge) this.effects.dust(e.pos,9,.98)
+        if(e.state==='swing' && e.timer>=e.beat.contact*e.duration && e.timer-world<e.beat.contact*e.duration){
+          this.effects.dust(e.pos,14,1.26)
+          if(e.beat.red || e.second) this.effects.shock(e.pos,1.82,0xd89954)
+          if(e.pos.distanceToSquared(p.pos)<25) this.pulse=Math.max(this.pulse,e.beat.red?.36:.18)
+        }
+      }
       if (!frozen && e.kind === 'beast' && e.feint > .8 && this.stepCount % 37 === e.id % 37)
         this.sound.enemyWake(e.kind, pan)
       if (e.stepSound && e.pos.distanceToSquared(p.pos) < 18 ** 2) {

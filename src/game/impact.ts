@@ -3,9 +3,9 @@ import { TUNE, clamp } from '../core/config'
 
 export const impactProfiles = {
   guard:     { rank: 0, stop: .026, shake: .19, fov: .2, rim: .04, flash: .11, sparks: 15, spread: .58, speed: 6.8 },
-  light:     { rank: 1, stop: .022, shake: .10, fov: 0,   rim: 0,   flash: .10, sparks: 9,  spread: .45, speed: 4.8 },
+  light:     { rank: 1, stop: .030, shake: .16, fov: .55, rim: .06, flash: .10, sparks: 13, spread: .40, speed: 5.8 },
   kill:      { rank: 2, stop: .042, shake: .24, fov: 1,   rim: .12, flash: .18, sparks: 15, spread: .55, speed: 5.6 },
-  heavy:     { rank: 3, stop: .053, shake: .37, fov: 2.1, rim: .26, flash: .31, sparks: 17, spread: .58, speed: 6.2 },
+  heavy:     { rank: 3, stop: .059, shake: .41, fov: 2.4, rim: .30, flash: .31, sparks: 24, spread: .57, speed: 7.1 },
   iai:       { rank: 4, stop: .062, shake: .44, fov: 2.8, rim: .32, flash: .36, sparks: 21, spread: .43, speed: 7.0 },
   break:     { rank: 5, stop: .066, shake: .53, fov: 2.9, rim: .43, flash: .44, sparks: 23, spread: .85, speed: 6.1 },
   parry:     { rank: 6, stop: TUNE.combat.parryStop, shake: .47, fov: 1.7, rim: .34, flash: .61, sparks: 30, spread: .92, speed: 7.6 },
