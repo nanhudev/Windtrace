@@ -6,6 +6,9 @@ const plane = new T.PlaneGeometry(1, 1)
 const steel = new T.Color('#dce1e2')
 const hotSteel = new T.Color('#f4f0e8')
 const brass = new T.Color('#cab18a')
+const parryGold = new T.Color(3.85, 1.32, .15)
+const parryCore = new T.Color(4.1, 3.15, 1.73)
+const scatterAxis = new T.Vector3()
 const darkRed = new T.Color('#ac493e')
 const heated = new T.Color('#c9a17f')
 const vapor = new T.Color('#9b9d98')
@@ -61,7 +64,7 @@ function bladeGlint(warningEdge = false) {
   return mesh
 }
 type CueSlot = { id: number; mark: Cue; whiteAt: number; bright: boolean }
-const Filing = 0, Dust = 1, Wind = 2, Reflection = 3, Cross = 4
+const Filing = 0, Dust = 1, Wind = 2, Reflection = 3, Cross = 4, Ember = 5
 type Particle = {
   pos: T.Vector3; vel: T.Vector3; color: T.Color
   remaining: number; life: number; size: number; shape: number; opacity: number
@@ -87,7 +90,8 @@ void main() {
   float span = state.x + min(.34, length(speed) * .030);
   float width = state.x;
   if (state.z == 1.0) { span *= 1.6; width *= .69; }
-  if (state.z >= 3.0) { span = state.x; width *= state.z == 4.0 ? .50 : .17; }
+  if (state.z == 3.0 || state.z == 4.0) { span = state.x; width *= state.z == 4.0 ? .56 : .17; }
+  if (state.z == 5.0) { span *= .86; width *= 1.38; }
   at.xy += along * position.x * span + side * position.y * width;
   gl_Position = projectionMatrix * at;
 }`
@@ -107,16 +111,29 @@ void main() {
     float bed = max(0.0,1.0-point.x*point.x-strand*strand);
     alpha = .16 * form.y * bed * bed * (.69+.31*cos(strand*3.0+4.0*point.x));
   }
+  vec3 radiance = color;
   if (form.z == 4.0) {
-    // The second, shorter polish reflection runs across the first at the collision point.
-    float across = max(0.0,1.0-abs(point.y)*1.33);
-    float x = abs(point.x - .07*point.y);
-    float blade = 1.0-smoothstep(.013*across,.021*across+max(.012,fwidth(point.x)*.7),x);
-    alpha = max(alpha,blade*across*across*form.y*.88);
+    // The bind stays at the measured contact through hitstop. Its white
+    // centre cools into a short gold crescent as the blades spring apart.
+    vec2 p = point * vec2(1.,.56);
+    float radius = length(p);
+    float across = max(0.,1.-abs(point.y)*1.15);
+    float x = abs(point.x-.18*point.y);
+    float blade = 1.-smoothstep(.014*across,.022*across+max(.012,fwidth(point.x)*.7),x);
+    float arc = (1.-smoothstep(.004,.010+fwidth(radius),abs(radius-.35+.20*form.y)))
+      * smoothstep(.02,.26,abs(p.x));
+    float glow = exp(-radius*10.);
+    alpha = max(alpha, form.y*(blade*across*.88 + .52*glow + .38*arc));
+    radiance = mix(vec3(3.2,1.2,.14),color,glow);
+  }
+  if (form.z == 5.0) {
+    float head = smoothstep(-.7,.48,point.x);
+    radiance *= .46+head*1.12;
+    alpha *= (.45+head)*smoothstep(0.,.24,form.y);
   }
   if (form.z == 0.0 || form.z >= 3.0) alpha *= glare;
   if (alpha < .004) discard;
-  gl_FragColor = vec4(color, alpha);
+  gl_FragColor = vec4(radiance, min(1.,alpha));
   #include <colorspace_fragment>
 }`
 
@@ -225,7 +242,7 @@ export class CombatSignals {
   }
 
   glint(at: T.Vector3, direction: T.Vector3, warm: boolean, size = .35, crossed = false) {
-    const steelFlash = this.start(at, warm ? hotSteel : steel, crossed ? .042 : .035,
+    const steelFlash = this.start(at, crossed ? parryCore : warm ? hotSteel : steel, crossed ? .042 : .035,
       size, crossed ? Cross : Reflection)
     steelFlash.vel.copy(direction)
     steelFlash.opacity = .98
@@ -245,21 +262,41 @@ export class CombatSignals {
 
   weaponImpact(at: T.Vector3, direction: T.Vector3, kind: ImpactKind) {
     const profile = impactProfiles[kind]
-    const clash = kind === 'parry' || kind === 'guard'
+    const clash = kind === 'guard'
     const warm = kind === 'execute' || kind === 'break'
     const amount = this.reduced ? Math.ceil(profile.sparks * .56) : profile.sparks
+    if (kind === 'parry') {
+      // Resolve the incoming swing into a pair of opposing fans. Even a
+      // vertical strike has a stable lateral axis for the departing filings.
+      scatterAxis.set(-direction.z,0,direction.x)
+      if (scatterAxis.lengthSq() < .001) scatterAxis.set(1,0,0)
+      scatterAxis.normalize()
+      for (let i=0;i<amount;i++) {
+        const side = i%2 === 0 ? 1 : -1
+        const spread = Math.random()
+        const reach = .55 + Math.random()*.7
+        const ember = this.start(at,i%5 === 0 ? parryCore : parryGold,.14+.19*spread,.024+.016*reach,Ember)
+        ember.vel.copy(scatterAxis).multiplyScalar(side*(.5+.55*spread))
+        ember.vel.addScaledVector(direction,.7-spread)
+        ember.vel.y += .28+.44*Math.sin(i*2.4)
+        ember.vel.setLength(profile.speed*reach)
+      }
+      this.glint(at,direction,true,.86,true)
+      return
+    }
     for (let i = 0; i < amount; i++) {
       const random = Math.random()
-      const color = (warm || clash) && i % 3 === 0 ? brass : (warm || clash) && i % 3 === 1 ? hotSteel : steel
+      const color = warm && i % 3 === 0 ? brass : warm && i % 3 === 1 ? hotSteel : steel
       const spark = this.start(at, color, .15 + random * .32, .018 + random * .019, Filing)
+      if (clash) spark.opacity = .72
       const sign = clash && i % 4 === 0 ? -.82 : 1
       spark.vel.set(direction.x * sign + (Math.random() - .5) * profile.spread,
         direction.y * .40 + .18 + Math.random() * .64,
         direction.z * sign + (Math.random() - .5) * profile.spread)
       spark.vel.setLength(profile.speed * (0.72 + random * .79))
     }
-    const extent = kind === 'parry' ? .58 : kind === 'execute' ? .47 : warm ? .38 : clash ? .24 : .18
-    this.glint(at, direction, kind === 'execute', extent, kind === 'parry')
+    const extent = kind === 'execute' ? .47 : warm ? .38 : clash ? .28 : .18
+    this.glint(at, direction, kind === 'execute', extent)
   }
 
   impact(at: T.Vector3, direction: T.Vector3, kind: 0 | 1 | 2 | 3 | 4) {
@@ -309,11 +346,14 @@ export class CombatSignals {
       particle.remaining -= dt
       if (particle.remaining <= 0) continue
       const shape = particle.shape
-      if (shape < Reflection) {
+      const filing = shape === Filing || shape === Ember
+      const reflection = shape === Cross || shape === Reflection
+      if (!reflection) {
         if (shape === Dust) particle.vel.multiplyScalar(Math.exp(-3.7 * dt))
-        if (shape === Filing) particle.vel.y -= 14 * dt
+        if (shape === Ember) particle.vel.multiplyScalar(Math.exp(-4.3*dt))
+        if (filing) particle.vel.y -= 14 * dt
         particle.pos.addScaledVector(particle.vel, dt)
-        if (shape === Filing && particle.vel.y < 0) {
+        if (filing && particle.vel.y < 0) {
           const floor = this.ground?.(particle.pos.x, particle.pos.z) ?? 0
           if (particle.pos.y < floor + .01) {
             particle.pos.y = floor + .01
@@ -325,9 +365,9 @@ export class CombatSignals {
         }
       }
       const life = particle.remaining / particle.life
-      const size = particle.size * (shape === Dust ? 1.42 - life * .59 : shape >= Reflection ? .82 + .18 * life : .47 + .53 * life)
+      const size = particle.size * (shape === Dust ? 1.42 - life * .59 : reflection ? .82 + .18 * life : .47 + .53 * life)
       const intensity = shape === Dust ? Math.sin(Math.PI * life)
-        : shape >= Reflection ? Math.min(1, life * 2.3) : life ** .65
+        : shape === Cross ? life ** .52 : reflection ? Math.min(1, life * 2.3) : life ** .65
       this.centers.setXYZ(live, particle.pos.x, particle.pos.y, particle.pos.z)
       this.velocities.setXYZ(live, particle.vel.x, particle.vel.y, particle.vel.z)
       this.colors.setXYZ(live, particle.color.r, particle.color.g, particle.color.b)

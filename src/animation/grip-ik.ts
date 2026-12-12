@@ -42,7 +42,7 @@ export class TwoHandGripIK {
 
   apply(weight: number) {
     if (weight < .0001) return
-    const { frame, bones, sockets } = this.rig
+    const { bones, sockets } = this.rig
     const palm = sockets.leftHandSocket
     this.offhand.getWorldPosition(this.target)
     this.offhand.getWorldQuaternion(this.wrist)
@@ -50,7 +50,9 @@ export class TwoHandGripIK {
     // Account for a glove or inset grip pivot away from the wrist bone.
     const scale = bones.handL.getWorldScale(this.ray).x
     this.target.sub(this.palmOffset.copy(palm.position).multiplyScalar(scale).applyQuaternion(this.wrist))
-    frame.localToWorld(this.pole.set(.79, 1.02, -.055))
+    // Carry the elbow pole with the upper torso. On the heavy follow-through
+    // the chest turns past the actor's lateral axis before the blade does.
+    bones.chest.localToWorld(this.pole.set(.65, -.18, .15))
     solveLimb(bones.upperArmL, bones.forearmL, bones.handL, this.target, this.pole, weight, scale)
     worldRotation(bones.handL, this.wrist, weight)
   }

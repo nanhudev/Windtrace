@@ -30,13 +30,16 @@ function stroke(stage: number, wind: Triple, release: Triple, sink: number, impa
   const incoming = Math.sign(path.span), weight = stage === 5 ? 0 : 1
   const frames = [
     key(0, { Chest:[0,-.025*incoming,0] }, lowGrip, lowBlade, weight),
-    key(spec.open*.8, { Chest:wind, ClavR:[-.035,0,.06*incoming], ClavL:[.018,0,-.036*incoming],
-      Pelvis:[-.022, .044*incoming,0], Head:[.025,-wind[1]*.3,0] },
-      lowGrip, lowBlade, weight, 'anticipate', [0,-sink,.007]),
-    key(spec.open+.115, { Chest:release, Spine:[.032,release[1]*.27,0], Head:[-.026,-release[1]*.26,0],
-      Pelvis:[.026,-.047*incoming,0] }, chudanGrip, chudanBlade, weight, 'snapOut', [0,-sink*.35,.01]),
-    key(Math.min(.78,spec.close+.065), { Chest:[release[0]*.56,release[1]*.61,release[2]*.43],
-      ClavR:[0,.048*incoming,0] }, chudanGrip, chudanBlade, stage === 5 ? .26 : 1, 'overshoot'),
+    key(spec.open*.84, { Chest:wind, ClavR:[-.045,0,.07*incoming], ClavL:[.025,0,-.046*incoming],
+      Pelvis:[-.029, .046*incoming,.023*incoming], Head:[.025,-wind[1]*.40,0] },
+      lowGrip, lowBlade, weight, 'anticipate', [-sink*incoming,-sink,.007]),
+    key(spec.open+.135, { Chest:release, Spine:[.044,release[1]*.33,0], Head:[-.038,-release[1]*.38,0],
+      Pelvis:[.03,-.055*incoming,-.022*incoming] }, chudanGrip, chudanBlade, weight, 'snapOut', [sink*incoming,-sink*.35,.016]),
+    key(spec.close, { Chest:[release[0]*.78,release[1]*.85,release[2]*.75],
+      Spine:[.015,0,-.026*incoming], ClavR:[.024,.069*incoming,0], Head:[-.023,-release[1]*.28,0] },
+      chudanGrip, chudanBlade, stage === 5 ? .26 : 1, 'overshoot'),
+    key(.82, { Chest:[.014,-.024*incoming,-.011*incoming], ClavR:[0,.021*incoming,0] },
+      chudanGrip, chudanBlade, stage === 5 ? .54 : 1, 'smooth'),
     key(1, { Chest:[.014,0,0] }, lowGrip, lowBlade, .84, 'smooth'),
   ]
   const events: ActionEvent[] = [
@@ -71,9 +74,9 @@ const sheathFrames = [
 ]
 
 export const katanaActions: Record<CombatActionId, ActionClipSpec> = {
-  cut1:stroke(0,[-.04,-.104,.05],[.056,.088,-.045],.009,.022),
-  cut2:stroke(1,[.053,.096,-.056],[-.048,-.109,.048],.011,.022),
-  cut3:stroke(2,[-.033,-.123,.068],[.045,.13,-.079],.024,.053),
+  cut1:stroke(0,[-.055,-.132,.064],[.082,.12,-.068],.014,.022),
+  cut2:stroke(1,[.074,.113,-.078],[-.070,-.131,.069],.018,.022),
+  cut3:stroke(2,[-.049,-.153,.089],[.069,.158,-.085],.030,.053),
   counter,
   execution:{ ...counter, keyframes:counter.keyframes.map((frame,i) => i === 2 ? {
     ...frame, bones:{ ...frame.bones, Chest:[.10,.13,-.07], Head:[.02,-.05,0] }, pelvisOffset:[0,-.019,.018] } : frame),
@@ -83,12 +86,15 @@ export const katanaActions: Record<CombatActionId, ActionClipSpec> = {
   airIai:stroke(6,[-.10,-.047,.011],[.106,.046,-.022],0,.062),
   guard:clip(TUNE.combat.guardRaise,[
     key(0,{},[-.12,1.08,.356],[-1.09,.035,.12],1),
-    key(1,{ Chest:[.015,-.018,0], Head:[-.018,.014,0],ClavL:[.015,0,-.025] },chudanGrip,chudanBlade,1),
+    key(.66,{ Chest:[.04,-.06,-.024], Head:[-.032,.03,0],ClavR:[-.035,0,-.022] },
+      [-.085,1.213,.40],[-1.39,.455,.53],1,'snapOut'),
+    key(1,{ Chest:[.019,-.029,0], Head:[-.018,.014,0],ClavL:[.015,0,-.025] },chudanGrip,chudanBlade,1),
   ],[],'upper',.06),
   parry:{ ...clip(.22,[
     key(0,{},chudanGrip,chudanBlade,1),
-    key(.22,{ Chest:[-.038,.06,-.037],ClavR:[0,-.045,.022] },[-.047,1.235,.386],[-1.09,.69,.19],1,'snapOut'),
-    key(.56,{ Chest:[.012,.024,-.014] },[-.06,1.199,.384],[-1.3,.49,.34],1,'overshoot'),
+    key(.24,{ Chest:[-.058,.09,-.055], Spine:[-.026,.03,.014], Head:[.037,-.055,0],
+      ClavR:[-.028,-.066,.034] },[-.036,1.253,.392],[-1.04,.75,.155],1,'snapOut'),
+    key(.59,{ Chest:[.021,.035,-.018],ClavL:[0,.027,-.028] },[-.068,1.207,.385],[-1.32,.475,.37],1,'overshoot'),
     key(1,{},chudanGrip,chudanBlade,1),
   ],[],'upper',.06),
     // On release, bring both hands around the crossed left lapel before the

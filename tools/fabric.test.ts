@@ -318,7 +318,10 @@ test('every cape panel joins the shoulder seam and hem while the five gores move
       `the cape has a missing triangle at row ${row/width}, column ${column}`)
   }
   const middle=lastRow+Math.floor(width/2)
-  assert.ok(positions.getY(middle)-positions.getY(middle-3)>.075,'cut a visible centre vent')
+  for (let j=lastRow+1;j<positions.count;j++) {
+    assert.ok(Math.abs(positions.getY(j)-positions.getY(j-1))<.018,'the curved hem has no cuts or steps')
+  }
+  assert.ok(positions.getY(middle)<positions.getY(lastRow),'the unbroken back falls below the sides')
   assert.ok(positions.getX(lastRow+width-3)-positions.getX(lastRow+2)>.60,'the side drape must span both hips')
   const moving=['LeftFront','LeftBack','CenterBack','RightBack','RightFront'].map(name=>n[name+'Rib5'])
   assert.ok(moving.every(b=>b instanceof Bone))

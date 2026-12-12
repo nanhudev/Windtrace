@@ -16,6 +16,6 @@ export const katanaModule: WeaponModuleSpec = {
     } }
   },
   stageActions:katanaStages, combatActions:katanaActions, locomotionSet:katanaLocomotion,
-  ribbonStyle:{ edgeColor:0xdce1e2, smokeColor:0x606b70, hotColor:0xcab18a, width:1,
-    decay:3.2, lifetimes:[.108,.119,.158,.137,.155,.129,.142] },
+  ribbonStyle:{ edgeColor:0xd7f2ff, smokeColor:0x234052, hotColor:0xffcd79, width:1.12,
+    decay:2.55, lifetimes:[.125,.138,.18,.156,.174,.151,.162] },
 }

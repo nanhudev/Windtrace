@@ -68,8 +68,9 @@ test('live weapon timeline delivers skipped-frame markers exactly once and drops
 
 test('upper-body shield/carry overlays leave the lower gait running and crossfade from the actual last pose',()=>{
   const source=katanaModule.combatActions.guard, pitch=(r:number):readonly [number,number,number]=>[r,0,0]
-  const gait:ActionClipSpec={ ...source, layer:'full', keyframes:source.keyframes.map((k,i)=>({
-    ...k,bones:{ ThighL:pitch(i*.9) }, pelvisOffset:[0,i*.2,0] })),
+  // This fixture interpolates exactly two gait keys, independent of guard timing.
+  const gait:ActionClipSpec={ ...source, layer:'full', keyframes:[0,1].map(t=>({
+    ...source.keyframes[0],t,easing:'smooth',bones:{ ThighL:pitch(t*.9) }, pelvisOffset:[0,t*.2,0] })),
   }
   const guard:ActionClipSpec={ ...source, crossFade:.1, keyframes:source.keyframes.map(k=>({...k,
     bones:{ Chest:pitch(.8), ThighL:pitch(-1.8) }, pelvisOffset:[0,5,0] })) }

@@ -96,6 +96,15 @@ void main() {
   // A small skylight toe separates shaded stone faces while preserving black in the parry grade.
   exposed += vec3(.002, .004, .006) * (1. - smoothstep(.035,.32,light)) * (1. - mono) * meadowSkylight;
   vec3 mapped = ACESFilmicToneMapping(max(vec3(0.), exposed));
+  // Recover the amber edge of the parry sparks after the film curve
+  // compresses their HDR peaks. Keep the very centre white.
+  if (mono > 0. && airPressure > 0.) {
+    float distancePx = length((v-steelPoint)/pixel);
+    float contact = 1.-smoothstep(steelSpan,steelSpan*2.8,distancePx);
+    float warmth = smoothstep(.22,.65,color.r-color.b)*smoothstep(.72,1.72,color.r);
+    float rim = contact*warmth*mono*(1.-smoothstep(2.8,6.,color.g));
+    mapped *= mix(vec3(1.),vec3(1.,.64,.16),rim);
+  }
   float printLight = luma(mapped);
   float shade = 1. - smoothstep(.09,.48,printLight);
   float gold = smoothstep(.51,.96,printLight);

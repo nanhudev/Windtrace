@@ -186,7 +186,7 @@ export class TravelerPose {
     this.desiredGrip.copy(grip)
     const n = this.n, root = this.root
     root.localToWorld(right.copy(grip))
-    root.localToWorld(pole.set(-.82, 1.015, -.06))
+    n.Chest.localToWorld(pole.set(-.72,-.17,.085))
     solveLimb(n.ArmR, n.ForeR, n.HandR, right, pole, 1, root.scale.x)
     root.getWorldQuaternion(rootQ)
     worldRotation(n.HandR, aim.copy(this.desiredAim).premultiply(rootQ))
@@ -250,21 +250,23 @@ export class TravelerPose {
     // hood counter-rotating slightly so the gaze remains level.
     const breath = Math.sin(this.time * 1.76)
     const quiet = (1 - stance) * (1 - run) * (1 - dash) * (1 - air) * (1 - death)
-    const chestLift = .007 * breath * quiet
+    const chestLift = .012 * breath * quiet
+    const shift = .012 * Math.sin(this.time * .87) * quiet
+    const bind = guard ? m.parryLift.value : 0
     const nextY = .865 - .085 * stance - .058 * run - .095 * load - .075 * landPulse
-      - .41 * death - .04 * brace - .21 * dash - .064 * this.brake
+      - .41 * death - .04 * brace - .21 * dash - .064 * this.brake - .031 * bind
       + .0015 * breath * quiet + .021 * Math.abs(stride) * gait
     this.height = damp(this.height, nextY, grounded ? 26 : 16, dt)
     const bank = this.balance * run
-    n.Pelvis.position.set(.028 * stride * gait + .039 * hip - .046 * bank, this.height,
+    n.Pelvis.position.set(.028 * stride * gait + .039 * hip - .046 * bank + shift, this.height,
       .046 * this.launch + .046 * load + .19 * fall - .059 * this.brake)
     this.add('Pelvis', .067 * run + .12 * this.launch - .11 * this.brake - .10 * landPulse,
-      hip - .18 * stance - .25 * dash, -.13 * bank + .1 * fall)
+      hip - .18 * stance - .25 * dash + .052 * quiet, -.13 * bank + .1 * fall + shift)
     this.add('Spine', .094 * run - .020 * quiet + lean + .085 * brace + .31 * death + .21 * dash,
-      .43 * shoulder + .08 * stance, -.10 * bank - .14 * dash)
+      .43 * shoulder + .08 * stance - .036 * quiet, -.10 * bank - .14 * dash - shift)
     this.add('Chest', chestLift + .051 * stance + .13 * load + .67 * fall - .24 * hurt + pitchKick
       + .13 * dash + .074 * settle, .57 * shoulder + .18 * stance + .51 * guiding - .19 * brace,
-      .105 * shoulder + rollKick - .05 * bank)
+      .105 * shoulder + rollKick - .05 * bank - .043 * bind)
     this.add('Head', .014 * quiet - chestLift - .13 * run - .08 * load + .32 * fall - .21 * dash,
       -.36 * (hip + shoulder) + .07 * brace, .062 * this.balance - .26 * rollKick)
     n.ClavR.position.copy(this.shoulders[0])
@@ -278,10 +280,10 @@ export class TravelerPose {
 
     for (const { sign, arm, fore, thigh, shin } of sides) {
       const forwardKnee = sign < 0
-      const armSwing = (1 - stance) * .21 * stride * sign * gait
+      const armSwing = (1 - stance) * .24 * stride * sign * gait
       this.add(arm, .075 - .11 * run + .09 * stance + armSwing - .58 * fall,
         0, sign * (.13 - .055 * quiet + .07 * run + .15 * dash))
-      this.add(fore, -.23 - .30 * run + .11 * stride * sign * gait, 0, 0)
+      this.add(fore, -.29 - .39 * run + .14 * stride * sign * gait, .08 * sign * quiet, 0)
       this.add(thigh, air * (forwardKnee ? -.81 : .30)
         - death * (forwardKnee ? 1.25 : .86) + dash * (forwardKnee ? -1.02 : .38),
         0, sign * (.06 + .13 * dash))
@@ -382,7 +384,7 @@ export class TravelerPose {
       }
       this.gripIK.fitMainTarget(grip, this.desiredAim, coupled)
       root.localToWorld(right.copy(grip))
-      root.localToWorld(pole.set(-.82, 1.015, -.06))
+      n.Chest.localToWorld(pole.set(-.72,-.17,.085))
       solveLimb(n.ArmR, n.ForeR, n.HandR, right, pole, this.rightWeight, root.scale.x)
       root.getWorldQuaternion(rootQ)
       wristMount.copy(n.RightHandSocket.quaternion).multiply(gripTurn).invert()

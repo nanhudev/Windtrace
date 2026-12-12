@@ -10,12 +10,12 @@ import {
 } from './cape-clearance'
 
 const step = 1 / 120
-const capeStops = [0,.042,.17,.38,.59,.80,1]
+const capeStops = [0,.078,.19,.33,.49,.66,.83,1]
 const scarfStops = [0,.07,.15,.25,.37,.51,.67,.83,1]
 const rearward = new Vector3(0,0,-1)
 const rowsPerBone = 2
 const fans = ['LeftFront','LeftBack','CenterBack','RightBack','RightFront'] as const
-export const travelerPanels = { cape:[10,14], mantle:[48,10], scarf:[6,17] } as const
+export const travelerPanels = { cape:[16,16], mantle:[48,10], scarf:[6,17] } as const
 type Nodes = Record<string,Object3D>
 type Pattern = {
   mesh: SkinnedMesh; bones: Bone[]; roots: Bone[]; rest: Vector3[]; vertices: number[][]
@@ -61,30 +61,29 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   function cut(column:number,t:number) {
     const u = 2*column/cols-1, pin = posedEdge[column]
     if (scarf) {
-      const twist = .14 + .43*Math.sin(4.4*t)*t
-      const halfWidth = (.032+.014*Math.sin(t*Math.PI))*(1-.17*t**4)
+      const twist = .19 + .56*Math.sin(4.4*t)*t
+      const halfWidth = (.040+.012*Math.sin(t*Math.PI))*(1-.24*t**4)
       const roll = ease(0,.18,t)
-      return new Vector3(pin.x*(1-roll) + roll*(u*halfWidth*Math.cos(twist)-.142*t*t+.024*Math.sin(t*Math.PI)),
-        pin.y-.735*t+.024*u*t**4, pin.z*(1-roll)-.015-.20*t+.038*u*Math.sin(twist)*roll-.018*Math.sin(t*Math.PI))
+      const center = -.039-.105*t*t+.073*Math.sin(t*Math.PI*1.23)
+      return new Vector3(pin.x*(1-roll) + roll*(center+u*halfWidth*Math.cos(twist)),
+        pin.y-.869*t+.029*u*t**4, pin.z-.033-.149*(1-Math.exp(-6*t))+.036*u*Math.sin(twist)*roll)
     }
-    const outer = Math.abs(u)
-    const flank = ease(3/11,1,outer)
-    const theta = Math.sign(u)*(
-      Math.min(1,outer*11/6)*1.32 + .76*ease(6/11,1,outer)*ease(.14,.65,t))
-    const pleat = (.008+.018*t)*Math.cos(12*theta+.30*Math.sin(t*Math.PI))
-    const flare = ease(0,.45,t)
-    const radius = .315+.023*Math.sin(t*Math.PI)+pleat+.065*flank
-    const width = Math.sin(theta)*radius
-    const depth = .101 - Math.cos(theta)*(.237+pleat)-.055*outer**.75 +
-      .083*ease(.77,1,outer)*t
-    const vent = .125*(1-ease(0,.20,outer))*t**8
-    const hem = .009*Math.cos(8*theta)-.035*outer**3
-    return new Vector3(pin.x*(1-flare)+width*flare,
-      pin.y-.053-.691*t+vent+hem*t**3,(pin.z-.030-.018*outer)*(1-flare)+depth*flare)
+    // Single-panel Blender pattern in chest space. The opening on the hip
+    // side sweeps back above the scabbard and widens again towards the hem.
+    const flare = ease(0,.38,t)
+    const opening = 1.35 - .50*ease(.15,1,u)*Math.sin(Math.PI*t)**2
+    const theta = u*opening
+    const fold = .016*Math.sin(3*theta-.35+.55*t)*t**.8
+    const width = (.366+.048*t*t+fold)*Math.sin(theta)
+    const depth = .061-(.251+.018*Math.sin(Math.PI*t)+fold)*Math.cos(theta)-.062*u*u
+    const hem = .029*Math.abs(u)**1.7+.017*Math.sin(Math.PI*u)
+    const shoulder = pin.y-.046
+    return new Vector3(pin.x+(width-pin.x)*flare,
+      shoulder+(-.991-shoulder)*t+hem*t*t,pin.z-.019+(depth-pin.z+.019)*flare)
   }
   for (let fan=0;fan<fanCount;fan++) {
     let previous = new Vector3()
-    const col = scarf ? cols/2 : [0,2,5,8,10][fan]
+    const col = scarf ? cols/2 : cols*fan/(fanCount-1)
     for (let i=0;i<count;i++) {
       const pivot = i ? cut(col,stations[i]) : posedEdge[col]
       const bone = new Bone()
@@ -108,8 +107,8 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
     // A short, skinned return leads out of the shoulder binding before the
     // loose fabric turns down. It holds the whole seam when the sleeve lifts.
     if (!scarf && row === 1) {
-      p.y -= .012
-      p.z -= .030+.018*Math.abs(2*col/cols-1)
+      p.y -= .016
+      p.z -= .010
     }
     const u = col/cols
     const v = scarf ? t : stitch ? .027*row : .055+.945*t
@@ -119,13 +118,9 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
       joints.push(bindOffset+body.geometry.attributes.skinIndex.getComponent(sourceIDs[col],k))
       weights.push(body.geometry.attributes.skinWeight.getComponent(sourceIDs[col],k))
     } else {
-      const across=(2*col/cols-1)*11/6+1
-      // A pleat is carried by its own chain across most of its width.
-      // Only the bias-cut join between neighboring gores blends laterally.
-      const blend = scarf ? 0 :
-        ease(-.52,-.10,across)+ease(.53,.87,across)+ease(1.13,1.47,across)+ease(2.10,2.52,across)
-      const fan = Math.floor(blend), neighbour = Math.min(fanCount-1,fan+1)
-      const mix = blend-fan
+      const across = u*(fanCount-1)
+      const fan = Math.floor(across), neighbour = Math.min(fanCount-1,fan+1)
+      const mix = ease(0,1,across-fan)
       joints.push(fan*count+rib,fan*count+rib+1,neighbour*count+rib,neighbour*count+rib+1)
       weights.push((1-f)*(1-mix),f*(1-mix),(1-f)*mix,f*mix)
     }
@@ -142,6 +137,15 @@ export function buildDrapery(parent: Object3D, scarf: boolean) {
   geo.setAttribute('skinIndex',new Uint16BufferAttribute(joints,4))
   geo.setAttribute('skinWeight',new Float32BufferAttribute(weights,4))
   geo.setIndex(indices); geo.computeVertexNormals()
+  // The yoke turns under at the join. Its averaged edge normal points along
+  // the lining. Give both sides the outward tangent of the hanging fabric.
+  if (!scarf) {
+    const normal = geo.attributes.normal, dye = body.geometry.attributes.color
+    for (const [col,id] of sourceIDs.entries()) {
+      body.geometry.attributes.normal.setXYZ(id,normal.getX(col),normal.getY(col),normal.getZ(col))
+      geo.attributes.color.setXYZ(col,dye.getX(id),dye.getY(id),dye.getZ(id))
+    }
+  }
   const mesh = new SkinnedMesh(geo,scarf ? travelerScarf : travelerCape)
   mesh.name = scarf ? 'ScarfSilk' : 'CapeOuter'
   mesh.userData.gridWidth = width
@@ -209,9 +213,9 @@ class ClothChain {
         const phase=time*(silk ? 3.2 : 1.82)-t*(silk ? 3.5 : 2.72)+side*.9
         const ripple=Math.sin(phase)
         const wake=.040+stream*(silk ? 1.14 : .99-.34*front)+wind*.035+ripple*(silk ? .056 : .018)
-        const pitch=(wake + gait*.19 - front*.47*stream)*exposure
+        const pitch=(wake - gait*.24 - front*.14*stream)*exposure
         const lateral=(spin*(silk ? .93 : .45+.18*side)+wind*(silk ? .20 : .075)+
-          ripple*(silk ? .064 : .024)+side*(gait*.23+stream*.095))*exposure
+          ripple*(silk ? .105 : .024)+side*(gait*.22+stream*.075))*exposure
         const stiffness=(silk ? 76 : 88)-(silk ? 51 : 48)*t
         const damping=(silk ? 1.31 : 1.51)*Math.sqrt(stiffness)
         this.pitchRate[k]+=((pitch-this.pitch[k])*stiffness-this.pitchRate[k]*damping+1.05*this.pitchRate[k-1])*step

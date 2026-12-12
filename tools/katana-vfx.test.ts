@@ -37,6 +37,21 @@ test('parry cross and directional filings share one batch; only the filings trav
   assert.equal(geo.instanceCount, Math.ceil(impactProfiles.parry.sparks * .56)+1)
 })
 
+test('only a precise parry emits two hot fans, including on a vertical strike', () => {
+  const { effects, geo } = setup()
+  const at = new Vector3(0,1,0), vertical = new Vector3(0,-1,0)
+  effects.signals.weaponImpact(at,vertical,'guard')
+  effects.update(0,0)
+  assert.ok(geo.attributes.tint.getX(0) <= 1)
+  effects.resetField()
+  effects.signals.weaponImpact(at,vertical,'parry')
+  effects.update(0,0)
+  assert.ok(geo.attributes.tint.getX(1) > 2*geo.attributes.tint.getY(1))
+  assert.ok(geo.attributes.velocity.getX(0) * geo.attributes.velocity.getX(1) < 0)
+  effects.update(0,.4)
+  assert.equal(geo.instanceCount,0)
+})
+
 test('a sheath latch reflects only at the mouth and clears without a trailing spark', () => {
   const { effects, geo } = setup()
   const mouth = new Object3D()

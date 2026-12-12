@@ -5,14 +5,14 @@ import {
 import { embroideryMap, fiberMaps, scharrNormals } from './traveler-weave'
 
 const dyes = {
-  outer: [new Color(0x27393e), new Color(0x475b5d)],
-  mantle: [new Color(0xd8d7cd), new Color(0xf2f0e4)],
-  lining: [new Color(0x778784), new Color(0xa3aaa4)],
-  binding: [new Color(0x826835), new Color(0xb69d65)],
-  leather: [new Color(0x382a24), new Color(0x705443)],
-  trousers: [new Color(0x272c30), new Color(0x444d50)],
-  shadow: [new Color(0x070e12), new Color(0x141d20)],
-  silk: [new Color(0x7a2e35), new Color(0xbb4b49)],
+  outer: [new Color(0x122631), new Color(0x38545a)],
+  mantle: [new Color(0xc9cfd0), new Color(0xf4f0df)],
+  lining: [new Color(0x33454a), new Color(0x617372)],
+  binding: [new Color(0x927842), new Color(0xb69d65)],
+  leather: [new Color(0x1b1719), new Color(0x534038)],
+  trousers: [new Color(0x191f28), new Color(0x343e46)],
+  shadow: [new Color(0x04080b), new Color(0x0d1519)],
+  silk: [new Color(0x7a1b2a), new Color(0xc13a38)],
 } as const
 
 export type MasterFinish = keyof typeof dyes
@@ -42,7 +42,7 @@ function garment(name: string, cape: boolean) {
     sheenColor: 0xbbc5ba, specularIntensity: .28,
     ...(cape ? { side: DoubleSide } : {}),
   })
-  material.normalScale.setScalar(.38)
+  material.normalScale.setScalar(cape ? .24 : .31)
   // vertex uv is the continuous, unwrapped field used to build Three's tangent frame.
   // Artwork UVs stay in full-panel space while the weave repeats inside that space.
   material.onBeforeCompile = shader => {
@@ -68,7 +68,7 @@ function garment(name: string, cape: boolean) {
       float silk = clamp(vFinish, 0., 1.);
       vec2 fiberUv = vRoughnessMapUv * mix(vec2(18., 12.6), vec2(1.65, 11.8), silk);
       vec4 stitch = texture2D(sewing, vRoughnessMapUv);
-      float gilt = stitch.r * (1.-silk);
+      float gilt = stitch.r * (1.-silk) * smoothstep(.06,.26,vRoughnessMapUv.y);
       vec3 thread = mix(vec3(.145,.085,.032), vec3(.30,.21,.080), stitch.a);
       diffuseColor.rgb *= gl_FrontFacing ? vec3(1.) : mix(vec3(.79,.83,.84),vec3(1.),silk);
       diffuseColor.rgb = mix(diffuseColor.rgb, thread, gilt);
@@ -77,6 +77,14 @@ function garment(name: string, cape: boolean) {
       float silk = smoothstep(1.25,1.85,vFinish);
       float hide = smoothstep(.18,.83,vFinish)*(1.-silk);
       float cavity = clamp(-vFinish,0.,1.);
+      // The diagonal cut runs across several rows of the shared torso skin.
+      // Evaluate it continuously in bind space to keep the edges clean.
+      float lapel = abs(vFaceCoord.x);
+      float cut = vFaceCoord.y+.230+.148*smoothstep(.018,.234,lapel);
+      float yoke = smoothstep(-.006,.003,cut) * (1.-smoothstep(-.21,-.19,vFaceCoord.y))
+        * (1.-smoothstep(.12,.55,vFinish));
+      float welt = (1.-smoothstep(.001,.0035,abs(cut-.006)))*(1.-smoothstep(.16,.21,lapel));
+      diffuseColor.rgb = mix(diffuseColor.rgb,mix(vec3(.755,.765,.72),vec3(.39,.298,.15),welt),yoke);
       vec2 fiberUv = vRoughnessMapUv * 3.25;
       roughnessFactor = mix(fiberOrm.g,.98,cavity);
     `
@@ -113,8 +121,8 @@ function garment(name: string, cape: boolean) {
     if (!cape) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       vec2 eye = vec2(abs(vFaceCoord.x)-.041,vFaceCoord.y);
       float openEye = eyeState.x;
-      float height = max(.00025,.0049*openEye);
-      vec2 almond = vec2(eye.x/.013, (eye.y-.12*eye.x)/height);
+      float height = max(.00025,.0043*openEye);
+      vec2 almond = vec2(eye.x/.015, (eye.y-.17*eye.x)/height);
       float d = length(vec2(almond.x, almond.y*(1.+.40*abs(almond.x))));
       float aa = max(.035,.6*fwidth(d));
       float iris = 1.-smoothstep(1.-aa,1.+aa,d);

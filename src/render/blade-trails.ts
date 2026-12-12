@@ -51,32 +51,51 @@ void main() {
   float r = blade.x, travel = blade.w;
   float stage = mod(strokeStyle, 8.0);
   float weight = 1.0 - step(.45, min(abs(stage-2.0), abs(stage-4.0)));
-  float edge = .986 - .038 * age * age;
+  float followup = step(8.0,strokeStyle);
+  float edge = .986 - mix(.038,.023,playerWeapon) * age * age;
   float depth = (edge-r) / mix(1.0, playerWidth, playerWeapon);
   // Distances are blade-relative. The wet edge stays true to the measured tip.
   // Fine dry gaps drift along the stroke instead of stepping across a noise grid.
   // A very fast cut can travel several metres before an old sample ages a single frame.
   // Spend the polished edge on the blade itself; distance since passage dries the rest.
-  float wet = 1.0-smoothstep(.08,.76+.12*weight,behind);
-  float reserve = 1.0-smoothstep(.46,1.68+.16*weight,behind);
+  float reach = 1.0 + playerWeapon * (.86+.31*weight+.15*followup);
+  float wet = 1.0-smoothstep(.08,(.76+.12*weight)*reach,behind);
+  float reserve = 1.0-smoothstep(.46,(1.68+.16*weight)*reach,behind);
   float gaps = smoothstep(-.28,.61,sin(travel*14.6+.74*sin(travel*28.0)));
-  float rim = filament(depth-.010, mix(.003,.0064+.0008*weight,wet));
-  float fiber = sin(travel*15.0 + r*20.0) * .005;
-  float thread = filament(depth-.047-fiber, .005) * smoothstep(-.7,.4,sin(travel*12.0+age*1.4));
-  float inner = .135 + .046*weight + .017*sin(travel*11.0);
-  float ink = smoothstep(.012,.044,depth) * (1.0-smoothstep(.048,inner,depth));
-  float dry = .4 + .6*smoothstep(-.6,.7,sin(depth*365.0 + 1.3*sin(travel*11.0)));
+  float rim = filament(depth-.010, mix(.003,.0064+.0008*weight,wet) * (1.+playerWeapon*.42));
   float fade = smoothstep(0.0,.13,travel) * exp(-mix(3.2, playerDecay, playerWeapon)*age) * (1.0-smoothstep(.65,1.0,age));
-  float edgeInk = wet + (1.0-wet) * reserve * gaps * .24;
-  float airInk = reserve * (.40+.60*wet);
-  float heat = step(8.0,strokeStyle) * (1.0-smoothstep(.10,.62,age));
-  vec3 smoke = mix(vec3(.15,.18,.19),playerSmoke,playerWeapon);
-  vec3 silver = mix(vec3(.74,.79,.80), vec3(.90,.86,.79), heat);
-  silver = mix(silver, mix(playerEdge,playerHot,heat), playerWeapon);
-  vec3 color = mix(smoke,silver,max(rim,thread*.49));
-  color = mix(color,vec3(.73,.62,.45), heat*filament(depth-.021,.003)*.64);
-  float alpha = max(rim*(.62+.04*weight)*edgeInk,
-    max(thread*.19, ink*dry*.11)*airInk)*fade*strength;
+  float heat = followup * (1.0-smoothstep(.10,.62,age));
+  vec3 color;
+  float alpha;
+  if (playerWeapon > .5) {
+    // Taper both ends by physical distance. A shaded inner lip keeps the
+    // bright edge legible against snow and the white cape.
+    float brush = smoothstep(0.,.55,travel)*reserve;
+    float band = .023 + brush*(.105+.052*weight+.025*heat);
+    float wash = (1.-smoothstep(.018,band,depth))*smoothstep(-.006,.014,depth);
+    float lip = filament(depth-.030, .011)*brush;
+    float afterEdge = filament(depth-band*.76,.0038)*brush;
+    float glint = rim*(.94*wet+.38*(1.-wet)*brush);
+    float mist = max(.38*lip,.28*wash*brush);
+    float wisp = afterEdge*(.10+.26*gaps);
+    float light = max(glint,wisp);
+    vec3 silver = mix(playerEdge,playerHot,heat);
+    color = mix(playerSmoke,silver*(1.2+.85*wet),light/max(.001,light+mist));
+    alpha = min(.98,light+mist);
+  } else {
+    float fiber = sin(travel*15.0 + r*20.0) * .005;
+    float thread = filament(depth-.047-fiber, .005) * smoothstep(-.7,.4,sin(travel*12.0+age*1.4));
+    float inner = .135 + .046*weight + .017*sin(travel*11.0);
+    float ink = smoothstep(.012,.044,depth) * (1.0-smoothstep(.048,inner,depth));
+    float dry = .4 + .6*smoothstep(-.6,.7,sin(depth*365.0 + 1.3*sin(travel*11.0)));
+    float edgeInk = wet + (1.0-wet) * reserve * gaps * .24;
+    float airInk = reserve * (.40+.60*wet);
+    vec3 silver = mix(vec3(.74,.79,.80), vec3(.90,.86,.79), heat);
+    color = mix(vec3(.15,.18,.19),silver,max(rim,thread*.49));
+    color = mix(color,vec3(.73,.62,.45), heat*filament(depth-.021,.003)*.64);
+    alpha = max(rim*(.62+.04*weight)*edgeInk,max(thread*.19,ink*dry*.11)*airInk);
+  }
+  alpha *= fade*strength;
   if (alpha < .005) discard;
   gl_FragColor = vec4(color,alpha);
   #include <colorspace_fragment>
